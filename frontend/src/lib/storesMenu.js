@@ -7,13 +7,18 @@
 // Each tab keeps its own route, so links, bookmarks and access rules are unchanged; the menu
 // line opens the first tab the user may see and is highlighted on any of them.
 import {
-  LayoutDashboard, Boxes, Tag, Droplets, FilePlus2, Store, ClipboardCheck, History, MapPin,
+  LayoutDashboard, Boxes, Tag, FilePlus2, Store, ClipboardCheck, History, MapPin,
   CalendarCheck, ArrowRightLeft, FileBarChart,
 } from 'lucide-react'
 import { canAccessKey, keyOf } from '../auth/access.js'
 
 // Tab groups: [route, label]. Labels are English keys, translated where they are shown.
 export const STORES_TABS = {
+  // Stock Register (client, 2026-12-02): tagged pieces and consumables are one menu line, two tabs
+  stock: [
+    ['/admin/stores/register', 'Tagged Items'],
+    ['/admin/stores/consumables', 'Consumables'],
+  ],
   sales: [
     ['/admin/stores/unsold', 'Unsold Items'],
     ['/admin/stores/open-sale', 'Open Sale'],
@@ -30,8 +35,7 @@ export const STORES_SECTIONS = [
     { to: '/admin/stores/manual', label: 'Purchased Items', icon: FilePlus2 },
   ] },
   { heading: 'In the Store', items: [
-    { to: '/admin/stores/register', label: 'Stock Register', icon: Boxes },
-    { to: '/admin/stores/consumables', label: 'Consumable Stock Management', icon: Droplets },
+    { tabs: 'stock', label: 'Stock Register', icon: Boxes },
     { to: '/admin/stores/issue', label: 'Issue & Return', icon: ArrowRightLeft },
   ] },
   { heading: 'Sales', items: [

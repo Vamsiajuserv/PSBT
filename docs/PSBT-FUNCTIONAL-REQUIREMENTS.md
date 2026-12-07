@@ -32,7 +32,7 @@ The portal has six roles. Each role sees only the menu items it may use. Opening
 **Administrator**
 - Full access to every module.
 - The only role that can open and change all Masters (Pooja Master, Poojari Master, Poojari Schedule, Donation Master, Hundi Item Master, Auction Item Master, Vendor Master, Other Material Master, Festival Master, Pournami and Festivals review), Settings, User Management, Role and Access, Backup and Restore, and SMS / Email Settings.
-- The only role that can cancel a booking, void a donation, void an auction, void a hundi count, issue a refund, reopen a closed day, close a missed past day, undo a "Print and Send" of a pooja list, and mark an auction winner as "did not pay".
+- The only role that can cancel a booking, void a donation, void an auction, void a hundi count, issue a refund, reopen a closed day, close a missed past day, and mark an auction winner as "did not pay".
 - Can override a hundi verification (see Hundi).
 - Cannot decide the Open Sale price; that decision belongs to the Committee alone.
 
@@ -131,24 +131,19 @@ The day is divided into half-hour lists from the earliest pooja start to the lat
 
 Every booking is placed on one half-hour list when it is billed:
 - Fixed-time pooja (for example 05:30 PM): it stays on its own half-hour list always.
-- Pooja with a time window, or with no fixed time (for example 09:00 AM to 11:30 AM): it goes on the current half-hour list if that list is still open, otherwise on the next open list. The counter or the devotee may choose any other open half-hour inside the pooja's time. The first open one is the default.
+- Pooja with a time window, or with no fixed time (for example temple hours 06:00 AM to 09:00 PM): it goes on the current half-hour list, or on the next one once the current half-hour is over. The counter or the devotee may choose any other half-hour inside the pooja's time that is not over. The first one is the default.
 - There is no limit on the number of devotees on a list. A list is not "full".
-- A list stays open until it is sent to the poojari. Starting the half-hour does not close it. At 9:05 or 9:20 an unsent 9:00 to 9:30 list still accepts devotees. Only "Print and Send" closes a list. A list whose time is over is not offered.
 
-What happens when a list has been sent:
-- A fixed-time pooja can no longer be booked on that time. The application refuses it with "the list was already sent to the poojari, choose another time". It never moves the devotee to another time by itself. The counter must ask the devotee and choose a different time. The sent time is shown greyed with a lock, and the next free time is marked "Next". Billing is blocked until a time is chosen.
-- A pooja with a time window moves to the next list not yet sent.
-- If every remaining time today is sent or over, the counter is told "Today's list for this pooja is already sent, book it for another date".
-- Choosing a half-hour outside the pooja's time is refused. Choosing one that is already over is refused.
-- If the Administrator undoes a send, the time opens again.
-- A booking added after a list was sent (a window pooja booked after the last list of the day) is marked "Added after sending" so the list can be printed again.
+Only the clock closes a time (client decision 2026-11-20):
+- A fixed time can be booked until that time. Example: a 5:30 PM pooja can be booked at 4:50 PM or 5:20 PM; from 5:30 PM it is over and is refused with "Today's 05:30 PM slot is already over. Choose a later slot or another date." The application never moves the devotee to another time by itself; the over time is shown greyed out and the next free time is marked "Next".
+- A half-hour that is over is not offered. Choosing a half-hour outside the pooja's time, or one already over, is refused.
+- If every remaining time today is over, the counter is told to book it for another date.
+- A Monthly or Life Long plan billed after its time today starts tomorrow in the same time.
 
-### 5.7 Print and Send
-- On the Bookings > Half-hour slots screen, Counter Staff or the Administrator prints the list of devotees for one half-hour and marks it as sent. The printed list is handed to the poojari. Only today's lists can be sent. A list that is already sent cannot be sent again. An empty list cannot be sent.
-- Reprint is possible at any time.
-- Undo is for the Administrator only. Counter Staff are refused.
-- Each list shows one status: Not sent (its time has passed and it is not sent), Open, or Sent. The current half-hour is tagged "Now".
-- When a list is sent, the poojari assigned to it sees a pop-up.
+### 5.7 Printing the lists
+- On the Bookings > Half-hour slots screen (and the Pooja Queue), any half-hour's list of devotees can be printed for the poojari, at any time and as often as needed. Printing records nothing and closes nothing: devotees booked after a print appear when it is printed again.
+- Each list shows one status by the clock: Open, Open now (the current half-hour), or Over (its time has passed).
+- "Print and Send" and its Administrator Undo were removed on 2026-11-20.
 
 ### 5.8 Poojari and Poojari Schedule
 - The Poojari Master holds poojaris. Only an active poojari can be assigned.
@@ -423,7 +418,7 @@ What happens when a list has been sent:
 | Other Sale recorded | Committee |
 | Other Sale rejected | Counter Staff, Administrator |
 | Write-off, gold / silver change, consumable count shortage asked | Committee |
-| Those rejected | Stores Officer, Administrator |
+| Any of those three requests rejected | Stores Officer, Administrator |
 
 ---
 

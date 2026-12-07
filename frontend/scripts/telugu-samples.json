@@ -473,5 +473,90 @@
   "mode": "audit",
   "en": "Voided RCPT-0012 — Reason: duplicate entry",
   "te": "RCPT-0012 చెల్లుబాటు రద్దు చేయబడింది — కారణం: దుప్లికట్ ఏంత్రి"
+ },
+ {
+  "mode": "audit",
+  "en": "2026-11-13 6:00 AM – 6:30 AM sent to poojari (2 devotees)",
+  "te": "2026-11-13 ఉదయం 6:00 – 6:30 జాబితా పూజారికి పంపబడింది (2 భక్తులు)"
+ },
+ {
+  "mode": "audit",
+  "en": "2026-11-13 6:00 AM – 6:30 AM send undone",
+  "te": "2026-11-13 ఉదయం 6:00 – 6:30 జాబితా పంపడం రద్దు చేయబడింది"
+ },
+ {
+  "mode": "audit",
+  "en": "Approved AUC-2026-0012: Base changed ₹5,000 → ₹7,500",
+  "te": "AUC-2026-0012 ఆమోదించబడింది: కనీస ధర మార్చబడింది ₹5,000 → ₹7,500"
+ },
+ {
+  "mode": "audit",
+  "en": "Committee rejected AUC-2026-0012: Base price too low",
+  "te": "AUC-2026-0012 కమిటీ తిరస్కరించింది: బస్ ప్రిక్ టూ లౌ"
+ },
+ {
+  "mode": "audit",
+  "en": "Resubmitted AUC-2026-0012: Base ₹5,000 → ₹6,000; Raised as asked",
+  "te": "AUC-2026-0012 మళ్ళీ సమర్పించబడింది: కనీస ధర ₹5,000 → ₹6,000; రైసేద్ అస్ అస్కేద్"
+ },
+ {
+  "mode": "audit",
+  "en": "Ravi Kumar (9000000101) did not pay ₹2,500 — did not come back",
+  "te": "రవి కుమార్ (9000000101) ₹2,500 చెల్లించలేదు — డిడ్ నాట్ కోమ్ బ్యాక్"
+ },
+ {
+  "mode": "audit",
+  "en": "Sita Devi (9000000102) did not pay ₹1,200 — did not come back; 2 piece(s) back to store",
+  "te": "సీత దేవి (9000000102) ₹1,200 చెల్లించలేదు — డిడ్ నాట్ కోమ్ బ్యాక్; 2 వస్తువు(లు) స్టోర్‌కు తిరిగి"
+ },
+ {
+  "mode": "audit",
+  "en": "MSE-0012 bought Rice 50 — Sri Rama Stores, bill B-77",
+  "te": "MSE-0012 కొనుగోలు: రైస్ 50 — శ్రీ రామ స్టోరేస్, బిల్లు B-77"
+ },
+ {
+  "mode": "audit",
+  "en": "UTN-00905: write-off requested — Cracked at the base",
+  "te": "UTN-00905: దెబ్బతిన్నందున రద్దు చేయమని అభ్యర్థించబడింది — క్రక్కేద్ ఎట్ ది బస్"
+ },
+ {
+  "mode": "audit",
+  "en": "Oil: Counted 20, book 20 Liters — Monthly count — matches",
+  "te": "నూనె: లెక్కించినది 20, పుస్తకంలో 20 లీటర్లు — మోంత్లి కౌంట్ — సరిపోయింది"
+ },
+ {
+  "mode": "audit",
+  "en": "USE-0004 Oil short 3 — Counted 17, book 20 Liters — Monthly count",
+  "te": "USE-0004 నూనె 3 తక్కువ — లెక్కించినది 17, పుస్తకంలో 20 లీటర్లు — మోంత్లి కౌంట్"
+ },
+ {
+  "mode": "audit",
+  "en": "MSE-0007 Oil extra 2 — Counted 19, book 17 Liters — Monthly count",
+  "te": "MSE-0007 నూనె 2 ఎక్కువ — లెక్కించినది 19, పుస్తకంలో 17 లీటర్లు — మోంత్లి కౌంట్"
+ },
+ {
+  "mode": "audit",
+  "en": "Approved USE-0004 (count shortage)",
+  "te": "USE-0004 ఆమోదించబడింది (లెక్కింపు కొరత)"
+ },
+ {
+  "mode": "audit",
+  "en": "Rejected USE-0004 (count shortage): Recount tomorrow",
+  "te": "USE-0004 తిరస్కరించబడింది (లెక్కింపు కొరత): రీకౌంట్ టోమోర్రౌ"
+ },
+ {
+  "mode": "audit",
+  "en": "SLV-00001: change approved (asked by Store1)",
+  "te": "SLV-00001: మార్పు ఆమోదించబడింది (Store1 అడిగారు)"
+ },
+ {
+  "mode": "audit",
+  "en": "SLV-00001: change rejected — Scale was wrong",
+  "te": "SLV-00001: మార్పు తిరస్కరించబడింది — స్కల్ వాజ్ వ్రోంగ్"
+ },
+ {
+  "mode": "audit",
+  "en": "Excel · Period: All dates · Pooja: Abhishekam · 2345 record(s)",
+  "te": "ఎక్సెల్ · కాలం: అన్ని తేదీలు · పూజ: అభిషేకం · 2345 రికార్డులు"
  }
 ]

@@ -3904,6 +3904,7 @@ const UI_TE = {
   'Sticker list': 'స్టిక్కర్ జాబితా',
   'Sticker List': 'స్టిక్కర్ జాబితా',
   'Stock Register': 'స్టాక్ రిజిస్టర్',
+  'Tagged Items': 'ట్యాగ్ చేసిన వస్తువులు',
   'Stock that came in without a donation receipt. It counts only after a committee member verifies it.': 'విరాళం రసీదు లేకుండా వచ్చిన నిల్వ. కమిటీ సభ్యుడు ధృవీకరించిన తర్వాతే లెక్కలోకి వస్తుంది.',
   'Store location *': 'స్టోర్ స్థానం *',
   'Store Locations': 'స్టోర్ స్థానాలు',

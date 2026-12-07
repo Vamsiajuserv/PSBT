@@ -37,4 +37,6 @@ done
 echo "=== Starting uvicorn (app.main:app) on port 8000 ==="
 # Single worker: the app's startup event runs migrations once; scale via Azure
 # App Service instances rather than in-process workers.
-exec python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+# --timeout-graceful-shutdown: open live-alert streams (SSE) must not hold up a restart; the
+# screens reconnect on their own.
+exec python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --timeout-graceful-shutdown 10

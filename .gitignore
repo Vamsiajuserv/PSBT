@@ -42,10 +42,11 @@ backend/concurrent_*.py
 backend/db_connection_*.py
 backend/failure_*.py
 backend/final_*.py
+
 # Test output files
 backend/*.txt
-!backend/requirements.txt
-!backend/requirements-dev.txt
+# ...but the dependency lists are source (CI installs requirements-dev.txt)
+!backend/requirements*.txt
 uat-evidence/
 
 # Debug/test scripts (root level)

@@ -14,6 +14,7 @@ a new ADR that supersedes the old (the old one stays for history).
 | [0003](0003-authentication-and-security.md) | JWT auth + security hardening baseline | Accepted |
 | [0004](0004-bilingual-telugu-toggle.md) | Bilingual (EN⇄TE) via glossary + translate API | Accepted |
 | [0005](0005-no-composable-platform.md) | Do not adopt a composable/registry platform architecture | Accepted |
+| [0006](0006-almanac-engine.md) | Pournami, Amavasya and festival days from an in-house almanac engine | Accepted |
 
 ## Scope note
 

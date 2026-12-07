@@ -1,0 +1,119 @@
+# Staff alerts (live bell) — built 2026-11-13
+
+Client ask: notify each role **within seconds** when something needs them. Polling was rejected
+(constant requests and still late); we used **Server-Sent Events (SSE)**: free, built into browsers
+and FastAPI, with no new service or Azure cost.
+
+## How it works
+- `backend/app/staff_alerts.py`: `push_alert()` saves a `StaffAlert` (table `staff_alerts`, read
+  state in `staff_alert_reads`) addressed to roles, then wakes the open streams.
+- `backend/app/routers/alerts.py`:
+  - `GET /api/alerts` (latest + unread), `POST /api/alerts/read`, `GET /api/alerts/stream` (SSE).
+  - Each stream checks the same-instance wake-up every 0.5 s and re-reads the table every 3 s,
+    so alerts saved on another Azure instance still arrive within seconds. No LISTEN/NOTIFY or
+    Redis is needed.
+  - Keep-alive ping every 20 s; login re-checked every 60 s; the stream ends after 5 min and the
+    screen reconnects, catching up with `?after=<last id>`.
+  - `startup.sh` adds `--timeout-graceful-shutdown 10` so open streams never hold up a deploy.
+- Frontend `components/admin/AlertBell.jsx` (header, every role):
+  - Badge count, toast with a chime (sound on/off), dropdown, mark read, click opens the screen.
+  - Reads the stream with `fetch()` so the normal Bearer header is sent.
+  - Falls back to polling every 30 s while the stream is down.
+  - Text is built on screen from `params`, so it shows in English or Telugu.
+  - The Admin's dropdown links to the old SMS / Email / WhatsApp page.
+- Verified 2026-11-13 on a throwaway DB: the toast appeared 0.04–0.2 s after the donation was saved.
+
+## Alerts page (sidebar, every role) — 2026-11-13
+- `/admin/alerts` (`pages/admin/Alerts.jsx`; API `GET /api/alerts/page`):
+  - Every alert for the role from the last 90 days, read and unread. "Mark all read" never
+    removes anything; read rows show "✓ Read".
+  - Categories on the left (= the event) with counts and unread counts; on a phone they are a chip row.
+  - Filters: All / Unread, All / Today / 7 Days / 30 Days / Custom dates, and search (donor, item, receipt).
+  - Grouped by day (Today, Yesterday, date). Mark one read, one category read, or all.
+  - Updates live: the bell publishes new alerts (`lib/alerts.js`).
+- Sidebar "Alerts" with a red unread badge for every role (after Verify Ticket; the Stores
+  Officer has it after Stores Overview). The Admin's old "Notifications" item is now
+  "SMS / Email Settings".
+- Retention: `KEEP_DAYS = 90`. Older alerts are hidden and deleted when the next alert is saved.
+
+## Who gets what (client decisions 2026-11-13)
+| Event | Roles |
+|---|---|
+| Medical donation (80G) | Administrator + Accountant |
+| Gold / Silver (material) | Stores Officer + Administrator |
+| Other material (oil, rice, lamps …) | Stores Officer (link: Pending Tagging for tagged items, otherwise Consumables Stock) |
+| Sponsorship | Administrator |
+| Annadanam sponsorship (Annadanam screen) | Administrator (no kitchen role exists yet) |
+| Cash ≥ Settings → Staff Alerts → Big Donation Alert (default ₹10,000; 0 = off) | Administrator |
+| Normal cash donation | **No alert** (routine; dashboard / daily closing) |
+| New devotee registered | **No alert** (client: skip) |
+
+## Hundi counts (client decision 2026-11-13), category "Hundi"
+Alerts can now also be addressed to particular logins (`staff_alerts.users` = ",3,7,", added by
+`migrate.py`); `visible()` matches the role OR the user id.
+| Step | Who |
+|---|---|
+| Count saved | The logins linked to the 2+ **assigned** committee members ("waiting for your approval"; other committee members get nothing) + Administrator |
+| A member approves | Their own alert is marked read automatically (the other member's stays) |
+| Rejected | Administrator + the login that counted it (with the reason) |
+| Corrected & resubmitted | The same assigned members again ("approve again") + Administrator; the counter's "rejected" alert is marked read |
+| Fully approved (or Admin override) | Administrator + Accountant ("deposit the cash" / "store the valuables") |
+Code: `hundi_alert()` in `staff_alerts.py`, called from `routers/misc.py`; tests in `tests/test_hundi_alerts.py`.
+
+## Auctions (client decision 2026-11-13), category "Auction"
+**Workflow change:** the Committee now approves the auction **before** it is held (one member is
+enough; the creator can't approve their own). When approving they may change the base price. The
+screen then shows the approved base, with the price the counter asked for struck through. The
+result (Sold / Unsold) needs **no second approval**: it is final when recorded and can be corrected
+until payment. Lot auctions move stock at once. Results recorded before this change that still
+wait for approval keep the old Approve / Reject result buttons. Old auctions count as Approved
+(`migrate.py` default).
+
+New fields on `auctions`: `approval_status` (Pending / Approved / Rejected), `approved_by`, `approved_at`,
+`approval_note`, `requested_base`. Endpoints: `POST /api/auctions/{id}/approve` (`base_amount?`, `note?`),
+`/decline` (reason), `/resubmit` (base / date / time + note).
+
+| Step | Who |
+|---|---|
+| Created / re-auction / resubmitted / base changed by Admin edit | Committee ("waiting for approval") |
+| Approved (maybe with a new base) | Counter Staff + Administrator; the Committee alert is marked read for every member |
+| Rejected | Counter Staff + Administrator, with the reason |
+| Result recorded | No alert (no approval needed) |
+Code: `auction_alert()` in `staff_alerts.py`; tests in `tests/test_auction_alerts.py`,
+`test_auction_workflow.py`, `test_auction_lots.py`.
+
+## Adding an event later
+Call `push_alert(db, "<event>", "<English title>", [roles…], params={…}, link="/admin/…")` after
+the commit, add a `case` in `alertText()` (AlertBell.jsx) with Telugu, and add tests in
+`backend/tests/test_staff_alerts.py`. The user is reviewing the sidebar role by role for more events.
+
+## Other Sales (waste / scrap material) — client decision 2026-11-13, category "Other Sales"
+The money is already collected when the sale is recorded; a Committee member then verifies it.
+| Step | Who |
+|---|---|
+| Sale recorded | Committee ("waiting for verification"; one member is enough) |
+| Verified, or voided by the Admin | No alert; the Committee alert is marked read for every member |
+| Rejected | Counter Staff + Administrator, with the reason |
+Not built (optional, ask the client): an Admin alert for a big sale above a Settings amount.
+Access fix (2026-11-13): the Committee opens Other Sales to verify / reject even without the Counter
+module (`RequireModuleOrRole` in `security.py`; `alsoRoles` in `auth/access.js`); recording stays blocked.
+The Verify / Reject buttons now also show for the Administrator (the screen checked only the old "Admin" name).
+Code: `other_sale_alert()` in `staff_alerts.py`, called from `routers/waste.py`; tests in `tests/test_other_sale_alerts.py`.
+
+## Stores approvals — client decision 2026-11-15 (user: "yes add alerts for the committee approvals"), category "Stores approvals"
+| Step | Who |
+|---|---|
+| Write-off asked (damaged piece, or a missing piece reported lost) | Committee — "Write-off waiting for approval" |
+| Gold / silver change asked (lower weight / other purity, or another weight on return) | Committee — "Gold / silver change waiting for approval" |
+| Stock count shortage (consumables count below the book) | Committee — "Stock count shortage waiting for approval" |
+| Approved | No alert; the Committee alert is marked read for every member |
+| Rejected | Stores Officer + Administrator, with the reason |
+Extra stock found in a count becomes a manual entry (no new alert). Code: `stores_alert()` in `staff_alerts.py`, called from
+`routers/stores.py`, `stores_issue.py`, `consumables.py`; display `storesText()` in `frontend/src/lib/alerts.js`;
+tests in `tests/test_stores_alerts.py`.
+
+## Review status (2026-11-13)
+- Counter Staff sections: done (Donations, Annadanam, Hundi, Auction, Other Sales). Bookings, Sevas, Devotees and
+  Payments need no alerts (routine, no approval step).
+- Next, with the Stores Officer review: Open Sale (Counter Staff to hear about new pieces and their price) and manual
+  stock entries waiting for Committee verification.

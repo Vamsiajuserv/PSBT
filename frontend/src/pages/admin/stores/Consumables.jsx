@@ -8,7 +8,7 @@ import { TableStates } from '../../../components/common/states.jsx'
 import { NumberField, DateField, Combobox, Select } from '../../../components/common/Field.jsx'
 import { promptDialog, confirmDialog, toast } from '../../../components/common/Dialog.jsx'
 import { T, tr, personName, useLang, getLang } from '../../../i18n/LanguageContext.jsx'
-import { canWriteStores, canManageStores, isAdminUser, staffName, storeDetail, sourceRef, sourceSplit, useStoresMeta } from './shared.jsx'
+import { canWriteStores, canManageStores, isAdminUser, staffName, storeDetail, sourceRef, sourceSplit, useStoresMeta, StoresTabs } from './shared.jsx'
 import { useTemple } from '../../../lib/SiteContext.jsx'
 import { guardExport } from '../../../lib/exportGuard.js'
 
@@ -184,6 +184,7 @@ export default function Consumables() {
 
   return (
     <div>
+      <StoresTabs group="stock" />
       <PageTitle title={tr('Consumable Stock Management')} subtitle={tr('Oil, ghee, rice and other items used in the temple — received, used and what is left.')}
         help={tr('Stock already in the store is entered once as an opening balance (Purchased Items), verified by the committee.')}
         actions={canWrite && <Link to="/admin/stores/manual" className="btn-outline !py-2.5"><Plus size={16} />{' '}<T>Add Stock</T></Link>} />

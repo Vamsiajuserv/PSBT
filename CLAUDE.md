@@ -12,10 +12,18 @@ Do NOT implement any of them until the user explicitly confirms. When they reply
      Donations "N items" popup). Hundi-view Tag ID chips were not built — ask only if the user raises it.
 3. **Hourly slots screen — DONE 2026-11-09**: the user picked Design 4 (Hour tiles), with hours as "6 AM – 7 AM".
    Built in `frontend/src/components/admin/HourlySlots.jsx`; details in `docs/plans/HOURLY-SLOTS-PLAN.md`.
-   **Changed 2026-11-12 to half-hour lists + Print & Send** (client call): `app/pooja_batches.py`, `Booking.batch_slot`,
-   `SlotDispatch`; Undo is Administrator only. See the plan's last section.
+   **Changed 2026-11-12 to half-hour lists** (client call): `app/pooja_batches.py`, `Booking.batch_slot`.
+   **2026-11-20: Print & Send and its Undo removed** — lists are only printed; only the clock closes a time
+   (5:30 PM bookable until 5:30 PM). `SlotDispatch` is kept but unused. See the plan's last section.
 4. **Staff alerts (live bell, SSE) — DONE 2026-11-13**: `docs/plans/STAFF-ALERTS-PLAN.md` (who gets what).
-   Donation events + Hundi count approvals + Auction approval before the auction (2026-11-13, result approval removed) + Other Sales verification so far; the user is reviewing the sidebar role by role for more events — build those only after they confirm.
+   Donation events + Hundi count approvals + Auction approval before the auction (2026-11-13, result approval removed) + Other Sales verification + Stores approvals (write-off, gold/silver change, count shortage — 2026-11-15) so far; the user is reviewing the sidebar role by role for more events — build those only after they confirm.
+5. **Auto "performed" — DONE 2026-11-26** (client + TL confirmed). `app/auto_perform.py`, started from
+   main.py's startup (every 5 min; `AUTO_PERFORM=off` disables it). Every paid booking is recorded as
+   performed (performed_by "auto") once its window ends: on a half-hour list → that list's end (all-day
+   Namakaranam billed at noon → 12:30 PM), else fixed time → end of its half-hour, a range → its end, no time → 9:00 PM; one per day, Pournami days only for Sai Vratam, Yearly fixed dates only, within quota;
+   missed days caught up. No devotee notifications. The "Mark Performed" / "Mark all" / Undo buttons were
+   removed from Poojari Queue, Bookings, Booking Details and Verify Ticket (QR scan only checks the ticket).
+   The old complete / undo / complete-due API endpoints still exist but no screen calls them.
 
 ## Tests — keep them current (MANDATORY on every change)
 `backend/tests/` is the backend unit suite (stdlib `unittest`, in-memory SQLite, never the real DB).
