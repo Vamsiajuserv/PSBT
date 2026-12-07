@@ -7,11 +7,13 @@ import { T, tr, gramUnit } from '../../../i18n/LanguageContext.jsx'
 import { NumberField } from '../../../components/common/Field.jsx'
 import { toast } from '../../../components/common/Dialog.jsx'
 import { useAuth } from '../../../auth/AuthContext.jsx'
-import { STATUS_TONE, staffName, storeDetail, canManageStores, sourceRef, DeityBadge, BundleBadge } from './shared.jsx'
+import { itemPath, STATUS_TONE, staffName, storeDetail, canManageStores, sourceRef, DeityBadge, BundleBadge } from './shared.jsx'
 import { canAccessKey } from '../../../auth/access.js'
 
 export default function ItemHistory() {
-  const { tag } = useParams()
+  // :tag, plus anything after a raw "/" (an old link to PAN-00051/2 that was not encoded)
+  const params = useParams()
+  const tag = [params.tag, params['*']].filter(Boolean).join('/') || undefined
   const navigate = useNavigate()
   const [q, setQ] = useState(tag || '')
   const [item, setItem] = useState(null)
@@ -33,7 +35,7 @@ export default function ItemHistory() {
     e.preventDefault()
     const v = q.trim().toUpperCase()
     if (!v) return
-    navigate(/^(DON|RCPT|HUN|MSE)-/.test(v) ? `/admin/stores/register?q=${encodeURIComponent(v)}` : `/admin/stores/item/${v}`)
+    navigate(/^(DON|RCPT|HUN|MSE)-/.test(v) ? `/admin/stores/register?q=${encodeURIComponent(v)}` : itemPath(v))
   }
   const Row = ({ label, value }) => <div><div className="text-[0.6875rem] text-gray-400">{label}</div><div className="text-[0.8125rem] font-medium text-gray-800 break-words">{value ?? '—'}</div></div>
 

@@ -36,7 +36,7 @@ export const STORES_SECTIONS = [
   ] },
   { heading: 'In the Store', items: [
     { tabs: 'stock', label: 'Stock Register', icon: Boxes },
-    { to: '/admin/stores/issue', label: 'Issue & Return', icon: ArrowRightLeft },
+    { to: '/admin/stores/issue', label: 'Items Lent Out', icon: ArrowRightLeft },
   ] },
   { heading: 'Sales', items: [
     { tabs: 'sales', label: 'Sales from Stock', icon: Store },

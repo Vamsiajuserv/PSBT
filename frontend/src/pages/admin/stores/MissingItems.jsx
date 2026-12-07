@@ -8,7 +8,7 @@ import { TableStates } from '../../../components/common/states.jsx'
 import { Select, DateField } from '../../../components/common/Field.jsx'
 import { promptDialog, confirmDialog, toast } from '../../../components/common/Dialog.jsx'
 import { T, tr, personName, useLang, gramUnit } from '../../../i18n/LanguageContext.jsx'
-import { canFollowMissing, canDecideLost, staffName, useStoresMeta, piecesText } from './shared.jsx'
+import { itemPath, canFollowMissing, canDecideLost, staffName, useStoresMeta, piecesText } from './shared.jsx'
 
 const qty = (n) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 })
 const errText = (ex, fallback) => tr(getErrorMessage(ex, fallback)).replace(/^Value error, /, '')
@@ -127,7 +127,7 @@ export default function MissingItems() {
             <tbody className="divide-y divide-gray-100">
               {rows.map((c) => (
                 <tr key={c.id} className="hover:bg-gray-50/60 align-top">
-                  <td className="px-3 py-3 font-mono text-[0.78rem] whitespace-nowrap"><Link className="text-maroon-700 font-semibold hover:underline" to={`/admin/stores/item/${c.tag_id}`}>{c.tag_id}</Link></td>
+                  <td className="px-3 py-3 font-mono text-[0.78rem] whitespace-nowrap"><Link className="text-maroon-700 font-semibold hover:underline" to={itemPath(c.tag_id)}>{c.tag_id}</Link></td>
                   <td className="px-3 py-3"><div className="font-semibold text-gray-800">{tr(c.description || c.item_name)}{piecesText(c)}</div>
                     <div className="text-[0.6875rem] text-gray-500">{[tr(c.item_name), c.weight_g != null ? `${qty(c.weight_g)} ${gramUnit()}` : '', personName({ name: c.donor_name }, lang)].filter(Boolean).join(' · ')}</div></td>
                   <td className="px-3 py-3 text-gray-700">{tr(c.location || '—')}</td>

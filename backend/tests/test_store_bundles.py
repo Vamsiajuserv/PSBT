@@ -98,6 +98,24 @@ class BundleIssueReturn(unittest.TestCase):
         return si.return_items(slip["id"], si.ReturnIn(lines=[{"line_id": slip["lines"][0]["id"], **line}]),
                                self.req, self.db, OFFICER)
 
+    def test_a_split_part_opens_by_its_id_with_the_slash(self):
+        # 2026-12-07: PAN-00051/2 in the Stock Register opened the home page — the "/" split the address
+        from starlette.routing import Match
+        b = self.bundle(8, value=4000)
+        self.issue([b.id], {b.id: 3})
+        d = r.item_detail("PAN-00001/1", self.db, OFFICER)
+        self.assertEqual((d["tag_id"], d["pieces"]), ("PAN-00001/1", 3))
+        self.assertEqual(r.item_detail("pan-00001/1", self.db, OFFICER)["tag_id"], "PAN-00001/1")
+        self.assertEqual(self.db.query(StockItem).filter(StockItem.tag_id == "PAN-00001").one().id,
+                         r.item_detail("PAN-00001", self.db, OFFICER)["id"])     # the bundle itself still opens
+        scope = {"type": "http", "method": "GET", "path": "/api/stores/items/PAN-00001/1", "root_path": ""}
+        hit = [rt for rt in r.router.routes if rt.matches(scope)[0] == Match.FULL]
+        self.assertEqual([rt.endpoint for rt in hit], [r.item_detail])
+        self.assertEqual(hit[0].matches(scope)[1]["path_params"]["key"], "PAN-00001/1")
+        with self.assertRaises(r.HTTPException) as e:
+            r.item_detail("PAN-00001/9", self.db, OFFICER)
+        self.assertEqual(e.exception.status_code, 404)
+
     def test_issue_some_pieces_the_bundle_stays_on_its_shelf(self):
         b = self.bundle(8, value=4000)
         slip = self.issue([b.id], {b.id: 3})

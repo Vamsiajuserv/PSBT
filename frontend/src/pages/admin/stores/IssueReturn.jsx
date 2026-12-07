@@ -6,12 +6,12 @@ import { StoresAPI, getErrorMessage } from '../../../api/client.js'
 import { useAuth } from '../../../auth/AuthContext.jsx'
 import { TableStates } from '../../../components/common/states.jsx'
 import { T, tr, gramUnit } from '../../../i18n/LanguageContext.jsx'
-import { canIssueStock, staffName, useStoresMeta, itemsText } from './shared.jsx'
+import { itemPath, canIssueStock, staffName, useStoresMeta, itemsText } from './shared.jsx'
 import { IssueDrawer, PieceIssueSlip, ReturnDialog, SlipStatus } from './issue.jsx'
 
 const qty = (n) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 })
 
-// Issue & Return register: pieces lent out of the store (abhishekam, alankaram, festivals…)
+// Items Lent Out (was "Issue & Return", renamed 2026-12-07): pieces lent out of the store (abhishekam, alankaram, festivals…)
 // and their return. Only the Stores Officer and the Administrator issue and take returns;
 // other Stores roles see the register.
 export default function IssueReturn() {
@@ -44,7 +44,7 @@ export default function IssueReturn() {
 
   return (
     <div>
-      <PageTitle title={tr('Issue & Return')} subtitle={tr('Items lent out of the store for poojas, alankaram and festivals — who has them and when they come back.')}
+      <PageTitle title={tr('Items Lent Out')} subtitle={tr('Items lent out of the store for poojas, alankaram and festivals — who has them and when they come back.')}
         actions={canIssue && <button onClick={() => setIssuing(true)} className="btn-maroon !py-2.5"><Plus size={16} />{' '}<T>Issue items</T></button>} />
 
       <KpiGrid>
@@ -71,10 +71,12 @@ export default function IssueReturn() {
                 <tr key={s.id} className={s.overdue ? 'bg-red-50/60' : 'hover:bg-gray-50/60'}>
                   <td className="px-3 py-3 font-mono text-[0.78rem] font-semibold text-maroon-700 whitespace-nowrap">{s.code}</td>
                   <td className="px-3 py-3"><div className="space-y-0.5">{s.lines.map((l) => (
-                    <div key={l.id} className={`text-[0.8125rem] ${l.returned_at ? 'text-gray-400 line-through' : 'text-gray-800'}`}>
-                      <Link to={`/admin/stores/item/${l.tag_id}`} className="font-mono font-semibold hover:underline">{l.tag_id}</Link>{' '}
+                    // a returned line is marked "✓ Returned", no longer struck through (it read as deleted — 2026-12-07)
+                    <div key={l.id} className={`text-[0.8125rem] ${l.returned_at ? 'text-gray-600' : 'text-gray-800'}`}>
+                      <Link to={itemPath(l.tag_id)} className="font-mono font-semibold hover:underline">{l.tag_id}</Link>{' '}
                       {tr(l.description || l.item_name)}{itemsText(l)}{l.weight_g != null && <span className="text-gray-500"> · {qty(l.weight_g)} {gramUnit()}</span>}
-                      {l.returned_at && l.condition === 'Damaged' && <span className="no-underline text-red-600"> ({tr('Damaged')})</span>}
+                      {l.returned_at && <span className="ml-1.5 text-[0.6875rem] font-semibold text-emerald-700 whitespace-nowrap">✓ {tr('Returned')} {fmtDate(l.returned_at)}</span>}
+                      {l.returned_at && l.condition === 'Damaged' && <span className="text-red-600"> ({tr('Damaged')})</span>}
                     </div>))}</div></td>
                   <td className="px-3 py-3 text-gray-800">{staffName(s.issued_to)}</td>
                   <td className="px-3 py-3 text-gray-700">{tr(s.purpose)}</td>

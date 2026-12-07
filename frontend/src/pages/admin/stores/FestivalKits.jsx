@@ -8,7 +8,7 @@ import { TableStates } from '../../../components/common/states.jsx'
 import { Select, NumberField, DateField, Combobox, Checkbox } from '../../../components/common/Field.jsx'
 import { confirmDialog, toast } from '../../../components/common/Dialog.jsx'
 import { T, tr, getLang, gramUnit } from '../../../i18n/LanguageContext.jsx'
-import { canIssueStock, staffName, useStoresMeta, STATUS_TONE } from './shared.jsx'
+import { itemPath, canIssueStock, staffName, useStoresMeta, STATUS_TONE } from './shared.jsx'
 import { PieceIssueSlip, ReturnDialog, SlipStatus } from './issue.jsx'
 
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
@@ -73,7 +73,7 @@ export default function FestivalKits() {
                 {k.notes && <div className="text-[0.8125rem] text-gray-600 mt-2">{k.notes}</div>}
                 <div className="mt-3 flex flex-wrap gap-1.5">
                   {k.pieces.map((p) => (
-                    <Link key={p.id} to={`/admin/stores/item/${p.tag_id}`} title={tr(p.status)}
+                    <Link key={p.id} to={itemPath(p.tag_id)} title={tr(p.status)}
                       className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[0.75rem] ${p.available ? 'bg-maroon-50 text-maroon-800' : 'bg-gray-100 text-gray-500'}`}>
                       <span className="font-mono font-semibold">{p.tag_id}</span> {tr(p.description || p.item_name)}
                       {p.weight_g != null && <span className="opacity-70">· {qty(p.weight_g)} {gramUnit()}</span>}

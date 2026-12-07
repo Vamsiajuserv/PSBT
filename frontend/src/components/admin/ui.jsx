@@ -1,6 +1,7 @@
 import React from 'react'
 import { useLang, tr, clock12 } from '../../i18n/LanguageContext.jsx'
 import { Search, SlidersHorizontal, ChevronDown } from 'lucide-react'
+import { scrollPageTop } from '../../lib/scrollTop.js'
 import FitText from '../common/FitText.jsx'
 
 // Shared admin design-system primitives — matches the Dashboard / Bookings /
@@ -294,7 +295,7 @@ export function Pager({ page, size, total, onPage, unit = 'records' }) {
   const pageCount = Math.max(1, Math.ceil((total || 0) / size))
   // Jump back to the top on page change — the pager sits at the bottom, so the
   // new page's rows would otherwise start above the viewport (DEF-005).
-  const go = (p) => { onPage(p); window.scrollTo({ top: 0, behavior: 'smooth' }) }
+  const go = (p) => { onPage(p); scrollPageTop('smooth') }
   const from = total === 0 ? 0 : (page - 1) * size + 1
   const to = Math.min(page * size, total || 0)
   const btn = 'px-3 h-8 rounded-lg border border-gray-200 text-[0.75rem] sm:text-[0.8125rem] text-gray-600 disabled:opacity-40 hover:border-maroon-300 focus:outline-none focus:ring-2 focus:ring-maroon-500 focus:ring-offset-1'

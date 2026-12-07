@@ -29,6 +29,10 @@ export const STATUSES = [AWAITING, 'In Store', ISSUED, 'In Auction', 'In Open Sa
 
 // Where a piece (or a consumables receipt) came from. A counter donation shows its Donation ID
 // and receipt no. ("DON-0002797 · RCPT-2797"); hundi / manual pieces keep their own code.
+// The Item Tracker link for a piece. IDs can hold a "/" (a part split off a bundle: PAN-00051/2),
+// so the ID is encoded — unencoded, the link matched no screen and fell back to the home page (2026-12-07).
+export const itemPath = (tag) => `/admin/stores/item/${encodeURIComponent(tag)}`
+
 export const sourceRef = (r, ref = r?.source_ref) =>
   (r?.donation_code && r.donation_code !== ref ? `${r.donation_code} · ${ref || '—'}` : ref || '—')
 
@@ -586,7 +590,7 @@ export function DonationItemsDialog({ donation, onClose }) {
               <tbody className="divide-y divide-gray-100">
                 {src.items.map((i) => (
                   <tr key={i.id}>
-                    <td className="py-2.5 pr-3 font-mono text-[0.78rem] whitespace-nowrap"><Link to={`/admin/stores/item/${i.tag_id}`} className="text-maroon-700 font-semibold hover:underline">{i.tag_id}</Link></td>
+                    <td className="py-2.5 pr-3 font-mono text-[0.78rem] whitespace-nowrap"><Link to={itemPath(i.tag_id)} className="text-maroon-700 font-semibold hover:underline">{i.tag_id}</Link></td>
                     <td className="py-2.5 pr-3 text-gray-800">{tr(i.description || i.item_name)}
                       {(i.details || i.weight_g) && <div className="text-[0.6875rem] text-gray-500">{[tr(i.details), i.weight_g ? `${qty(i.weight_g)} ${gramUnit()}` : ''].filter(Boolean).join(' · ')}</div>}</td>
                     <td className="py-2.5 pr-3 text-gray-700">{i.location ? tr(i.location) : '—'}</td>

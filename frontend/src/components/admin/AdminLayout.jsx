@@ -16,6 +16,7 @@ import ChangePasswordModal from './ChangePasswordModal.jsx'
 import AlertBell from './AlertBell.jsx'
 import { useAlertUnread } from '../../lib/alerts.js'
 import { StoresAPI } from '../../api/client.js'
+import { PAGE_SCROLL_ID } from '../../lib/scrollTop.js'
 import { storesSectionsFor, entryActive } from '../../lib/storesMenu.js'
 
 // Stores & Inventory badges: donations / custodies still waiting for ID tagging, and pieces
@@ -412,7 +413,7 @@ export default function AdminLayout() {
       {/* ── Main ── */}
       {/* scrollbar-gutter: the scrollbar's space is always kept, so a page that grows or shrinks
           (switching tabs, paging) never shifts sideways when the scrollbar appears / disappears */}
-      <div className="flex-1 flex flex-col min-w-0 overflow-y-auto [scrollbar-gutter:stable]">
+      <div id={PAGE_SCROLL_ID} className="flex-1 flex flex-col min-w-0 overflow-y-auto [scrollbar-gutter:stable]">
         <header className="h-[4.25rem] min-h-[4.25rem] shrink-0 bg-gradient-to-b from-maroon-800 to-maroon-900 border-t border-b border-[#D4AF37] flex items-center justify-between px-4 lg:px-6 sticky top-0 z-30" style={{ boxShadow: '0 2px 8px rgba(74, 5, 21, 0.15)' }}>
           {/* Left: Menu + Temple Name (shortens with … rather than pushing the controls off-screen) */}
           <div className="flex items-center gap-2 min-w-0 flex-1 mr-2">

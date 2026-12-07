@@ -8,7 +8,7 @@ import { TableStates } from '../../../components/common/states.jsx'
 import { Select, Checkbox } from '../../../components/common/Field.jsx'
 import { promptDialog, toast } from '../../../components/common/Dialog.jsx'
 import { T, tr, personName, useLang, gramUnit } from '../../../i18n/LanguageContext.jsx'
-import { STATUS_TONE, STATUSES, AWAITING, ISSUED, MISSING, canManageStores, useStoresMeta, sourceRef, StoresTabs } from './shared.jsx'
+import { itemPath, STATUS_TONE, STATUSES, AWAITING, ISSUED, MISSING, canManageStores, useStoresMeta, sourceRef, StoresTabs } from './shared.jsx'
 import { StockAuctionDrawer } from '../auction/LotAuction.jsx'
 
 // Deity-Used Items: pieces worn / used by the deity (alankaram, festival). They are offered first
@@ -136,7 +136,7 @@ export default function DeityUsedItems() {
               {rows.map((r) => (
                 <tr key={r.id} className="hover:bg-gray-50/60">
                   <td className="px-3 py-3"><Checkbox checked={!!picked[r.id]} onChange={() => setPicked((p) => ({ ...p, [r.id]: !p[r.id] }))} /></td>
-                  <td className="px-3 py-3 font-mono text-[0.78rem] whitespace-nowrap"><Link className="text-maroon-700 font-semibold hover:underline" to={`/admin/stores/item/${r.tag_id}`}>{r.tag_id}</Link></td>
+                  <td className="px-3 py-3 font-mono text-[0.78rem] whitespace-nowrap"><Link className="text-maroon-700 font-semibold hover:underline" to={itemPath(r.tag_id)}>{r.tag_id}</Link></td>
                   <td className="px-3 py-3"><div className="font-semibold text-gray-800">{tr(r.description || r.item_name)}</div>
                     <div className="text-[0.6875rem] text-gray-500">{[tr(r.item_name), tr(r.details), r.weight_g ? `${num(r.weight_g)} ${gramUnit()}` : ''].filter(Boolean).join(' · ')}</div>
                     {!auctionable.has(r.category_id) && <div className="text-[0.6875rem] text-gray-500 italic">{tr('Tracked only — never auctioned')}</div>}</td>

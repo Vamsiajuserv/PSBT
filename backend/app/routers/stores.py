@@ -1164,9 +1164,11 @@ def recent_activity(limit: int = 10, db: Session = Depends(get_db), user=Depends
     return {"items": out[:limit]}
 
 
-@router.get("/items/{key}")
+@router.get("/items/{key:path}")
 def item_detail(key: str, db: Session = Depends(get_db), user=Depends(read)):
-    """One piece and its full history — by ID (PAN-00003) or internal id."""
+    """One piece and its full history — by ID (PAN-00003) or internal id.
+
+    `:path` because an ID can hold a "/" — a part split off a bundle is PAN-00051/2 (2026-12-07)."""
     item = db.query(StockItem).filter(func.upper(StockItem.tag_id) == key.strip().upper()).first()
     if not item and key.isdigit():
         item = db.get(StockItem, int(key))

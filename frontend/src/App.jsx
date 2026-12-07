@@ -7,6 +7,7 @@ import { RequireAuth, useAuth } from './auth/AuthContext.jsx'
 import { canAccessKey } from './auth/access.js'
 import { LanguageProvider, tr } from './i18n/LanguageContext.jsx'
 import { SiteProvider } from './lib/SiteContext.jsx'
+import { scrollPageTop } from './lib/scrollTop.js'
 import { DialogHost } from './components/common/Dialog.jsx'
 
 // Loading spinner for lazy-loaded pages
@@ -115,7 +116,7 @@ function AdminHome() {
 function ScrollToTop() {
   const { pathname } = useLocation()
   useEffect(() => {
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+    scrollPageTop()   // the window and the staff screens' content panel
   }, [pathname])
   return null
 }
@@ -206,6 +207,7 @@ export default function App() {
         <Route path="stores/open-sale" element={<Guard k="stores/open-sale"><OpenSale /></Guard>} />
         <Route path="stores/item" element={<Guard k="stores/item"><ItemHistory /></Guard>} />
         <Route path="stores/item/:tag" element={<Guard k="stores/item"><ItemHistory /></Guard>} />
+        <Route path="stores/item/:tag/*" element={<Guard k="stores/item"><ItemHistory /></Guard>} />
         <Route path="stores/locations" element={<Guard k="stores/locations"><StoreLocations /></Guard>} />
       </Route>
 

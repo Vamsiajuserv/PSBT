@@ -8,7 +8,7 @@ import { TableStates } from '../../../components/common/states.jsx'
 import { Select, DateField } from '../../../components/common/Field.jsx'
 import { confirmDialog, promptDialog, toast } from '../../../components/common/Dialog.jsx'
 import { T, tr, personName, useLang } from '../../../i18n/LanguageContext.jsx'
-import { isCommitteeUser, canSellOrDamage, isStoresOfficer, staffName, useStoresMeta, sourceRef, DeityBadge, BundleBadge, StoresTabs } from './shared.jsx'
+import { itemPath, isCommitteeUser, canSellOrDamage, isStoresOfficer, staffName, useStoresMeta, sourceRef, DeityBadge, BundleBadge, StoresTabs } from './shared.jsx'
 import { useTemple } from '../../../lib/SiteContext.jsx'
 import BuyerField, { MOBILE_OK, NAME_OK } from '../../../components/admin/BuyerField.jsx'
 
@@ -124,7 +124,7 @@ export default function OpenSale() {
             <tbody className="divide-y divide-gray-100">
               {items.map((i) => (
                 <tr key={i.id} className="hover:bg-gray-50/60">
-                  <td className="pl-5 pr-4 py-3 font-mono text-[0.78rem] whitespace-nowrap"><Link className="text-maroon-700 font-semibold hover:underline" to={`/admin/stores/item/${i.tag_id}`}>{i.tag_id}</Link>{i.pieces > 1 && <div className="mt-1"><BundleBadge item={i} /></div>}{i.deity_used && <div className="mt-1"><DeityBadge item={i} /></div>}</td>
+                  <td className="pl-5 pr-4 py-3 font-mono text-[0.78rem] whitespace-nowrap"><Link className="text-maroon-700 font-semibold hover:underline" to={itemPath(i.tag_id)}>{i.tag_id}</Link>{i.pieces > 1 && <div className="mt-1"><BundleBadge item={i} /></div>}{i.deity_used && <div className="mt-1"><DeityBadge item={i} /></div>}</td>
                   <td className="px-4 py-3"><div className="font-semibold text-gray-800">{tr(i.description || i.item_name)}</div><div className="text-[0.6875rem] text-gray-500">{[tr(i.item_name), tr(i.details)].filter(Boolean).join(' · ')}</div></td>
                   <td className="px-4 py-3 text-right tabular-nums font-bold text-maroon-800 whitespace-nowrap">{inr(i.open_sale_price)}{i.pieces > 1 && <div className="text-[0.6875rem] font-normal text-gray-500">{tr('per piece')}</div>}</td>
                   <td className="px-4 py-3 text-[0.8125rem]">{staffName(i.open_sale_by)}<div className="text-[0.6875rem] text-gray-400">{fmtStamp(i.open_sale_at)}</div></td>
@@ -173,7 +173,7 @@ export default function OpenSale() {
               {(sales?.items || []).map((s) => (
                 <tr key={s.id}>
                   <td className="pl-5 pr-4 py-3 font-mono text-[0.78rem]">{s.receipt_no}</td>
-                  <td className="px-4 py-3"><Link className="font-mono text-[0.78rem] text-maroon-700 font-semibold hover:underline" to={`/admin/stores/item/${s.tag_id}`}>{s.tag_id}</Link> · {tr(s.item_name)}</td>
+                  <td className="px-4 py-3"><Link className="font-mono text-[0.78rem] text-maroon-700 font-semibold hover:underline" to={itemPath(s.tag_id)}>{s.tag_id}</Link> · {tr(s.item_name)}</td>
                   <td className="px-4 py-3">{personName({ name: s.buyer_name }, lang)}{' '}
                     {s.devotee_code ? <Pill tone="green">{tr('Devotee')} {s.devotee_code}</Pill> : <Pill tone="gray">{tr('Outsider')}</Pill>}
                     {s.buyer_mobile && <div className="text-[0.6875rem] text-gray-400">{s.buyer_mobile}</div>}</td>

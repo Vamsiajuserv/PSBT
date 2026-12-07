@@ -9,7 +9,8 @@ import { TableStates } from '../../../components/common/states.jsx'
 import { Select, Checkbox } from '../../../components/common/Field.jsx'
 import { promptDialog, toast } from '../../../components/common/Dialog.jsx'
 import { T, tr, personName, useLang, gramUnit } from '../../../i18n/LanguageContext.jsx'
-import { STATUS_TONE, STATUSES, AWAITING, ISSUED, MISSING, KEPT, WRITEOFF_REQ, StickerSheet, BundleBadge, canWriteStores, canPrintStickers, canDamageStock, canPlaceStock, canIssueStock, staffName, useStoresMeta, sourceRef, DeityBadge, StoresTabs } from './shared.jsx'
+import { itemPath, STATUS_TONE, STATUSES, AWAITING, ISSUED, MISSING, KEPT, WRITEOFF_REQ, StickerSheet, BundleBadge, canWriteStores, canPrintStickers, canDamageStock, canPlaceStock, canIssueStock, staffName, useStoresMeta, sourceRef, DeityBadge, StoresTabs } from './shared.jsx'
+import { IssueDrawer } from './issue.jsx'
 
 const SIZE = 25
 // Stock Register tabs (2026-11-16): what the temple holds / what has left for good
@@ -66,8 +67,9 @@ export default function StockRegister() {
   const canPlace = canPlaceStock(user)     // Stores Officer + Administrator
   const canIssue = canIssueStock(user)     // Stores Officer + Administrator
   const canPrint = canPrintStickers(user)  // print a sticker again: not Counter Staff (2026-11-27)
-  // Issuing is done only in Issue & Return; the item ID opens its history (client, 2026-11-27)
-  const canPick = canPrint || canPlace   // the tick boxes serve Print stickers and Place selected
+  // Issue from the register again (client, 2026-12-07): a row's Issue, or tick In Store pieces → Issue selected.
+  // Items Lent Out keeps the slips and the returns.
+  const canPick = canPrint || canPlace || canIssue   // the tick boxes serve Print stickers, Place selected and Issue selected
   const canTag = canAccessKey(user, 'stores/pending')
   const { categories, locations, activeLocations } = useStoresMeta()
   const tagged = categories.filter((c) => c.tracking === 'Tagged')
@@ -97,6 +99,7 @@ export default function StockRegister() {
   const [moveFor, setMoveFor] = useState(null)
   const [placeFor, setPlaceFor] = useState(null)   // { items: [...], location_id, note }
   const [placing, setPlacing] = useState(false)
+  const [issueFor, setIssueFor] = useState(null)   // pieces to issue
 
   const load = useCallback(async () => {
     setLoading(true); setLoadErr('')
@@ -125,6 +128,8 @@ export default function StockRegister() {
   const c = (s) => by[s]?.count ?? 0
   const pickedRows = rows.filter((r) => picked[r.id])
   const pickedAwaiting = pickedRows.filter((r) => r.status === AWAITING)
+  const issuable = (r) => r.status === 'In Store' && !(r.bundle && r.pieces < 1)
+  const pickedInStore = pickedRows.filter(issuable)
   const showStatus = (s) => { const z = { ...f, status: s }; setF(z); setPage(1); setApplied(z) }
   const showTab = (held) => { const z = { ...f, held, status: '' }; setF(z); setPage(1); setApplied(z); setView('pieces') }
   const tabStatuses = applied.held === 'out' ? GONE_OUT : applied.held === 'in' ? IN_HAND : [...IN_HAND, ...GONE_OUT]
@@ -132,6 +137,7 @@ export default function StockRegister() {
   const apply = () => { setPage(1); setApplied(f) }
   const clear = () => { const z = { ...NO_FILTER, held: applied.held || 'in' }; setF(z); setPage(1); setApplied(z) }
   const rowActions = (r) => [
+    canIssue && issuable(r) && [tr('Issue'), Send, () => setIssueFor([r]), 'text-maroon-700'],
     canWrite && ['In Store', 'In Open Sale'].includes(r.status) && [tr('Move to another location'), PackageOpen, () => setMoveFor({ item: r, location_id: '' }), 'text-blue-700'],
     canPlace && r.status === AWAITING && [tr('Place in a location'), MapPin, () => setPlaceFor({ items: [r], location_id: '', note: '' }), 'text-orange-700'],
     canDamage && ['In Store', AWAITING].includes(r.status) && [tr('Ask to write off'), XCircle, () => writeOff(r), 'text-red-600'],
@@ -179,6 +185,7 @@ export default function StockRegister() {
       <PageTitle title={tr('Stock Register')} subtitle={tr('Every tagged piece the temple has received — where it is kept and where it went.')}
         actions={<span className="inline-flex items-center gap-2">
           {canPlace && pickedAwaiting.length > 0 && <button onClick={() => setPlaceFor({ items: pickedAwaiting, location_id: '', note: '' })} className="btn-outline !py-2.5 !border-orange-300 !text-orange-700"><MapPin size={15} />{' '}{tr('Place selected')} ({pickedAwaiting.length})</button>}
+          {canIssue && pickedInStore.length > 0 && <button onClick={() => setIssueFor(pickedInStore)} className="btn-outline !py-2.5"><Send size={15} />{' '}{tr('Issue selected')} ({pickedInStore.length})</button>}
           {canPrint && <button disabled={!pickedRows.length} onClick={() => setStickers(pickedRows)} title={pickedRows.length ? undefined : tr('Tick the pieces to print stickers for')} className="btn-outline !py-2.5 disabled:opacity-50 disabled:cursor-not-allowed"><Tags size={15} />{' '}{tr('Print stickers')}{pickedRows.length > 0 && ` (${pickedRows.length})`}</button>}
           {canIssue && <Link to="/admin/stores/manual" className="btn-maroon !py-2.5"><Plus size={16} />{' '}<T>Manual Stock Entry</T></Link>}
         </span>} />
@@ -277,7 +284,7 @@ export default function StockRegister() {
                 return (
                 <tr key={r.id} className="hover:bg-gray-50/60 align-top">
                   {canPick && <td className="px-3 py-3"><Checkbox checked={!!picked[r.id]} onChange={() => setPicked((p) => ({ ...p, [r.id]: !p[r.id] }))} /></td>}
-                  <td className="px-3 py-3"><div className="flex items-center gap-2 flex-wrap"><Link className="font-mono text-[0.78rem] text-maroon-700 font-semibold hover:underline whitespace-nowrap" to={`/admin/stores/item/${r.tag_id}`}>{r.tag_id}</Link>
+                  <td className="px-3 py-3"><div className="flex items-center gap-2 flex-wrap"><Link className="font-mono text-[0.78rem] text-maroon-700 font-semibold hover:underline whitespace-nowrap" to={itemPath(r.tag_id)}>{r.tag_id}</Link>
                     <BundleBadge item={r} />{r.deity_used && <DeityBadge item={r} />}</div>
                     <div className="text-[0.8125rem] font-semibold text-gray-800 mt-0.5">{tr(r.description || r.item_name)}</div>
                     <div className="text-[0.6875rem] text-gray-500">{[r.description && tr(r.item_name), tr(r.details), r.weight_g ? `${num(r.weight_g)} ${gramUnit()}` : ''].filter(Boolean).join(' · ')}</div></td>
@@ -352,6 +359,7 @@ export default function StockRegister() {
           </form>
         </div>
       )}
+      {issueFor && <IssueDrawer preset={issueFor} onClose={() => { setIssueFor(null); setPicked({}); load() }} />}
       {stickers && <StickerSheet items={stickers} title={tr('Selected pieces')} onClose={() => setStickers(null)} />}
     </div>
   )

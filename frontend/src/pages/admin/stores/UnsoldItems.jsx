@@ -8,7 +8,7 @@ import { TableStates } from '../../../components/common/states.jsx'
 import { Select, Checkbox } from '../../../components/common/Field.jsx'
 import { promptDialog, toast } from '../../../components/common/Dialog.jsx'
 import { T, tr, personName, useLang, gramUnit } from '../../../i18n/LanguageContext.jsx'
-import { useStoresMeta, isCommitteeUser, sourceRef, DeityBadge, BundleBadge, StoresTabs } from './shared.jsx'
+import { itemPath, useStoresMeta, isCommitteeUser, sourceRef, DeityBadge, BundleBadge, StoresTabs } from './shared.jsx'
 import { StockAuctionDrawer } from '../auction/LotAuction.jsx'
 
 // Creating an auction needs Auction write: Counter Staff, Committee, Administrator
@@ -40,6 +40,9 @@ export default function UnsoldItems() {
     const t = q.trim().toLowerCase()
     return t ? rows.filter((r) => `${r.tag_id} ${r.description || ''} ${r.details || ''} ${r.donor_name || ''} ${r.source_ref || ''} ${r.donation_code || ''} ${r.last_auction_code || ''}`.toLowerCase().includes(t)) : rows
   }, [rows, q])
+  // Tick boxes only for a role with a button for them: Committee (Open Sale) or Admin / Counter Staff (re-auction).
+  // Stores Officer and Accountant view the list (2026-12-07).
+  const canPick = isCommitteeUser(user) || canAuction(user)
   const chosen = view.filter((r) => picked[r.id])   // only ticked pieces still on screen
   const oneType = useMemo(() => new Set(chosen.map((r) => r.category_id)).size <= 1, [chosen])
   const reauction = () => {
@@ -92,8 +95,8 @@ export default function UnsoldItems() {
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead><tr className="bg-gray-50/70 text-left text-[0.6875rem] uppercase tracking-wide text-gray-700">
-              <th className="pl-5 pr-2 py-3 w-10"><Checkbox checked={view.length > 0 && view.every((r) => picked[r.id])}
-                onChange={() => { const all = view.every((r) => picked[r.id]); setPicked(all ? {} : Object.fromEntries(view.map((r) => [r.id, true]))) }} /></th>
+              {canPick && <th className="pl-5 pr-2 py-3 w-10"><Checkbox checked={view.length > 0 && view.every((r) => picked[r.id])}
+                onChange={() => { const all = view.every((r) => picked[r.id]); setPicked(all ? {} : Object.fromEntries(view.map((r) => [r.id, true]))) }} /></th>}
               <th className="px-4 py-3 font-semibold whitespace-nowrap">{tr('ID')}</th><th className="px-4 py-3 font-semibold">{tr('Item')}</th>
               <th className="px-4 py-3 font-semibold whitespace-nowrap text-center">{tr('Times unsold')}</th><th className="px-4 py-3 font-semibold whitespace-nowrap">{tr('Last auction')}</th>
               <th className="px-4 py-3 font-semibold text-right whitespace-nowrap">{tr('Last base ₹')}</th><th className="px-4 py-3 font-semibold">{tr('Location')}</th>
@@ -102,8 +105,8 @@ export default function UnsoldItems() {
             <tbody className="divide-y divide-gray-100">
               {view.map((r) => (
                 <tr key={r.id} className="hover:bg-gray-50/60">
-                  <td className="pl-5 pr-2 py-3"><Checkbox checked={!!picked[r.id]} onChange={() => setPicked((p) => ({ ...p, [r.id]: !p[r.id] }))} /></td>
-                  <td className="px-4 py-3 font-mono text-[0.78rem] whitespace-nowrap"><Link className="text-maroon-700 font-semibold hover:underline" to={`/admin/stores/item/${r.tag_id}`}>{r.tag_id}</Link>{r.bundle && <div className="mt-1"><BundleBadge item={r} /></div>}{r.deity_used && <div className="mt-1"><DeityBadge item={r} /></div>}</td>
+                  {canPick && <td className="pl-5 pr-2 py-3"><Checkbox checked={!!picked[r.id]} onChange={() => setPicked((p) => ({ ...p, [r.id]: !p[r.id] }))} /></td>}
+                  <td className="px-4 py-3 font-mono text-[0.78rem] whitespace-nowrap"><Link className="text-maroon-700 font-semibold hover:underline" to={itemPath(r.tag_id)}>{r.tag_id}</Link>{r.bundle && <div className="mt-1"><BundleBadge item={r} /></div>}{r.deity_used && <div className="mt-1"><DeityBadge item={r} /></div>}</td>
                   <td className="px-4 py-3"><div className="font-semibold text-gray-800">{tr(r.description || r.item_name)}</div>
                     <div className="text-[0.6875rem] text-gray-500">{[tr(r.item_name), tr(r.details), r.weight_g ? `${r.weight_g} ${gramUnit()}` : ''].filter(Boolean).join(' · ')}</div></td>
                   <td className="px-4 py-3 text-center"><Pill tone={r.unsold_count >= 2 ? 'red' : 'orange'}>×{r.unsold_count}</Pill></td>
@@ -114,7 +117,7 @@ export default function UnsoldItems() {
                   <td className="pl-4 pr-5 py-3 text-right tabular-nums whitespace-nowrap">{r.est_value != null ? inr(r.est_value) : '—'}</td>
                 </tr>
               ))}
-              {view.length === 0 && <TableStates colSpan={9} loading={loading} error={loadErr} onRetry={load}
+              {view.length === 0 && <TableStates colSpan={canPick ? 9 : 8} loading={loading} error={loadErr} onRetry={load}
                 empty={rows.length ? tr('No pieces match this search.') : tr('No unsold pieces — everything offered so far has sold.')} />}
             </tbody>
           </table>

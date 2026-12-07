@@ -7,7 +7,7 @@ import { Select, DateField } from '../../../components/common/Field.jsx'
 import ExportButtons from '../../../components/common/ExportButtons.jsx'
 import { T, tr, getLang, gramUnit } from '../../../i18n/LanguageContext.jsx'
 import { useTemple } from '../../../lib/SiteContext.jsx'
-import { STATUS_TONE, StoresTabs } from './shared.jsx'
+import { itemPath, STATUS_TONE, StoresTabs } from './shared.jsx'
 
 const g3 = (n) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 })
 const errText = (ex, fallback) => tr(getErrorMessage(ex, fallback)).replace(/^Value error, /, '')
@@ -163,7 +163,7 @@ export default function ValuablesStatement() {
               <tbody className="divide-y divide-gray-100">
                 {pieces.map((p) => (
                   <tr key={p.tag_id}>
-                    <td className="px-3 py-2 font-mono text-[0.78rem] font-semibold"><Link to={`/admin/stores/item/${p.tag_id}`} className="text-maroon-700 hover:underline">{p.tag_id}</Link></td>
+                    <td className="px-3 py-2 font-mono text-[0.78rem] font-semibold"><Link to={itemPath(p.tag_id)} className="text-maroon-700 hover:underline">{p.tag_id}</Link></td>
                     <td className="px-3 py-2">{tr(p.description || p.item_name)}</td>
                     <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap">{g3(p.weight_g)} {gramUnit()}</td>
                     <td className="px-3 py-2 text-gray-600">{tr(p.location || '—')}</td>

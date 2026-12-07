@@ -5736,7 +5736,7 @@ const UI_TE = {
   'Thank you for your generous contribution to Annadanam.': 'అన్నదానానికి మీ ఉదార సహకారానికి ధన్యవాదాలు.',
   '{count} record(s) · exported {date}': '{count} రికార్డులు · ఎగుమతి తేదీ {date}',
   // Stores — Issue & Return, Missing Items
-  'Issue & Return': 'జారీ & తిరిగి స్వీకరణ',
+  'Items Lent Out': 'అరువుగా ఇచ్చిన వస్తువులు',
   'Issue items': 'వస్తువులు జారీ చేయండి',
   'Issue selected': 'ఎంచుకున్నవి జారీ చేయండి',
   'Issue': 'జారీ చేయండి',
