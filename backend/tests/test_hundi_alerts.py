@@ -1,6 +1,7 @@
 """Hundi count alerts (staff bell / Alerts page): the assigned committee members are asked to
 approve, the Administrator follows every step, a rejection goes back to whoever counted it, and
-the Accountant hears when the cash is cleared to deposit. Run from backend/:
+Counter Staff + Administrator are told to deposit / store once it is approved and the Accountant
+only hears of it (information only, 2026-12-08). Run from backend/:
     python -m unittest discover -s tests -t .
 """
 import unittest
@@ -70,12 +71,13 @@ class HundiAlerts(unittest.TestCase):
             self.assertEqual(a[0]["event"], "hundi")
             self.assertEqual(a[0]["params"]["code"], h.code)
             self.assertEqual(a[0]["params"]["amount"], "1,200")
-            self.assertEqual(a[0]["link"], "/admin/hundi")
+            # opens the pending counts with no date limit (2026-12-08)
+            self.assertEqual(a[0]["link"], "/admin/hundi?verification=Pending%20Verification&start=&end=")
         self.assertEqual(self.stages("admin"), ["submitted"])
         for other in ("m3", "cm", "acc", "counter1", "store"):
             self.assertEqual(self.alerts(other), [], other)
 
-    def test_approving_marks_the_members_alert_read_and_full_approval_tells_admin_and_accountant(self):
+    def test_approving_marks_the_members_alert_read_and_full_approval_tells_counter_admin_and_accountant(self):
         h = self.count()
         r.verify_hundi(h.id, self.req, self.db, self.u["m1"])
         self.assertEqual(self.unread("m1"), 0)
@@ -83,15 +85,20 @@ class HundiAlerts(unittest.TestCase):
         self.assertEqual(self.alerts("acc"), [])               # not yet: only 1 of 2
         r.verify_hundi(h.id, self.req, self.db, self.u["m2"])
         self.assertEqual(self.unread("m2"), 0)
-        self.assertEqual(self.stages("acc"), ["verified"])
+        # Counter Staff + Administrator deposit / store it; the Accountant is only told (2026-12-08)
+        self.assertEqual(self.stages("acc"), ["verified_info"])
         self.assertEqual(self.stages("admin"), ["verified", "submitted"])
+        self.assertEqual(self.stages("counter1"), ["verified"])
         self.assertEqual(self.alerts("acc")[0]["params"]["by"], "Member 1 & Member 2")
-        self.assertNotIn("verified", self.stages("counter1"))
+        self.assertEqual(self.alerts("counter1")[0]["link"], f"/admin/hundi?q={h.code}&start=&end=")
+        for other in ("store", "m3", "cm"):
+            self.assertNotIn("verified", self.stages(other), other)
 
     def test_admin_override_also_alerts_the_accountant(self):
         h = self.count()
         r.verify_hundi(h.id, self.req, self.db, self.u["admin"])
-        self.assertEqual(self.stages("acc"), ["verified"])
+        self.assertEqual(self.stages("acc"), ["verified_info"])
+        self.assertEqual(self.stages("counter1"), ["verified"])
         self.assertIn("Admin override", self.alerts("acc")[0]["params"]["by"])
 
     def test_rejection_alerts_admin_and_the_counter_with_the_reason(self):
@@ -102,6 +109,7 @@ class HundiAlerts(unittest.TestCase):
             self.assertEqual(a["params"]["stage"], "rejected", who)
             self.assertEqual(a["params"]["reason"], "Notes short by 100")
             self.assertEqual(a["params"]["by"], "M1")
+            self.assertEqual(a["link"], f"/admin/hundi?q={h.code}&start=&end=")
         self.assertEqual(self.unread("m1"), 0)                  # the rejecting member dealt with it
         self.assertEqual(self.stages("m2"), ["approve"])        # nothing new for the other member
         self.assertEqual(self.alerts("acc"), [])

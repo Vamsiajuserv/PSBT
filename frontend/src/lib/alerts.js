@@ -67,7 +67,7 @@ export function alertText(a) {
       return storesText(p, join)
     case 'open_sale':     // the Committee put pieces on Open Sale → Counter Staff (2026-12-08)
       return { title: tr('Pieces put on Open Sale'), body: join(`${p.n} ${tr('piece(s)')}`, p.item && tr(p.item), p.tags, `₹${p.price} ${tr('each')}`, p.by && `${tr('Price set by')} ${p.by}`),
-        action: tr('Sell them from Open Sale') }
+        action: tr('Sell them from Sales from Stock › On Sale') }
     case 'donation_big':
       return { title: tr('Big donation'), body: join(who, fund, `₹${p.amount}`), action: tr('Consider thanking the donor') }
     default:
@@ -111,6 +111,9 @@ function hundiText(p, join) {
     case 'verified':
       return { title: tr('Hundi count approved'), body: join(head, p.by && `${tr('Approved by')} ${p.by}`),
         action: Number(String(p.cash || 0).replace(/,/g, '')) > 0 ? tr('Deposit the cash in the bank') : tr('Store the valuables in custody') }
+    case 'verified_info':   // the Accountant: told only — Counter Staff deposit / store it (2026-12-08)
+      return { title: tr('Hundi count approved'), body: join(head, p.by && `${tr('Approved by')} ${p.by}`),
+        action: tr('For information — the Counter Staff deposit the cash / store the valuables') }
     default:
       return { title: tr('Hundi'), body: head, action: '' }
   }

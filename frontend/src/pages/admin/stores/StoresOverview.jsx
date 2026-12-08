@@ -64,7 +64,7 @@ export default function StoresOverview() {
         <StatTile icon={Undo2} color="#7c3aed" bg="bg-violet-50" title={tr('Unsold Items')} value={v(data?.unsold)}
           sub={tr('Back in store after an auction')} onClick={() => navigate('/admin/stores/unsold')} />
         <StatTile icon={Hourglass} color="#2563eb" bg="bg-blue-50" title={tr('Purchased Items')} value={v(data?.summary?.pending_manual)}
-          sub={tr('Waiting for committee verification')} onClick={() => navigate('/admin/stores/manual')} />
+          sub={tr('Waiting for committee verification')} onClick={() => navigate('/admin/stores/manual?status=Pending%20Verification')} />
         <StatTile icon={Send} color="#8a1c1c" bg="bg-maroon-50" title={tr('Out on issue')} value={v(data?.out)}
           sub={data?.overdue ? `${num(data.overdue)} ${tr('overdue')} ⚠` : tr('Lent out, not yet back')} onClick={() => navigate(data?.overdue ? '/admin/stores/issue?tab=overdue' : '/admin/stores/issue')} />
         {/* the number is what the Committee must decide; pieces still being looked for are the line below (2026-12-07) */}

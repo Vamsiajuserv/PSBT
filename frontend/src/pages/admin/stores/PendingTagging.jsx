@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { Tag, PackageCheck, AlertTriangle, CheckCircle2 } from 'lucide-react'
 import { PageTitle, Pill, Pager, inr, fmtDate, fmtStamp } from '../../../components/admin/ui.jsx'
 import { StoresAPI, getErrorMessage } from '../../../api/client.js'
@@ -36,6 +37,7 @@ export default function PendingTagging() {
   const canWrite = canWriteStores(user)
   const canReceive = canReceiveStock(user)
   const canClose = canCloseShortage(user)
+  const shortActs = canReceive || canClose      // no empty Actions column for a view-only role (2026-12-08)
   const [rows, setRows] = useState([])
   const [shorts, setShorts] = useState([])
   const [openShorts, setOpenShorts] = useState(0)
@@ -44,7 +46,12 @@ export default function PendingTagging() {
   // Receive at store merged into tagging (2026-11-15): receipts are tagged straight away; when fewer
   // pieces arrived, "Fewer arrived" on the row records it (a shortage the Committee closes)
   // ?tab=short opens Shortages (the Overview's and Day Closing's "shortage(s) open" — 2026-12-07)
-  const [tab, setTab] = useState(() => (new URLSearchParams(window.location.search).get('tab') === 'short' ? 'short' : 'tag'))
+  // The Committee only closes shortages here: it opens on Shortages (2026-12-08). The tab follows the address,
+  // so an alert clicked while already on this screen switches to it.
+  const [params] = useSearchParams()
+  const urlTab = params.get('tab')
+  const [tab, setTab] = useState(() => (urlTab === 'short' || urlTab === 'tag' ? urlTab : canClose && !canWrite ? 'short' : 'tag'))
+  useEffect(() => { if (urlTab === 'short' || urlTab === 'tag') setTab(urlTab) }, [urlTab])
   const [closedShorts, setClosedShorts] = useState(false)
   const [type, setType] = useState('')
   const [find, setFind] = useState('')   // To tag: receipt / hundi / entry no., donor or item (2026-12-07)
@@ -96,10 +103,13 @@ export default function PendingTagging() {
 
   return (
     <div>
-      <PageTitle title={tr('Receive & Tag')} subtitle={tr('Counter receipts, hundi valuables and purchased items waiting to be received and given their IDs.')} />
+      {/* the two tabs' how-to lines live in ⓘ (2026-12-08) — they took a row on every visit */}
+      <PageTitle title={tr('Receive & Tag')} subtitle={tr('Counter receipts, hundi valuables and purchased items waiting to be received and given their IDs.')}
+        help={<><p><b>{tr('To tag')}:</b> {tr('Give every piece its ID, sticker and shelf. If fewer arrived than the receipt says, use "Fewer arrived".')}</p>
+          <p><b>{tr('Shortages')}:</b> {tr('Less arrived than billed or counted. When the rest arrives, receive it; otherwise the committee closes it.')}</p></>} />
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden flex flex-col min-h-[36rem]">
-        {/* One fixed-height bar for every tab (filters sit beside their label), and every tab has
-            its one-line hint below — so neither the tabs nor the table move when switching tabs */}
+        {/* One fixed-height bar for every tab (filters sit beside their label), so neither the tabs nor
+            the table move when switching tabs */}
         <div className="px-5 py-3 flex flex-wrap items-center gap-3 justify-between border-b border-gray-100 min-h-[4.25rem]">
           <div className="flex flex-wrap gap-1">
             {tabBtn('tag', 'To tag', toTag.length)}{tabBtn('short', 'Shortages', openShorts, true)}
@@ -115,10 +125,6 @@ export default function PendingTagging() {
             <label className="inline-flex items-center gap-2 text-[0.8125rem] text-gray-600">
               <input type="checkbox" checked={closedShorts} onChange={(e) => setClosedShorts(e.target.checked)} /><T>Show closed</T></label>)}
         </div>
-
-        <div className="px-5 py-3 text-[0.75rem] text-gray-500 bg-gray-50/60 border-b border-gray-100 truncate">
-          {tab === 'tag' ? tr('Give every piece its ID, sticker and shelf. If fewer arrived than the receipt says, use "Fewer arrived".')
-              : tr('Less arrived than billed or counted. When the rest arrives, receive it; otherwise the committee closes it.')}</div>
 
         {tab === 'tag' && (
           <div className="overflow-x-auto">
@@ -163,7 +169,7 @@ export default function PendingTagging() {
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead><tr className="bg-gray-50/70 text-left text-[0.6875rem] uppercase tracking-wide text-gray-700">
-                {['Shortage', 'Item', 'Billed / counted', 'Received', 'Short', 'Billed by → Received by', 'Reason', 'Status', 'Actions'].map(th)}
+                {['Shortage', 'Item', 'Billed / counted', 'Received', 'Short', 'Billed by → Received by', 'Reason', 'Status', ...(shortActs ? ['Actions'] : [])].map(th)}
               </tr></thead>
               <tbody className="divide-y divide-gray-100">
                 {cut(shorts).map((s) => {
@@ -186,13 +192,14 @@ export default function PendingTagging() {
                       <td className="px-4 py-3 text-[0.8125rem] text-gray-700 max-w-[14rem]">{tr(s.short_reason || '')}{s.short_note && <div className="text-[0.6875rem] text-gray-500">{s.short_note}</div>}</td>
                       <td className="px-4 py-3"><Pill tone={open ? 'red' : 'green'}>{tr(open ? 'Open' : s.status === 'Received' ? 'Rest received' : 'Closed')}</Pill>
                         {!open && <div className="text-[0.6875rem] text-gray-500 mt-1">{s.close_note} — {staffName(s.closed_by || '')} · {fmtStamp(s.closed_at)}</div>}</td>
+                      {shortActs && (
                       <td className="px-4 py-3"><div className="flex flex-wrap gap-1.5">
                         {open && canReceive && !s.voided && <button onClick={() => setReceiving({ row: s, rest: true })} className="h-8 px-2.5 inline-flex items-center gap-1 rounded-lg border border-emerald-300 text-emerald-700 hover:bg-emerald-50 text-[0.75rem] font-semibold whitespace-nowrap"><PackageCheck size={14} />{tr('Received the rest')}</button>}
                         {open && canClose && s.received_by_user !== user?.username && <button onClick={() => closeShortage(s)} className="h-8 px-2.5 inline-flex items-center gap-1 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 text-[0.75rem] font-semibold whitespace-nowrap"><CheckCircle2 size={14} />{tr('Close shortage')}</button>}
-                      </div></td>
+                      </div></td>)}
                     </tr>)
                 })}
-                {shorts.length === 0 && <TableStates colSpan={9} loading={loading} error={loadErr} onRetry={load} empty={closedShorts ? tr('No closed shortages yet.') : tr('No open shortages.')} />}
+                {shorts.length === 0 && <TableStates colSpan={shortActs ? 9 : 8} loading={loading} error={loadErr} onRetry={load} empty={closedShorts ? tr('No closed shortages yet.') : tr('No open shortages.')} />}
               </tbody>
             </table>
           </div>

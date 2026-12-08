@@ -403,7 +403,7 @@ export default function Donations() {
     const cls = 'mt-1 inline-flex items-center gap-1 text-[0.6875rem] font-semibold text-maroon-700 hover:underline'
     if (st.tracking === 'Quantity') {
       return canAccessKey(user, 'stores/consumables')
-        ? <div><Link to={`/admin/stores/consumables?item=${st.category_id}&q=${encodeURIComponent(d.donation_code || d.receipt_no)}`} className={cls}><Boxes size={12} />{tr('In Consumable Stock Management')}</Link></div>
+        ? <div><Link to={`/admin/stores/consumables?item=${st.category_id}&q=${encodeURIComponent(d.donation_code || d.receipt_no)}`} className={cls}><Boxes size={12} />{tr('In Stock Register › Consumables')}</Link></div>
         : null
     }
     if (!canAccessKey(user, 'stores/register')) return null
@@ -431,18 +431,19 @@ export default function Donations() {
   const exportTotal = canSeeAmounts ? { receipt_no: 'Total', amount: dataForExport.reduce((s, d) => s + Number(d.amount || 0), 0) } : null
   return (
     <div>
+      {/* Donations | Annadanam switch sits in the title row (was its own row) (2026-12-08) */}
       <PageTitle title={tr("Donation Management")} subtitle={tr("Record, manage and view all donations.")}
+        middle={showAnnadanam && (
+          <div className="inline-flex rounded-lg border border-gray-200 bg-white p-1 shadow-sm" role="tablist" aria-label={tr('Donation views')}>
+            {[['donations', 'Donations'], ['annadanam', 'Annadanam']].map(([v, label]) => (
+              <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => view !== v && switchView(v)}
+                className={`px-4 py-1.5 rounded-md text-[0.8125rem] font-semibold transition-colors ${view === v ? 'bg-maroon-700 text-cream' : 'text-gray-600 hover:bg-gray-50'}`}>{tr(label)}</button>
+            ))}
+          </div>
+        )}
         actions={<span className="inline-flex items-center gap-2">{view === 'donations' && <ExportButtons title={tr("Donation Register")} columns={EXPORT_COLS} rows={exportRows} total={exportTotal}
           screen="Donation Register" start={start} end={end} available={total} filters={[['Search', q], ['Type', type], ['Category', category], ['Payment mode', mode], ...colFilters(filters, sortColumns)]} />}{canWrite ? <button onClick={() => { setDrawer({ ...newDonation(), donation_type: view === 'annadanam' && annadanamTab ? 'Annadanam' : 'Cash' }); setDq(''); setDevResults([]); setFormErr(null); setMobileError('') }} className="btn-maroon !py-2.5"><Plus size={16} />{' '}<T>Record Donation</T></button> : <span className="px-2.5 py-1 rounded-full text-[0.6875rem] font-semibold bg-blue-50 text-blue-700"><T>View only</T></span>}</span>} />
 
-      {showAnnadanam && (
-        <div className="inline-flex mb-4 rounded-lg border border-gray-200 bg-white p-1 shadow-sm" role="tablist" aria-label={tr('Donation views')}>
-          {[['donations', 'Donations'], ['annadanam', 'Annadanam']].map(([v, label]) => (
-            <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => view !== v && switchView(v)}
-              className={`px-4 py-1.5 rounded-md text-[0.8125rem] font-semibold transition-colors ${view === v ? 'bg-maroon-700 text-cream' : 'text-gray-600 hover:bg-gray-50'}`}>{tr(label)}</button>
-          ))}
-        </div>
-      )}
 
       {view === 'annadanam' ? <AnnadanamRegister key={annadanamKey} /> : <>
       {user?.role !== 'Counter Staff' && (
@@ -452,7 +453,7 @@ export default function Donations() {
           <StatTile icon={CalendarDays} color="#7c3aed" bg="bg-violet-50" title={tr("This Month Donations")}
             value={stats ? inr(stats.month.amount) : '—'} sub={stats ? `${num(stats.month.count)} Transactions` : ''} />
           <StatTile icon={Package} color="#d97706" bg="bg-amber-50" title={tr("Material Donations")}
-            value={stats ? num(stats.material) : '—'} sub={tr("Material Donations")} />
+            value={stats ? num(stats.material) : '—'} sub={tr("All Time")} />   {/* sub repeated the title (2026-12-08) */}
           <StatTile icon={HandHeart} color="#2563eb" bg="bg-blue-50" title={tr("Sponsorships")}
             value={stats ? num(stats.sponsorship) : '—'} sub={tr("Recorded Sponsorships")} />
         </KpiGrid>

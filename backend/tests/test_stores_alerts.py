@@ -125,7 +125,7 @@ class MoreStoresAlerts(unittest.TestCase):
         m = self.manual()
         for who in ("c1", "c2"):
             a = self.alerts(who)
-            self.assertEqual((a[0]["params"]["stage"], a[0]["params"]["code"], a[0]["link"]), ("manual", m["code"], "/admin/stores/manual"))
+            self.assertEqual((a[0]["params"]["stage"], a[0]["params"]["code"], a[0]["link"]), ("manual", m["code"], "/admin/stores/manual?status=Pending%20Verification"))
         self.assertEqual((self.alerts("store1"), self.alerts("counter1")), ([], []))
         r.verify_manual(m["id"], self.req, self.db, self.u["c1"])
         self.assertEqual((self.unread("c1"), self.unread("c2")), ([], []))       # one member's decision clears it
@@ -136,7 +136,7 @@ class MoreStoresAlerts(unittest.TestCase):
         for who in ("store1", "admin"):
             a = self.alerts(who)[0]
             self.assertEqual((a["params"]["stage"], a["params"]["reason"], a["link"]),
-                             ("rejected", "No such stock in the room", "/admin/stores/manual"))
+                             ("rejected", "No such stock in the room", "/admin/stores/manual?status=Rejected"))
         self.assertEqual(self.unread("c1"), [])
 
     def test_a_bought_entry_with_a_bill_alerts_nobody(self):

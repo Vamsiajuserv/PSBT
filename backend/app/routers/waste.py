@@ -349,6 +349,9 @@ def reject_sale(sid: int, body: dict, request: Request, db: Session = Depends(ge
         raise HTTPException(404, "Sale not found")
     if s.status == "Void":
         raise HTTPException(400, "Cannot reject a voided sale")
+    # Decided once — a second rejection would alert Counter Staff + Administrator again (2026-12-08)
+    if s.verification_status in ("Rejected", "Verified"):
+        raise HTTPException(409, f"This sale is already {s.verification_status.lower()}.")
     reason = (body.get("reason") or "").strip()
     if not reason:
         raise HTTPException(422, "Rejection reason is required")

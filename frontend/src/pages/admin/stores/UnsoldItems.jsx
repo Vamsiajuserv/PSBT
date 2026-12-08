@@ -72,9 +72,9 @@ export default function UnsoldItems() {
 
   return (
     <div>
-      <StoresTabs group="sales" />
-      <PageTitle title={tr('Unsold Items')} subtitle={canPick ? tr('Pieces that came back unsold from an auction and are back in store. Tick them and re-auction in one step.')
-        : tr('Pieces that came back unsold from an auction and are back in store.')}
+      <PageTitle middle={<StoresTabs group="sales" />} title={tr('Unsold Items')} subtitle={canAuction(user) ? tr('Pieces that came back unsold from an auction and are back in store. Tick them and re-auction in one step.')
+          : isCommitteeUser(user) ? tr('Pieces that came back unsold from an auction and are back in store. Tick them and move them to Open Sale at a price.')
+          : tr('Pieces that came back unsold from an auction and are back in store.')}
         actions={<span className="inline-flex flex-wrap gap-2">
           {isCommitteeUser(user) && <button disabled={!chosen.length} onClick={toOpenSale} className="btn-outline !py-2.5 disabled:opacity-50">
             <ShoppingBag size={16} />{' '}{tr('Move to Open Sale')} ({chosen.length})</button>}

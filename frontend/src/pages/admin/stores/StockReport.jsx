@@ -12,7 +12,10 @@ const monthStart = () => { const t = ist(new Date()); return `${t.slice(0, 8)}01
 const q3 = (n) => (n == null ? '—' : Number(n).toLocaleString('en-IN', { maximumFractionDigits: 3 }))
 const modeLabel = (m) => (m === 'UPI/QR Code' ? 'Online' : m || '')
 
-export default function StockReport() {
+// Two tabs (client, 2026-12-08): Tagged Items (/admin/stores/report) and Consumables (/report/consumables).
+// Both routes render this screen, so the period chosen stays when switching tabs.
+export default function StockReport({ view = 'tagged' }) {
+  const consumables = view === 'consumables'
   const { lang } = useLang()
   const [range, setRange] = useState({ start: monthStart(), end: ist(new Date()) })
   const [data, setData] = useState(null)
@@ -36,11 +39,14 @@ export default function StockReport() {
   }
 
   const period = `${fmtDate(data?.start)} – ${fmtDate(data?.end)}`
-  const exportRows = data ? [
-    ...data.tagged.map((r) => ({ ...r, name: `${tr(r.name)} (${tr('pieces')})` })),
-    ...data.quantity.map((r) => ({ ...r, name: `${tr(r.name)} (${tr(r.unit || '')})`, sold: '', awaiting_placement: '', in_store: '', issued: '', missing: '', in_auction: '', in_open_sale: '', sold_open_sale: '', unsold_returned: '', value_in_store: null, realised: null })),
-  ] : []
-  const exportCols = [
+  const exportRows = !data ? [] : consumables
+    ? data.quantity.map((r) => ({ ...r, name: tr(r.name), unit: tr(r.unit || '') }))
+    : data.tagged.map((r) => ({ ...r, name: tr(r.name) }))
+  const exportCols = consumables ? [
+    { key: 'name', label: tr('Item') }, { key: 'unit', label: tr('Unit') }, { key: 'opening', label: tr('Opening') }, { key: 'received', label: tr('Received') },
+    { key: 'received_donated', label: tr('Received: donated') }, { key: 'received_purchased', label: tr('Received: purchased') }, { key: 'received_other', label: tr('Received: opening & other') },
+    { key: 'out', label: tr('Used') }, { key: 'closing', label: tr('Closing') },
+  ] : [
     { key: 'name', label: tr('Item type') }, { key: 'opening', label: tr('Opening') }, { key: 'received', label: tr('Received') },
     { key: 'received_donated', label: tr('Received: donated') }, { key: 'received_purchased', label: tr('Received: purchased') }, { key: 'received_other', label: tr('Received: opening & other') },
     { key: 'sold', label: tr('Sold') }, { key: 'sold_open_sale', label: tr('of which Open Sale') }, { key: 'out', label: tr('Used / Written Off') }, { key: 'closing', label: tr('Closing') },
@@ -77,20 +83,24 @@ export default function StockReport() {
 
   return (
     <div>
-      <StoresTabs group="reports" />
-      <PageTitle title={tr('Stock Report')} subtitle={tr('What came in, what went out and what is left, for any period. Closing = Opening + Received − Sold − Used / Written off.')}
-        actions={data && <ExportButtons title={`${tr('Stock Report')} ${period}`} columns={exportCols} rows={exportRows} screen="Stock Report" start={data?.start} end={data?.end} />} />
-      <form onSubmit={(e) => { e.preventDefault(); load() }} className="bg-white rounded-xl border border-gray-100 shadow-sm p-5 flex flex-wrap gap-3 items-end mb-5">
-        <div className="w-[10rem]"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>From</T></label>
-          <DateField required value={range.start} max={range.end} onChange={(e) => setRange({ ...range, start: e.target.value })} className="input" /></div>
-        <div className="w-[10rem]"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>To</T></label>
-          <DateField required value={range.end} min={range.start} onChange={(e) => setRange({ ...range, end: e.target.value })} className="input" /></div>
-        <button className="btn-maroon !py-2.5"><Search size={14} />{' '}<T>Show report</T></button>
-      </form>
+      <PageTitle middle={<StoresTabs group="reports" />} title={tr('Stock Report')} subtitle={tr('What came in, what went out and what is left, for any period. Closing = Opening + Received − Sold − Used / Written off.')}
+        actions={<span className="inline-flex flex-wrap items-center gap-2">
+          {/* the period sits in the title row, as on Day Closing (2026-12-08) */}
+          <form onSubmit={(e) => { e.preventDefault(); load() }} className="inline-flex items-center gap-2">
+            <div className="w-[9.5rem]"><DateField required value={range.start} max={range.end} title={tr('From')}
+              onChange={(e) => setRange({ ...range, start: e.target.value })} className="input !py-2.5 text-[0.8125rem]" /></div>
+            <span className="text-gray-400">–</span>
+            <div className="w-[9.5rem]"><DateField required value={range.end} min={range.start} title={tr('To')}
+              onChange={(e) => setRange({ ...range, end: e.target.value })} className="input !py-2.5 text-[0.8125rem]" /></div>
+            <button className="btn-maroon !py-2.5"><Search size={14} />{' '}<T>Show</T></button>
+          </form>
+          {data && <ExportButtons title={`${tr('Stock Report')} — ${tr(consumables ? 'Consumables' : 'Tagged Items')} ${period}`} columns={exportCols} rows={exportRows} screen={consumables ? 'Stock Report (Consumables)' : 'Stock Report (Tagged Items)'} start={data?.start} end={data?.end} />}
+        </span>} />
       {err && <div className="mb-4 text-sm text-red-700 bg-red-50 border border-red-100 rounded-lg px-4 py-3">{err}</div>}
       {loading && !data && <div className="text-sm text-gray-500"><T>Loading...</T></div>}
       {data && (
         <div className="space-y-5">
+          {!consumables && (
           <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
             <div className="px-5 py-4 flex flex-wrap justify-between gap-2 border-b border-gray-100">
               <div><h3 className="font-serif text-lg font-bold text-maroon-800"><T>Tagged pieces</T></h3>
@@ -184,7 +194,8 @@ export default function StockReport() {
                 </tbody>
               </table>
             </div>
-          </div>
+          </div>)}
+          {consumables && (
           <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
             <div className="px-5 py-4 flex flex-wrap justify-between gap-2 border-b border-gray-100">
               <h3 className="font-serif text-lg font-bold text-maroon-800"><T>Consumables</T></h3>
@@ -204,7 +215,7 @@ export default function StockReport() {
                 </tbody>
               </table>
             </div>
-          </div>
+          </div>)}
         </div>
       )}
     </div>

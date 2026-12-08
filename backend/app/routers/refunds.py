@@ -12,7 +12,9 @@ from ..security import RequireModule, require_admin, log_action, client_ip
 from ..helpers import next_code_seq, assert_positive, assert_txn_date_open
 
 router = APIRouter(prefix="/api/refunds", tags=["refunds"])
-read = RequireModule("Counter")               # money-handling roles can view refunds
+# Money-handling roles, and whoever opens Daily Closing (Reports — e.g. the Committee) can view
+# refunds: the day's refunds table there was silently empty for them (2026-12-08). Read only.
+read = RequireModule("Counter", "Reports")
 # Manual refunds are Administrator-only and must point at a real paid record (a cancelled
 # booking's refund is created by the cancel itself, which is also Administrator-only).
 REFUNDABLE = ("Booking", "Donation")

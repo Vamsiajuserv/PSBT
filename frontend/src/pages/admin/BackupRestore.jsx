@@ -90,7 +90,7 @@ export default function BackupRestore() {
 
   return (
     <div>
-      <PageTitle title={tr("Backup & Restore")} subtitle={tr("Back up temple configuration and restore it through a validated, controlled workflow.")}
+      <PageTitle title={tr("Backup & Restore")} subtitle={tr("Back up the whole database — settings and every record — and restore it through a validated, controlled workflow.")}
         actions={<button onClick={createBackup} disabled={busy} className="btn-maroon !py-2.5 disabled:opacity-50">{busy ? <Loader2 size={16} className="animate-spin" /> : <HardDriveDownload size={16} />} {tr('Create Backup')}</button>} />
 
       <KpiGrid variant="note">

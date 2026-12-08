@@ -8,7 +8,7 @@ import { AnalyticsAPI } from '../../api/client.js'
 import { DateField, Select } from '../../components/common/Field.jsx'
 import { toast } from '../../components/common/Dialog.jsx'
 import FitText from '../../components/common/FitText.jsx'
-import { KpiGrid } from '../../components/admin/ui.jsx'
+import { KpiGrid, PageTitle } from '../../components/admin/ui.jsx'
 import { T, tr, teTerm, shortUnit } from '../../i18n/LanguageContext.jsx'
 import { useFilterParams } from '../../hooks/useUrlState.js'
 
@@ -489,59 +489,50 @@ export default function Analytics() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div>
-          <h1 className="font-serif text-2xl font-bold text-maroon-700"><T>Analytics & Trends</T></h1>
-          <p className="text-sm text-gray-500 mt-1"><T>Comprehensive insights across all temple operations</T></p>
-        </div>
-        <div className="flex items-center gap-2">
-          <button onClick={refresh} className="btn-outline !py-2" disabled={loading}>
-            <RotateCcw size={15} className={loading ? 'animate-spin' : ''} /> <T>Refresh</T>
-          </button>
-        </div>
-      </div>
-
-      {/* Filters */}
-      <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-4">
-        <div className="flex flex-wrap items-end gap-4">
-          <div className="flex gap-1.5">
-            {[['7d', 7], ['30d', 30], ['90d', 90], ['1Y', 365]].map(([label, days]) => (
-              <button
-                key={label}
-                onClick={() => setPreset(days)}
-                className={`px-3 py-1.5 rounded-lg text-[0.8125rem] font-medium transition ${
-                  draft.start === new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
-                    ? 'bg-maroon-700 text-white'
-                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                }`}
-              >
-                {tr(label)}
+      {/* Shared page title; presets, dates and Apply sit in its actions instead of their own box (2026-12-08) */}
+      <PageTitle title={tr("Analytics & Trends")} subtitle={tr("Comprehensive insights across all temple operations")}
+        actions={
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <div className="flex gap-1.5">
+                {[['7d', 7], ['30d', 30], ['90d', 90], ['1Y', 365]].map(([label, days]) => (
+                  <button
+                    key={label}
+                    onClick={() => setPreset(days)}
+                    className={`px-3 py-1.5 rounded-lg text-[0.8125rem] font-medium transition ${
+                      draft.start === new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+                        ? 'bg-maroon-700 text-white'
+                        : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                    }`}
+                  >
+                    {tr(label)}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-2">
+                <DateField value={draft.start} onChange={(e) => { const v = e.target.value; setDraft((d) => ({ ...d, start: v, end: d.end && v > d.end ? '' : d.end })) }} className="input !py-1.5 !text-sm w-36" />
+                <span className="text-gray-400">–</span>
+                <DateField value={draft.end} onChange={(e) => setDraftField('end', e.target.value)} min={draft.start} className="input !py-1.5 !text-sm w-36" />
+              </div>
+              <Select value={draft.granularity} onChange={(e) => setDraftField('granularity', e.target.value)} className="input !py-1.5 !text-sm w-32">
+                <option value="daily">{tr('Daily')}</option>
+                <option value="weekly">{tr('Weekly')}</option>
+                <option value="monthly">{tr('Monthly')}</option>
+              </Select>
+              <Select value={draft.comparisonPeriod} onChange={(e) => setDraftField('comparisonPeriod', e.target.value)} className="input !py-1.5 !text-sm w-40">
+                <option value="day">{tr('vs Yesterday')}</option>
+                <option value="week">{tr('vs Last Week')}</option>
+                <option value="month">{tr('vs Last Month')}</option>
+                <option value="year">{tr('vs Last Year')}</option>
+              </Select>
+              <button onClick={applyFilters} disabled={loading} className="btn-maroon !py-1.5 !text-sm shrink-0">
+                <Search size={14} />{' '}<T>Apply</T>
+                {isDirty && <span className="ml-1 w-1.5 h-1.5 rounded-full bg-amber-300" aria-hidden="true" />}
               </button>
-            ))}
-          </div>
-          <div className="flex items-center gap-2">
-            <DateField value={draft.start} onChange={(e) => { const v = e.target.value; setDraft((d) => ({ ...d, start: v, end: d.end && v > d.end ? '' : d.end })) }} className="input !py-1.5 !text-sm w-36" />
-            <span className="text-gray-400">–</span>
-            <DateField value={draft.end} onChange={(e) => setDraftField('end', e.target.value)} min={draft.start} className="input !py-1.5 !text-sm w-36" />
-          </div>
-          <Select value={draft.granularity} onChange={(e) => setDraftField('granularity', e.target.value)} className="input !py-1.5 !text-sm w-32">
-            <option value="daily">{tr('Daily')}</option>
-            <option value="weekly">{tr('Weekly')}</option>
-            <option value="monthly">{tr('Monthly')}</option>
-          </Select>
-          <Select value={draft.comparisonPeriod} onChange={(e) => setDraftField('comparisonPeriod', e.target.value)} className="input !py-1.5 !text-sm w-40">
-            <option value="day">{tr('vs Yesterday')}</option>
-            <option value="week">{tr('vs Last Week')}</option>
-            <option value="month">{tr('vs Last Month')}</option>
-            <option value="year">{tr('vs Last Year')}</option>
-          </Select>
-          <button onClick={applyFilters} disabled={loading} className="btn-maroon !py-1.5 !text-sm shrink-0">
-            <Search size={14} />{' '}<T>Apply</T>
-            {isDirty && <span className="ml-1 w-1.5 h-1.5 rounded-full bg-amber-300" aria-hidden="true" />}
-          </button>
-        </div>
-      </div>
+              <button onClick={refresh} className="btn-outline !py-1.5 !text-sm" disabled={loading}>
+                <RotateCcw size={15} className={loading ? 'animate-spin' : ''} /> <T>Refresh</T>
+              </button>
+            </div>
+        } />
 
       {/* Summary Cards */}
       {summary && (

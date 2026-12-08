@@ -127,7 +127,7 @@ class StaffAlerts(unittest.TestCase):
         self.assertEqual(got["store"], ["material", "material"])
         self.assertEqual((got["admin"], got["acc"], got["counter1"]), ([], [], []))
         lamp, oil = sa.fetch(self.db, self.users["store"])
-        self.assertEqual((oil["link"], oil["params"]["tagged"], oil["params"]["qty"]), ("/admin/stores/consumables", False, "5 Litre"))
+        self.assertEqual((oil["link"], oil["params"]["tagged"], oil["params"]["qty"]), ("/admin/stores/pending", False, "5 Litre"))   # Receive & Tag (2026-12-08)
         self.assertEqual((lamp["link"], lamp["params"]["tagged"]), ("/admin/stores/pending", True))
 
     def test_gold_and_silver_alert_stores_officer_and_admin(self):

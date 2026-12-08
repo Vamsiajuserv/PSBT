@@ -1,6 +1,6 @@
 import React, { Fragment, useCallback, useEffect, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { X, MinusCircle, BookOpen, Plus, CalendarDays, Ban, Printer, Receipt as ReceiptIcon, Trash2, Pencil, AlertTriangle, RotateCcw, ClipboardCheck, ArrowRightLeft, Clock, ChevronRight, ChevronDown } from 'lucide-react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { X, MinusCircle, BookOpen, CalendarDays, Ban, Printer, Receipt as ReceiptIcon, Trash2, Pencil, AlertTriangle, RotateCcw, ClipboardCheck, ArrowRightLeft, Clock, ChevronRight, ChevronDown } from 'lucide-react'
 import { PageTitle, Pill, fmtDate, fmtStamp } from '../../../components/admin/ui.jsx'
 import { StoresAPI, getErrorMessage } from '../../../api/client.js'
 import { useAuth } from '../../../auth/AuthContext.jsx'
@@ -172,10 +172,8 @@ export default function Consumables() {
 
   return (
     <div>
-      <StoresTabs group="stock" />
-      <PageTitle title={tr('Consumables')} subtitle={tr('Oil, ghee, rice and other items used in the temple — received, used and what is left.')}
-        help={tr('Stock already in the store is entered once as an opening balance (Purchased Items), verified by the committee.')}
-        actions={canWrite && <Link to="/admin/stores/manual" className="btn-outline !py-2.5"><Plus size={16} />{' '}<T>Add Stock</T></Link>} />
+      <PageTitle middle={<StoresTabs group="stock" />} title={tr('Consumables')} subtitle={tr('Oil, ghee, rice and other items used in the temple — received, used and what is left.')}
+        help={canWrite ? tr('Stock already in the store is entered once as an opening balance (Purchased Items), verified by the committee.') : undefined} />
 
       <div className="flex flex-wrap items-center gap-1 mb-3">
         {[['balance', 'Balance'], ['history', 'History'], ['batches', 'Batches & Expiry']].map(([k, l]) => (
@@ -238,7 +236,7 @@ export default function Consumables() {
                 </td></tr>)}
               </Fragment>
             ))}
-            {items.length === 0 && <TableStates colSpan={8} loading={loading} error={loadErr} onRetry={load} empty={tr('No quantity items. Set Tracking = Quantity in Donation Master.')} />}
+            {items.length === 0 && <TableStates colSpan={8} loading={loading} error={loadErr} onRetry={load} empty={isAdminUser(user) ? tr('No quantity items. Set Tracking = Quantity in Donation Master.') : tr('No quantity items yet.')} />}
           </tbody>
         </table>
       </div>)}

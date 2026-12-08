@@ -142,7 +142,7 @@ export default function StoresDayClosing() {
           <Unlock size={15} /><b>{tr('Reopened')}</b>
           <span>{tr('by')} {staffName(data.reopened.reopened_by)} · {fmtStamp(data.reopened.reopened_at)}</span>
           <span>· {data.reopened.reason}</span>
-          <span className="font-semibold">— {tr('Close the day again when the store is done.')}</span>
+          {canClose && <span className="font-semibold">— {tr('Close the day again when the store is done.')}</span>}
         </div>
       ) : (
         <div className="mb-4 flex items-center gap-2 text-[0.8125rem] rounded-lg px-4 py-2.5 border bg-gray-50 border-gray-200 text-gray-700 no-print">

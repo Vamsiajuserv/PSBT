@@ -29,6 +29,7 @@ export default function OpenSale({ view = 'on' }) {
   const temple = useTemple()
   const committee = isCommitteeUser(user)
   const canSell = canSellOrDamage(user)
+  const onActs = canSell || committee           // no empty Actions column for a view-only role (2026-12-08)
   const { categories, locations } = useStoresMeta()
   const tagged = categories.filter((c) => c.tracking === 'Tagged')
   const [data, setData] = useState(null)
@@ -97,13 +98,11 @@ export default function OpenSale({ view = 'on' }) {
   const sellCount = (f) => (f?.item?.pieces > 1 ? Math.round(Number(f.pieces)) || 0 : 1)
   return (
     <div>
-      <StoresTabs group="sales" />
-      {sold ? <PageTitle title={tr('Sold in Open Sale')} subtitle={tr('Pieces sold at the counter from Open Sale — reprint a receipt here.')} />
-      : <PageTitle title={tr('On Sale')} subtitle={tr('Pieces still unsold after auction, sold at the counter at the price the committee fixed. Unsold pieces stay in stock here.')}
-        help={<span><b>{tr('Committee')}:</b> {tr('moves unsold pieces here (Unsold Items), fixes the price, or takes a piece back to store.')} <b>{tr('Counter Staff / Admin')}:</b> {tr('sell at that price.')} <b>{tr('Stores Officer')}:</b> {tr('a damaged piece goes back to store first, then "Ask to write off" in the Stock Register.')}</span>} />}
+      {sold ? <PageTitle middle={<StoresTabs group="sales" />} title={tr('Sold in Open Sale')} subtitle={tr('Pieces sold at the counter from Open Sale — reprint a receipt here.')} />
+      : <PageTitle middle={<StoresTabs group="sales" />} title={tr('On Sale')} subtitle={tr('Pieces still unsold after auction, sold at the counter at the price the committee fixed. Unsold pieces stay in stock here.')}
+        help={<span><b>{tr('Committee')}:</b> {tr('moves unsold pieces here (Unsold Items), fixes the price, or takes a piece back to store.')} <b>{tr('Counter Staff / Admin')}:</b> {tr('sell at that price.')} <b>{tr('Stores Officer')}:</b> {tr('a damaged piece: ask the Committee to take it back to store, then "Ask to write off" in the Stock Register.')}</span>} />}
       {!sold && <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
-        <div className="px-5 py-4 border-b border-gray-100 flex justify-between"><h3 className="font-serif text-lg font-bold text-maroon-800"><T>On sale now</T></h3>
-          <span className="text-[0.8125rem] text-gray-600">{items.length} {tr('pieces')}</span></div>
+        {/* no "On sale now" heading — the page title says it; the count sits in the filter row (2026-12-08) */}
         <FilterPanel>
         <form onSubmit={(e) => { e.preventDefault(); applyOn(fOn) }} className="px-5 py-4 flex flex-wrap items-end gap-3 border-b border-gray-100">
           <div className="flex-1 min-w-[12rem]"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Search ID, item or donor</T></label>
@@ -115,6 +114,7 @@ export default function OpenSale({ view = 'on' }) {
             <Select className="input" value={fOn.location_id} onChange={(e) => setFOn({ ...fOn, location_id: e.target.value })}><option value="">{tr('All')}</option>{locations.map((l) => <option key={l.id} value={l.id}>{tr(l.name)}</option>)}</Select></div>
           <button className="btn-maroon !py-2.5 shrink-0"><Search size={14} />{' '}<T>Apply</T></button>
           <button type="button" onClick={() => applyOn(NO_ON)} className="btn-outline !py-2.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>
+          <span className="ml-auto self-center text-[0.8125rem] text-gray-600">{items.length} {tr('pieces')}</span>
         </form>
         </FilterPanel>
         <div className="overflow-x-auto">
@@ -123,7 +123,7 @@ export default function OpenSale({ view = 'on' }) {
               <th className="pl-5 pr-4 py-3 font-semibold">{tr('ID')}</th><th className="px-4 py-3 font-semibold">{tr('Item')}</th>
               <th className="px-4 py-3 font-semibold text-right whitespace-nowrap">{tr('Open Sale price')}</th><th className="px-4 py-3 font-semibold">{tr('Price set by')}</th>
               <th className="px-4 py-3 font-semibold text-center whitespace-nowrap">{tr('Times unsold')}</th><th className="px-4 py-3 font-semibold">{tr('Location')}</th>
-              <th className="px-4 py-3 font-semibold">{tr('Donor / Source')}</th><th className="pl-4 pr-5 py-3 font-semibold">{tr('Actions')}</th>
+              <th className="px-4 py-3 font-semibold">{tr('Donor / Source')}</th>{onActs && <th className="pl-4 pr-5 py-3 font-semibold">{tr('Actions')}</th>}
             </tr></thead>
             <tbody className="divide-y divide-gray-100">
               {items.map((i) => (
@@ -135,22 +135,21 @@ export default function OpenSale({ view = 'on' }) {
                   <td className="px-4 py-3 text-center"><Pill tone={i.unsold_count >= 2 ? 'red' : 'orange'}>×{i.unsold_count}</Pill></td>
                   <td className="px-4 py-3">{tr(i.location || '—')}</td>
                   <td className="px-4 py-3"><div>{personName({ name: i.donor_name }, lang)}</div><div className="text-[0.6875rem] font-mono text-gray-400">{sourceRef(i)}</div></td>
+                  {onActs && (
                   <td className="pl-4 pr-5 py-3"><div className="flex gap-1.5 flex-nowrap">
                     {canSell && <button onClick={() => setSelling({ item: i, buyer_name: '', buyer_mobile: '', devotee_id: null, devotee_code: null, mode: 'Cash', txn_ref: '', pieces: String(i.pieces || 1) })} title={tr('Sell')} aria-label={tr('Sell')} className="w-8 h-8 grid place-items-center rounded-lg border border-green-200 text-green-700 hover:bg-green-50"><Banknote size={15} /></button>}
                     {committee && <button onClick={() => changePrice(i)} title={tr('Change price')} aria-label={tr('Change price')} className="w-8 h-8 grid place-items-center rounded-lg border border-amber-300 text-amber-700 hover:bg-amber-50"><Pencil size={15} /></button>}
                     {committee && <button onClick={() => back(i)} title={tr('Back to store')} aria-label={tr('Back to store')} className="w-8 h-8 grid place-items-center rounded-lg border border-blue-200 text-blue-700 hover:bg-blue-50"><Undo2 size={15} /></button>}
-                  </div></td>
+                  </div></td>)}
                 </tr>
               ))}
-              {!items.length && <TableStates colSpan={8} loading={loading} error={loadErr} onRetry={load} empty={onFiltered ? tr('No pieces match these filters.') : tr('Nothing on Open Sale. The committee moves unsold pieces here from Unsold Items.')} />}
+              {!items.length && <TableStates colSpan={onActs ? 8 : 7} loading={loading} error={loadErr} onRetry={load} empty={onFiltered ? tr('No pieces match these filters.') : tr('Nothing on Open Sale. The committee moves unsold pieces here from Unsold Items.')} />}
             </tbody>
           </table>
         </div>
       </div>}
 
       {sold && <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
-        <div className="px-5 py-4 border-b border-gray-100 flex justify-between"><h3 className="font-serif text-lg font-bold text-maroon-800"><T>Sales</T></h3>
-          {sales && <span className="text-[0.8125rem] text-gray-600">{sales.total} {tr('sold')} · <b>{inr(sales.amount)}</b></span>}</div>
         <FilterPanel>
         <form onSubmit={(e) => { e.preventDefault(); applySold(fSold) }} className="px-5 py-4 flex flex-wrap items-end gap-3 border-b border-gray-100">
           <div className="flex-1 min-w-[12rem]"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Search receipt, ID or buyer</T></label>
@@ -164,6 +163,7 @@ export default function OpenSale({ view = 'on' }) {
             <DateField value={fSold.date_to} min={fSold.date_from || undefined} onChange={(e) => setFSold({ ...fSold, date_to: e.target.value })} className="input" /></div>
           <button className="btn-maroon !py-2.5 shrink-0"><Search size={14} />{' '}<T>Apply</T></button>
           <button type="button" onClick={() => applySold(NO_SOLD)} className="btn-outline !py-2.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>
+          {sales && <span className="ml-auto self-center text-[0.8125rem] text-gray-600">{sales.total} {tr('sold')} · <b>{inr(sales.amount)}</b></span>}
         </form>
         </FilterPanel>
         <div className="overflow-x-auto">

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { useNavigate, Link } from 'react-router-dom'
+import { useNavigate, useLocation, Link } from 'react-router-dom'
 import {
   Search, UserPlus, User, ArrowLeft, Check, X, Calendar, Clock, Flame, CalendarDays, ShieldCheck,
   IndianRupee, Printer, Plus, CreditCard, Ticket, Moon, Car, AlertTriangle, FileText, Loader2, ShoppingBag, Trash2,
@@ -64,6 +64,9 @@ export default function NewBooking() {
   const langCtx = useLang()
   const lang = langCtx?.lang || 'en'
   const nav = useNavigate()
+  const navState = useLocation().state || {}
+  // Where Back returns: Counter Billing passes { to, label }; else Bookings (2026-12-08)
+  const back = navState.back?.to ? navState.back : { to: '/admin/bookings', label: 'Back to Bookings' }
 
   // ── Reference data ──
   const [poojas, setPoojas] = useState([])
@@ -89,6 +92,11 @@ export default function NewBooking() {
   const [searchCountryCode, setSearchCountryCode] = useState('+91')
   const [devResults, setDevResults] = useState(null)
   const [devotee, setDevotee] = useState(null)
+  // Opened from a Devotee profile: that devotee is already chosen (2026-12-08)
+  useEffect(() => {
+    if (!navState.devoteeId) return
+    DevoteesAPI.get(navState.devoteeId).then((d) => { if (d?.id) setDevotee(d) }).catch(() => toast(tr('Could not load the devotee.'), 'error'))
+  }, [navState.devoteeId])   // eslint-disable-line react-hooks/exhaustive-deps
   // First match highlighted; ↑ / ↓ move, Enter picks (client 2026-11-25). Enter on a changed query searches again.
   const searchedQ = useRef('')
   const devPick = usePickList(devResults, (d) => setDevotee(d), { open: !devotee })
@@ -392,7 +400,7 @@ export default function NewBooking() {
   }, [dirty])
   const leave = async () => {
     if (dirty && !(await confirmDialog({ title: tr('Leave this booking?'), message: tr('The poojas added here are not booked yet and will be lost.'), confirmLabel: tr('Leave'), tone: 'danger' }))) return
-    nav('/admin/bookings')
+    nav(back.to)
   }
 
   function openQuickAdd() {
@@ -501,7 +509,7 @@ export default function NewBooking() {
             <PrintMobileToggle className="mr-1" />
             <button onClick={() => window.print()} className="btn-outline"><Printer size={15} />{' '}{tr('Print Ticket / Receipt')}</button>
             <button onClick={startNew} className="btn-outline"><Plus size={15} />{' '}<T>New Booking</T></button>
-            <button onClick={() => nav('/admin/bookings')} className="btn-maroon"><ArrowLeft size={15} />{' '}<T>Back to Bookings</T></button>
+            <button onClick={() => nav(back.to)} className="btn-maroon"><ArrowLeft size={15} />{' '}{tr(back.label)}</button>
           </div>
         </div>
         <div id="print-tickets" className="grid grid-cols-1 xl:grid-cols-2 gap-5">
@@ -617,7 +625,7 @@ export default function NewBooking() {
           <h1 className="font-serif text-2xl font-bold text-maroon-700"><T>Advance Pooja Booking</T></h1>
           <p className="text-[0.78125rem] text-gray-500 mt-0.5"><T>Book poojas for chosen dates — add several to one booking and pay once. For today's walk-ins use Counter Billing.</T></p>
         </div>
-        <button onClick={leave} className="btn-outline !py-2.5"><ArrowLeft size={15} />{' '}<T>Back to Bookings</T></button>
+        <button onClick={leave} className="btn-outline !py-2.5"><ArrowLeft size={15} />{' '}{tr(back.label)}</button>
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_24rem] gap-5 items-start">

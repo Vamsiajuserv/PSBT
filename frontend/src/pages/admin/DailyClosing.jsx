@@ -1,15 +1,15 @@
 import React, { useEffect, useState, useCallback } from 'react'
 import {
   IndianRupee, ListChecks, ClipboardCheck, Lock, RefreshCw,
-  Wallet, Scale, CreditCard, Info, CheckCircle2, Unlock, ChevronDown, ChevronUp, Tags,
+  Wallet, Scale, CreditCard, CheckCircle2, Unlock, ChevronDown, ChevronUp, Tags,
 } from 'lucide-react'
-import { inr, num, fmtStamp, KpiGrid } from '../../components/admin/ui.jsx'
+import { inr, num, fmtStamp, KpiGrid, PageTitle } from '../../components/admin/ui.jsx'
 import FitText from '../../components/common/FitText.jsx'
 import ResetButton from '../../components/common/ResetButton.jsx'
 import { LoadingBlock, ErrorBlock } from '../../components/common/states.jsx'
 import { DailyClosingAPI, RefundsAPI } from '../../api/client.js'
 import { useAuth } from '../../auth/AuthContext.jsx'
-import { canAccessKey } from '../../auth/access.js'
+import { canWriteStores } from './stores/shared.jsx'
 import { DateField } from '../../components/common/Field.jsx'
 import { Link } from 'react-router-dom'
 import { confirmDialog } from '../../components/common/Dialog.jsx'
@@ -165,19 +165,13 @@ export default function DailyClosing() {
 
   return (
     <div>
-      {/* ── Header ── */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-4">
-        <div>
-          <h1 className="font-serif text-2xl font-bold text-maroon-700 leading-tight"><T>Daily Closing</T></h1>
-          <div className="text-[0.8125rem] text-gray-400 mt-0.5"><T>Dashboard</T>{' '}<span className="mx-1">›</span>{' '}<T>Daily Closing</T></div>
-        </div>
-        <div className="flex items-center gap-3">
+      {/* ── Header: the shared page title (was its own h1 + a breadcrumb you could not click) (2026-12-08) ── */}
+      <PageTitle title={tr("Daily Closing")} actions={<>
           <DateField value={day} max={today()} onChange={(e) => setDay(e.target.value > today() ? today() : e.target.value)}
             className="!w-52 !py-2.5 text-[0.8125rem] font-medium" />
           <button onClick={() => load()} className="inline-flex items-center gap-2 border border-gray-200 bg-white rounded-lg px-4 py-2.5 text-[0.8125rem] font-medium text-gray-600 hover:bg-gray-50">
             <RefreshCw size={15} />{' '}<T>Refresh</T>{' '}</button>
-        </div>
-      </div>
+        </>} />
 
       {/* ── KPI row ── */}
       <KpiGrid variant="cards">
@@ -198,7 +192,8 @@ export default function DailyClosing() {
             <b>{sum.untagged_material.length} {tr('material donation(s) on this day are not tagged yet')}</b>
             <div className="text-[0.75rem] mt-0.5">{sum.untagged_material.map((d) => `${d.receipt_no} · ${personName({ name: d.donor_name }, lang)} · ${tr(d.item_name)} (${d.mode === 'weight' ? `${num(d.tagged)}/${num(d.quantity)} ${gramUnit()}` : `${d.tagged}/${num(d.quantity)}`})`).join('  ·  ')}</div>
           </div>
-          {canAccessKey(user, 'stores/pending') ? <Link to="/admin/stores/pending" className="shrink-0 font-semibold text-maroon-700 hover:underline">{tr('Tag them now')} →</Link>
+          {/* Only those who tag (Stores Officer, Administrator) get the link (2026-12-08) */}
+          {canWriteStores(user) ? <Link to="/admin/stores/pending" className="shrink-0 font-semibold text-maroon-700 hover:underline">{tr('Tag them now')} →</Link>
             : <span className="shrink-0 text-amber-800">{tr('The Stores Officer tags')}</span>}
         </div>
       )}
@@ -374,8 +369,7 @@ export default function DailyClosing() {
                 </div>
               )}
 
-              <div className="mt-3 flex items-start gap-2.5 bg-amber-50/70 border border-amber-100 rounded-lg px-4 py-3 text-[0.75rem] text-gray-600">
-                <Info size={16} className="text-amber-500 shrink-0 mt-0.5" /><T>Once the day is closed, no further transactions can be recorded for the selected date.</T>{' '}</div>
+              {/* The "Once the day is closed…" note is dropped — the confirm dialog says it (2026-12-08) */}
               {msg && <div className={`mt-3 text-[0.8125rem] ${msgErr ? 'text-rose-600' : 'text-emerald-700'}`}>{msg}</div>}
             </div>
           )}

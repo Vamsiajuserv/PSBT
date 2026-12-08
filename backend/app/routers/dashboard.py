@@ -196,8 +196,9 @@ def dashboard(start: str = "", end: str = "", day: str = "",
                                            Festival.start_date.isnot(None),
                                            Festival.start_date >= real_today)
                  .order_by(Festival.start_date).first())
-    if next_fest:
-        alerts.append({"type": "donation", "key": "festival_upcoming",
+    # Only the Administrator enters committee prices (Festival Master is admin-only) (2026-12-08)
+    if next_fest and user.role in ADMIN_ROLES:
+        alerts.append({"type": "festival", "key": "festival_upcoming", "link": "/admin/festivals",
                        "params": {"festival": next_fest.name,
                                   "date": next_fest.start_date.strftime('%d %b %Y')},
                        "text": f"{next_fest.name} begins {next_fest.start_date.strftime('%d %b %Y')} — confirm committee prices in the Festival Master"})

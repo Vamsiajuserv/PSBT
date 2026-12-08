@@ -76,7 +76,7 @@ export function Pill({ tone = 'gray', children }) {
   return <span className={`inline-flex px-2.5 py-0.5 rounded-full text-[0.6875rem] font-semibold ${PILL_TONES[tone] || PILL_TONES.gray}`}>{children}</span>
 }
 
-export function PageTitle({ title, subtitle, actions, help }) {
+export function PageTitle({ title, subtitle, actions, help, middle }) {
   const { t } = useLang()
   const [open, setOpen] = React.useState(false)
   title = typeof title === 'string' ? t(title) : title
@@ -101,6 +101,8 @@ export function PageTitle({ title, subtitle, actions, help }) {
             {help && <div>{help}</div>}
           </div>)}
       </div>
+      {/* middle (2026-12-08): e.g. a screen's tab bar, centred between the title and the buttons */}
+      {middle && <div className="min-w-0 sm:flex-1 flex sm:justify-center sm:self-center">{middle}</div>}
       {/* Buttons: one line you can swipe on a phone; wrap on wider screens */}
       {actions && <div className="page-actions flex flex-nowrap sm:flex-wrap items-center gap-2 sm:justify-end overflow-x-auto sm:overflow-visible -mx-1 px-1 pb-0.5 sm:p-0 sm:m-0 [&>*]:flex-nowrap sm:[&>*]:flex-wrap [&>*]:shrink-0">{actions}</div>}
     </div>

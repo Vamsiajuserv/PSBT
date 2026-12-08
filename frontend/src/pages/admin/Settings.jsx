@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react'
 import {
-  Landmark, Settings as SettingsIcon, Users as UsersIcon, FileText, Shield,
+  Landmark, Settings as SettingsIcon, FileText, Shield,
   ChevronDown, ChevronRight, Save, Upload, CheckCircle2, Info, AlertTriangle, CalendarClock, Plus, X, Bell, HandHeart,
 } from 'lucide-react'
 import { PageTitle } from '../../components/admin/ui.jsx'
@@ -38,15 +38,10 @@ const CATS = [
     key: 'general', title: tr('General Settings'), desc: tr('Configure general system settings and preferences.'),
     icon: SettingsIcon, color: '#059669', bg: 'bg-emerald-50',
     subs: [{ key: 'prefs', label: tr('Preferences'), subtitle: tr('Configure general preferences.'),
-      fields: [{ k: 'currency', label: tr('Currency') },
-        { k: 'default_language', label: tr('Default Language'), type: 'select', options: ['English', 'Telugu'] }] }],
+      // Currency removed: nothing read it (2026-12-08)
+      fields: [{ k: 'default_language', label: tr('Default Language'), type: 'select', options: ['English', 'Telugu'] }] }],
   },
-  {
-    key: 'userrole', title: tr('User & Role Settings'), desc: tr('Manage users, roles and permissions.'),
-    icon: UsersIcon, color: '#7c3aed', bg: 'bg-violet-50',
-    subs: [{ key: 'roles', label: tr('Roles & Permissions'), subtitle: tr('Manage default role for new users.'),
-      fields: [{ k: 'default_role', label: tr('Default New-User Role'), type: 'select', options: ['Administrator', 'Counter Staff', 'Poojari', 'Accountant', 'Committee'] }] }],
-  },
+  // 'Default New-User Role' removed: the Users form always asks for a role (2026-12-08)
   {
     key: 'receipt', title: tr('Receipt Settings'), desc: tr('Configure the receipt footer note.'),
     icon: FileText, color: '#d97706', bg: 'bg-amber-50',
@@ -86,10 +81,11 @@ const CATS = [
   {
     key: 'booking', title: tr('Pooja Booking Settings'), desc: tr('Configure pooja time slots and how far ahead poojas can be booked.'),
     icon: CalendarClock, color: '#be185d', bg: 'bg-pink-50',
-    subs: [{ key: 'rules', label: tr('Booking Rules'), subtitle: tr('Time slots offered in Advance Booking and the advance booking window.'),
+    subs: [{ key: 'rules', label: tr('Booking Rules'), subtitle: tr('General pooja time slots and the advance booking window.'),
       fields: [
         { k: 'pooja_time_slots', label: tr('Pooja Time Slots'), type: 'slots', full: true,
-          hint: tr("Offered in Advance Booking. Today's slots are hidden once they end.") },
+          // What the slots are really used for (2026-12-08)
+          hint: tr("Used in Poojari Schedule and the free-slot view. Advance Booking offers each pooja's own timings from Pooja Master.") },
         { k: 'advance_booking_max_days', label: tr('Maximum Days Ahead'), type: 'number', placeholder: '90',
           hint: tr('How many days ahead a pooja can be booked. Leave blank for the default of 90 days.') },
       ] }],
@@ -218,7 +214,7 @@ export default function Settings() {
     }
   }
 
-  function selectCat(c) { setCat(c.key); setSub(c.subs[0].key); setOpen((o) => ({ ...o, [c.key]: true })) }
+  function selectCat(c) { setCat(c.key); setSub(c.subs[0].key) }
 
   if (loadErr) return <ErrorBlock message={loadErr} onRetry={loadSettings} />
   if (!data) return <LoadingBlock />
@@ -227,23 +223,7 @@ export default function Settings() {
     <div>
       <PageTitle title={tr("Settings")} subtitle={tr("Manage temple system settings and configurations.")} />
 
-      {/* Settings Categories */}
-      <div className="text-[0.9375rem] font-bold text-maroon-800 mb-3"><T>Settings Categories</T></div>
-      <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3 mb-6">
-        {CATS.map((c) => {
-          const Icon = c.icon; const on = cat === c.key
-          return (
-            <button key={c.key} onClick={() => selectCat(c)}
-              className={`relative bg-white rounded-xl border p-4 text-left transition-colors ${on ? 'border-maroon-400 ring-1 ring-maroon-200' : 'border-gray-100 hover:border-maroon-200'}`}>
-              {on && <CheckCircle2 size={16} className="absolute top-3 right-3 text-maroon-600" />}
-              <div className={`w-11 h-11 rounded-full grid place-items-center ${c.bg}`} style={{ color: c.color }}><Icon size={20} /></div>
-              <div className="text-[0.8125rem] font-bold text-gray-800 mt-2.5">{tr(c.title)}</div>
-              <div className="text-[0.71875rem] text-gray-400 mt-1 leading-snug">{tr(c.desc)}</div>
-            </button>
-          )
-        })}
-      </div>
-
+      {/* Categories: the accordion only — the duplicate tile row was removed (2026-12-08) */}
       <div className="grid grid-cols-1 lg:grid-cols-[280px_1fr] gap-5">
         {/* Left accordion */}
         <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-2.5 h-max">
@@ -325,8 +305,6 @@ export default function Settings() {
               <Meta label={tr("Last Updated On")} value={stamp(data.updated_at) || '—'} />
             </div>
           </div>
-          <div className="flex items-center gap-2 text-[0.8125rem] text-gray-500 bg-blue-50/60 border border-blue-100 rounded-lg px-4 py-2.5">
-            <Info size={15} className="text-blue-500" />{' '}<T>Changes will be applied to the system settings.</T>{' '}</div>
         </div>
       </div>
     </div>

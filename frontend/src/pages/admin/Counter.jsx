@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useOutletContext } from 'react-router-dom'
 import {
-  Printer, Plus, Receipt as ReceiptIcon, Search, User, X, IndianRupee, Loader2, Eye, AlertTriangle, Clock,
+  Printer, Plus, Receipt as ReceiptIcon, Search, User, X, IndianRupee, Loader2, AlertTriangle, Clock,
   Check, Flame, CalendarDays, Moon, Car, ShieldCheck, FileText, RotateCcw, CheckCircle2, ChevronDown, ChevronUp, UserPlus, CalendarPlus,
 } from 'lucide-react'
 import { PageHeader } from '../../components/common/UI.jsx'
@@ -134,8 +134,7 @@ const requiresBookingDetails = (category, planName) => {
 export default function Counter() {
   const { lang } = useLang()
   const { role } = useOutletContext()
-  // Committee holds Counter for viewing only; the backend rejects their billing
-  const canBill = !['Accountant', 'Committee'].includes(role)
+  // No "view-only" mode here (2026-12-08): access.js keeps Accountant / Committee off this screen
   const { user } = useAuth()
   const navigate = useNavigate()
   const canAdvance = canAccessKey(user, 'bookings/new')
@@ -580,13 +579,13 @@ export default function Counter() {
 
   const openAdvance = async () => {
     if (hasMeaningfulData && !(await confirmDialog({ title: tr('Leave this bill?'), message: tr('The bill being prepared here is not saved and will be lost.'), confirmLabel: tr('Leave') }))) return
-    navigate('/admin/bookings/new')
+    // NewBooking's Back / "Back to …" return here, not to Bookings (2026-12-08)
+    navigate('/admin/bookings/new', { state: { back: { to: '/admin/counter', label: 'Back to Counter Billing' } } })
   }
 
   // ── Checkout ──
   const checkout = async () => {
     setError('')
-    if (!canBill) { setError(tr('View-only access.')); return }
     if (!name.trim()) { setError(tr('Please enter the devotee name.')); return }
     // Validate mobile number - must be exactly 10 digits for Indian numbers
     const mobileTrimmed = mobile.trim()
@@ -757,11 +756,6 @@ export default function Counter() {
       </div>
 
       {catalogErr && <div className="mx-4 mt-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm px-4 py-2">{catalogErr}</div>}
-      {!canBill && (
-        <div className="mx-4 mt-3 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 text-sm px-4 py-2 flex items-center gap-2">
-          <Eye size={14} /> <T>View-only access — your role cannot issue receipts.</T>
-        </div>
-      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-[58fr_42fr] gap-3 px-4 pb-4">
         {/* ══════════════════════════════════════════════════════════════════════════
@@ -1183,7 +1177,7 @@ export default function Counter() {
                 <div className="text-xs text-gray-500"><T>Total</T></div>
                 <div className="text-2xl font-bold text-maroon-700">{inr(total)}</div>
               </div>
-              <button onClick={checkout} disabled={busy || dupChecking || !selected.length || !canBill} className="flex-1 bg-gradient-to-r from-maroon-700 to-maroon-800 text-white rounded-lg py-3 text-sm font-semibold flex items-center justify-center gap-1.5 hover:from-maroon-800 hover:to-maroon-900 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-sm">
+              <button onClick={checkout} disabled={busy || dupChecking || !selected.length} className="flex-1 bg-gradient-to-r from-maroon-700 to-maroon-800 text-white rounded-lg py-3 text-sm font-semibold flex items-center justify-center gap-1.5 hover:from-maroon-800 hover:to-maroon-900 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-sm">
                 {busy ? <><Loader2 size={14} className="animate-spin" /> <T>Processing...</T></> : <><Check size={14} /> <T>Bill</T></>}
               </button>
             </div>

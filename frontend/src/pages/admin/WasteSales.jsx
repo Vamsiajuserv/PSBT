@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react'
+import { useLocation, useNavigationType } from 'react-router-dom'
 import {
   Plus, X, Eye, Printer, Search, Minus, Check, User, RotateCcw,
   IndianRupee, CalendarDays, ShoppingCart, FileText, Calculator,
@@ -84,10 +85,10 @@ export default function WasteSales() {
 
   // filters - persisted in URL for state preservation across navigation
   const {
-    q, setQ, material, setMaterial, mode, setMode,
+    q, setQ, material, setMaterial, mode, setMode, verification,
     start, setStart, end, setEnd, page, setPage, setFilters,
   } = useFilterParams({
-    q: '', material: '', mode: '', start: monthStartISO(), end: periodToday(), page: 1,   // opens on this month (2026-11-26)
+    q: '', material: '', mode: '', verification: '', start: monthStartISO(), end: periodToday(), page: 1,   // opens on this month (2026-11-26)
   }, { blankable: ['start', 'end'] })
 
   // Sortable table columns with filtering support
@@ -146,14 +147,21 @@ export default function WasteSales() {
     if (!isCommittee) return false
     if (sale.status === 'Void') return false
     if (sale.verification_status === 'Verified') return false
+    if (sale.verification_status === 'Rejected') return false   // decided — re-rejecting re-alerted (2026-12-08)
     if (sale.created_by?.toLowerCase() === user?.username?.toLowerCase()) return false
     return true
   }
   const {
     filteredSortedRows,
     sorts, handleColumnClick, removeSort, clearSorts, getSortIndex, getSortDirection,
-    filters, toggleFilterValue, clearFilter, clearAllFilters, getFilterValues,
-  } = useFilterableSortableTable(rows, sortColumns, [], {}, { manualSort: true, manualFilter: true })
+    filters, toggleFilterValue, clearFilter, clearAllFilters, getFilterValues, setFilter,
+  } = useFilterableSortableTable(rows, sortColumns, [], verification ? { verification_status: [verification] } : {}, { manualSort: true, manualFilter: true })
+  // An alert link (?verification=Pending) sets the Verification column filter, then leaves the URL (2026-12-08)
+  useEffect(() => {
+    if (!verification) return
+    if (String(filters.verification_status || '') !== verification) setFilter('verification_status', [verification])
+    setFilters({ verification: '' })
+  }, [verification]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Sorting and column filters run on the server so they cover every record, not just the
   // visible page; changing either reloads from page 1. With no column chosen the date
@@ -232,6 +240,15 @@ export default function WasteSales() {
   }, [q, material, mode, start, end, page, sorts, filters])
   // Load on initial mount, page changes, or reload trigger
   useEffect(() => { load() }, [page, reloadTrigger, listTrigger]) // eslint-disable-line react-hooks/exhaustive-deps
+  // A link opened while already here (an alert, the sidebar) loads its filters at once; the
+  // filter fields themselves only replace the URL and still wait for Apply (2026-12-08)
+  const location = useLocation()
+  const navType = useNavigationType()
+  const firstNav = useRef(true)
+  useEffect(() => {
+    if (firstNav.current) { firstNav.current = false; return }
+    if (navType === 'PUSH') setReloadTrigger((t) => t + 1)
+  }, [location.key]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     VendorsAPI.list()
@@ -359,7 +376,7 @@ export default function WasteSales() {
   const exportTotal = canSeeAmounts ? { code: 'Total', amount: dataForExport.reduce((s, r) => s + Number(r.amount || 0), 0) } : null
   return (
     <div>
-      <PageTitle title={tr("Other Material Sales Management")} subtitle={tr("Record other material sales, accept payments and generate receipt.")}
+      <PageTitle title={tr("Other Sales")} subtitle={tr("Record other material sales, accept payments and generate receipt.")}
         actions={<span className="inline-flex items-center gap-2"><ExportButtons title={tr("Other Material Sales Register")} columns={EXPORT_COLS} rows={exportRows} total={exportTotal}
           screen="Other Material Sales Register" start={start} end={end} available={total} filters={[['Search', q], ['Material', material], ['Payment mode', mode], ...colFilters(filters, sortColumns)]} />{canWrite ? <button onClick={openNewSale} className="btn-maroon !py-2.5"><Plus size={16} />{' '}<T>Record Other Material Sale</T></button> : <span className="px-2.5 py-1 rounded-full text-[0.6875rem] font-semibold bg-blue-50 text-blue-700"><T>View only</T></span>}</span>} />
 
@@ -448,10 +465,10 @@ export default function WasteSales() {
                   <td className="px-4 py-3">{s.status === 'Void' ? <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.6875rem] font-semibold bg-gray-100 text-gray-500"><Ban size={12} /> {tr('Voided')}</span> : statusBadge(s.verification_status)}</td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-1.5 text-gray-800">
-                      <button onClick={() => setPrintDoc(s)} title={tr("View")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 hover:text-maroon-700 hover:border-maroon-300"><Eye size={15} /></button>
-                      {canPrintBill(s) && (
-                        <button onClick={() => setPrintDoc(s)} title={tr("Print Bill")} className="w-8 h-8 grid place-items-center rounded-lg border border-maroon-200 text-maroon-700 hover:bg-maroon-50 hover:border-maroon-400"><Printer size={15} /></button>
-                      )}
+                      {/* One button — both opened the same bill: Print Bill once verified, else View (2026-12-08) */}
+                      {canPrintBill(s)
+                        ? <button onClick={() => setPrintDoc(s)} title={tr("Print Bill")} className="w-8 h-8 grid place-items-center rounded-lg border border-maroon-200 text-maroon-700 hover:bg-maroon-50 hover:border-maroon-400"><Printer size={15} /></button>
+                        : <button onClick={() => setPrintDoc(s)} title={tr("View")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 hover:text-maroon-700 hover:border-maroon-300"><Eye size={15} /></button>}
                       {canVerifySale(s) && (
                         <>
                           <button onClick={() => setVerifyModal(s)} title={tr("Verify")} className="w-8 h-8 grid place-items-center rounded-lg border border-emerald-200 text-emerald-600 hover:bg-emerald-50 hover:border-emerald-400"><CheckCircle size={15} /></button>

@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react'
+import { useLocation, useNavigationType } from 'react-router-dom'
 import {
   Plus, X, Eye, Search, RotateCcw, Calendar, Info, ChevronDown, Trash2, Upload,
   HandCoins, IndianRupee, Landmark, CalendarClock, FileText, Calculator, Users, ShieldCheck, Building2,
@@ -240,6 +241,15 @@ export default function Hundi() {
   }, [q, verification, deposit, start, end, page, sorts, filters])
   // Load on initial mount, page changes, or reload trigger
   useEffect(() => { load() }, [page, reloadTrigger, listTrigger]) // eslint-disable-line react-hooks/exhaustive-deps
+  // A link opened while already here (an alert, the sidebar) loads its filters at once; the
+  // filter fields themselves only replace the URL and still wait for Apply (2026-12-08)
+  const location = useLocation()
+  const navType = useNavigationType()
+  const firstNav = useRef(true)
+  useEffect(() => {
+    if (firstNav.current) { firstNav.current = false; return }
+    if (navType === 'PUSH') setReloadTrigger((t) => t + 1)
+  }, [location.key]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     CommitteeAPI.list()

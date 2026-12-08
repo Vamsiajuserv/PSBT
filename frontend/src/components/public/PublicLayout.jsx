@@ -64,6 +64,7 @@ const QUICK_LINKS = [
   { to: '/', label: 'Home' },
   { to: '/about', label: 'About Temple' },
   { to: '/sevas', label: 'Poojas & Services' },
+  { to: '/timings', label: 'Temple Timings' },      // was reachable only by typing the address (2026-12-08)
   { to: '/donations', label: 'Donations' },
   { to: '/gallery', label: 'Gallery' },
   { to: '/contact', label: 'Contact Us' },

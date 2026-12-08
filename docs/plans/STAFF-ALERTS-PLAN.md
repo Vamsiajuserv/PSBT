@@ -41,7 +41,7 @@ and FastAPI, with no new service or Azure cost.
 |---|---|
 | Medical donation (80G) | Administrator + Accountant |
 | Gold / Silver (material) | Stores Officer + Administrator |
-| Other material (oil, rice, lamps …) | Stores Officer (link: Pending Tagging for tagged items, otherwise Consumables Stock) |
+| Other material (oil, rice, lamps …) | Stores Officer (link: Receive & Tag for every item — consumables too, 2026-12-08) |
 | Sponsorship | Administrator |
 | Annadanam sponsorship (Annadanam screen) | Administrator (no kitchen role exists yet) |
 | Cash ≥ Settings → Staff Alerts → Big Donation Alert (default ₹10,000; 0 = off) | Administrator |
@@ -57,8 +57,12 @@ Alerts can now also be addressed to particular logins (`staff_alerts.users` = ",
 | A member approves | Their own alert is marked read automatically (the other member's stays) |
 | Rejected | Administrator + the login that counted it (with the reason) |
 | Corrected & resubmitted | The same assigned members again ("approve again") + Administrator; the counter's "rejected" alert is marked read |
-| Fully approved (or Admin override) | Administrator + Accountant ("deposit the cash" / "store the valuables") |
+| Fully approved (or Admin override) | Counter Staff + Administrator ("deposit the cash" / "store the valuables"); Accountant: information only, stage `verified_info` (2026-12-08) |
 Code: `hundi_alert()` in `staff_alerts.py`, called from `routers/misc.py`; tests in `tests/test_hundi_alerts.py`.
+Links (2026-12-08): every Hundi / Auction / Other Sales alert opens its list with no date limit
+(`start=&end=`, the lists open on this month) — waiting-for-approval alerts filtered to pending
+(`?verification=Pending%20Verification`, `?approval=Pending`, `?verification=Pending`), the others
+searched to the record (`?q=<code>`). Built by `list_link()` in `staff_alerts.py`.
 
 ## Auctions (client decision 2026-11-13), category "Auction"
 **Workflow change:** the Committee now approves the auction **before** it is held (one member is

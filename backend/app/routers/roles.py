@@ -26,8 +26,11 @@ MODULE_CATALOG = [
     ("Counter", "Counter & Other Sales", "Counter operations and other material sales"),
     ("Stores", "Stores & Inventory", "Tagged items, store locations and stock register"),
     ("Reports", "Reports & Daily Closing", "View reports and daily closing"),
-    ("Users", "Users, Roles & Settings", "Manage users, roles and system settings"),
-    ("Audit", "Audit Trail & Backup", "View audit trail and manage backups"),
+    # (2026-12-08) Users / Roles / Settings and Backup are Administrator-only screens, so these
+    # two ticks are labelled for what they really give. Keys unchanged — stored data still works.
+    ("Users", "Users, Roles & Settings (Administrator only)",
+     "Only the Administrator manages users, roles and settings — this tick opens no screen for other roles"),
+    ("Audit", "Audit Trail", "View the audit trail"),
 ]
 ALL_KEYS = [m[0] for m in MODULE_CATALOG]
 

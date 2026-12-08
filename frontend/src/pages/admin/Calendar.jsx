@@ -281,17 +281,11 @@ export default function Calendar() {
 
   return (
     <div>
-      <div className="flex items-start justify-between gap-4 mb-4">
-        <div>
-          <h1 className="font-serif text-2xl font-bold text-maroon-700"><T>Calendar View</T></h1>
-          <p className="text-sm text-gray-500 mt-1"><T>Visual schedule of all poojas and services.</T></p>
-        </div>
-      </div>
-
-      {/* Toolbar: month navigation + filters */}
+      {/* Toolbar: title + month navigation + filters — the title no longer takes its own row (2026-12-08) */}
       <div className="card p-3 mb-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="font-serif text-xl font-bold text-maroon-700 mr-1"><T>Calendar</T></h1>
             <button onClick={goToday} className="px-3 py-1.5 rounded-md text-xs font-semibold bg-gold-50 text-maroon-700 hover:bg-gold-100"><T>Today</T></button>
             <div className="relative flex items-center gap-2 text-sm">
               <button onClick={() => goMonth(-1)} title={tr("Previous month")} className="text-gray-400 hover:text-maroon-700"><ChevronLeft size={18} /></button>

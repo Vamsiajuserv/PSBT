@@ -35,7 +35,8 @@ export default function Home() {
 
   // ── Info strip below the hero ──
   const INFO = [
-    { icon: Clock, title: tr('Temple Timings'), lines: [clock12(TEMPLE.timings), tr('Everyday')] },
+    // The Timings card opens the daily aarti / pooja timings page (2026-12-08)
+    { icon: Clock, title: tr('Temple Timings'), lines: [clock12(TEMPLE.timings), tr('Everyday')], to: '/timings', linkText: tr('Aarti timings') },
     // Address comes from Settings (English + Telugu) — it wraps instead of
     // truncating, since a full address is longer than the other three cards.
     { icon: MapPin, title: tr('Temple Location'), lines: [address], wrap: true },
@@ -77,6 +78,7 @@ export default function Home() {
                   {it.lines.map((l) => (
                     <div key={l} className={`text-[0.75rem] text-black leading-snug ${it.wrap ? '' : 'truncate'}`}>{t(l)}</div>
                   ))}
+                  {it.to && <Link to={it.to} className="inline-flex items-center gap-1 mt-1 text-[0.75rem] font-semibold text-maroon-700 hover:text-maroon-900">{t(it.linkText)} <ArrowRight size={12} /></Link>}
                 </div>
               </div>
             )

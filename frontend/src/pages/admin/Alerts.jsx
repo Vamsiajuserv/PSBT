@@ -110,6 +110,15 @@ export default function Alerts() {
     <div className="pb-6">
       <PageTitle title={tr('Alerts')}
         subtitle={tr('Everything sent to you, kept for 90 days. New alerts appear here at once.')}
+        middle={/* All / Unread in the title row — a slimmer filter bar (2026-12-08) */
+          <div role="tablist" aria-label={tr('Show')} className="inline-flex rounded-lg border border-gray-200 bg-white p-0.5 text-[0.8125rem] font-semibold">
+            {[['all', 'All', data?.all], ['unread', 'Unread', data?.all_unread]].map(([k, l, n]) => (
+              <button key={k} type="button" role="tab" aria-selected={status === k} onClick={() => setStatus(k)}
+                className={`px-3 py-1.5 rounded-md flex items-center gap-1.5 ${status === k ? 'bg-maroon-700 text-white' : 'text-gray-600 hover:text-maroon-700'}`}>
+                {tr(l)}{n != null && <span className={`text-[0.6875rem] ${status === k ? 'text-white/80' : 'text-gray-400'}`}>{n}</span>}
+              </button>))}
+          </div>
+        }
         actions={unreadHere > 0 && (
           <button onClick={() => markRead(category ? { category } : {})} disabled={busy} className="btn-primary !py-2.5 disabled:opacity-60">
             <CheckCheck size={16} /> {category ? tr('Mark this category read') : tr('Mark all read')}
@@ -118,13 +127,6 @@ export default function Alerts() {
 
       {/* Filters */}
       <div className="mb-4 bg-white rounded-xl border border-gray-100 shadow-sm p-3 sm:p-4 flex flex-wrap items-center gap-3">
-        <div role="tablist" aria-label={tr('Show')} className="inline-flex rounded-lg border border-gray-200 bg-white p-0.5 text-[0.8125rem] font-semibold">
-          {[['all', 'All', data?.all], ['unread', 'Unread', data?.all_unread]].map(([k, l, n]) => (
-            <button key={k} type="button" role="tab" aria-selected={status === k} onClick={() => setStatus(k)}
-              className={`px-3 py-1.5 rounded-md flex items-center gap-1.5 ${status === k ? 'bg-maroon-700 text-white' : 'text-gray-600 hover:text-maroon-700'}`}>
-              {tr(l)}{n != null && <span className={`text-[0.6875rem] ${status === k ? 'text-white/80' : 'text-gray-400'}`}>{n}</span>}
-            </button>))}
-        </div>
         <div role="tablist" aria-label={tr('Period')} className="inline-flex flex-wrap rounded-lg border border-gray-200 bg-white p-0.5 text-[0.8125rem] font-semibold">
           {PERIODS.map(([k, l]) => (
             <button key={k} type="button" role="tab" aria-selected={period === k} onClick={() => setPeriod(k)}

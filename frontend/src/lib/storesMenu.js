@@ -24,8 +24,9 @@ export const STORES_TABS = {
     ['/admin/stores/open-sale', 'On Sale'],   // Open Sale split in two (client, 2026-12-07)
     ['/admin/stores/sold', 'Sold'],
   ],
-  reports: [
-    ['/admin/stores/report', 'Stock Report'],
+  reports: [      // Stock Report split in two (client, 2026-12-08)
+    ['/admin/stores/report', 'Tagged Items'],
+    ['/admin/stores/report/consumables', 'Consumables'],
   ],
 }
 
@@ -45,8 +46,8 @@ export const STORES_SECTIONS = [
   ] },
   { heading: 'Reports', items: [
     { tabs: 'reports', label: 'Stock Reports', icon: FileBarChart },
-    // Item Tracker left the menu (client, 2026-12-07): open it from the "Track item" box on the
-    // Stock Register's Tagged Items tab, or by clicking any item ID
+    // Item Tracker left the menu (client, 2026-12-07): a piece's history opens by clicking its ID
+    // (the Stock Register's search finds a piece by ID or sticker scan — "Track item" box removed 2026-12-08)
   ] },
   { heading: 'Setup', items: [
     { to: '/admin/stores/locations', label: 'Store Locations', icon: MapPin },

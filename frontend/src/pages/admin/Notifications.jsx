@@ -1,5 +1,4 @@
 import React, { useEffect, useState, useCallback } from 'react'
-import { Link } from 'react-router-dom'
 import {
   MessageSquare, Mail, Send, CheckCircle2, XCircle, MinusCircle, Ban, Info,
   BellRing, Smartphone, ArrowUp, ArrowDown, ChevronsUpDown, Languages,
@@ -91,7 +90,6 @@ export default function Notifications() {
 
   return (
     <div>
-      <div className="mb-1 text-[0.75rem] text-gray-400"><Link to="/admin/settings" className="hover:text-maroon-600"><T>Settings</T></Link> › <span className="text-gray-500"><T>Notifications</T></span></div>
       <PageTitle title={tr("SMS / Email Settings")} subtitle={tr("Configure SMS, Email and WhatsApp channels and review delivery history.")} />
 
       {/* Stats */}

@@ -612,7 +612,8 @@ export function DonationItemsDialog({ donation, onClose }) {
   )
 }
 
-// Tab bar for the Stores screens shown as one menu entry (lib/storesMenu.js → STORES_TABS):
+// Tab bar for the Stores screens shown as one menu entry (lib/storesMenu.js → STORES_TABS), shown in the
+// page title row: <PageTitle middle={<StoresTabs group="…" />} /> (2026-12-08).
 // e.g. Sales from Stock (Unsold Items · On Sale · Sold). Each tab is its own route, so links and
 // access rules stay as they were; only the tabs this user may open are shown, and no bar when
 // there is just one.
@@ -622,10 +623,13 @@ export function StoresTabs({ group }) {
   useLang()
   const tabs = visibleTabs(user, group)
   if (tabs.length < 2) return null
+  // the closest match wins: /admin/stores/report/consumables lights "Consumables", not also "Tagged Items"
+  const current = tabs.map(([to]) => to).filter((to) => pathname === to || pathname.startsWith(to + '/'))
+    .sort((a, b) => b.length - a.length)[0]
   return (
-    <div className="inline-flex flex-wrap mb-4 rounded-lg border border-gray-200 bg-white p-1 shadow-sm" role="tablist" aria-label={tr('Screens in this section')}>
+    <div className="inline-flex flex-wrap rounded-lg border border-gray-200 bg-white p-1 shadow-sm" role="tablist" aria-label={tr('Screens in this section')}>
       {tabs.map(([to, label]) => {
-        const on = pathname === to || pathname.startsWith(to + '/')
+        const on = to === current
         return (
           <Link key={to} to={to} role="tab" aria-selected={on}
             className={`px-4 py-1.5 rounded-md text-[0.8125rem] font-semibold transition-colors ${on ? 'bg-maroon-700 text-cream' : 'text-gray-600 hover:bg-gray-50'}`}>{tr(label)}</Link>

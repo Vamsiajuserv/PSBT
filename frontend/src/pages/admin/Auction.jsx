@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react'
+import { useLocation, useNavigationType } from 'react-router-dom'
 import {
-  Plus, X, Eye, Search, RotateCcw, Info, Trash2,
+  Plus, X, Eye, Search, RotateCcw, Trash2,
   Gavel, CalendarClock, Users, CheckCircle2, User,
   XCircle, Banknote, Receipt, Printer, ArrowUp, ArrowDown, ChevronsUpDown, Pencil, PackageX, Boxes, Send, Hourglass,
 } from 'lucide-react'
@@ -115,8 +116,8 @@ export default function Auction() {
 
   // filters - persisted in URL for state preservation across navigation
   const {
-    q, setQ, status, setStatus, verification, approval, setApproval,
-    payment, setPayment, start, setStart, end, setEnd, page, setPage, setFilters,
+    q, setQ, status, setStatus, verification, approval,
+    payment, start, setStart, end, setEnd, page, setPage, setFilters,
   } = useFilterParams({
     q: '', status: '', verification: '', approval: '', payment: '', start: monthStartISO(), end: periodToday(), page: 1,   // opens on this month (2026-11-26)
   }, { blankable: ['start', 'end'] })
@@ -242,6 +243,15 @@ export default function Auction() {
   }, [q, status, verification, approval, payment, start, end, page, sorts, filters])
   // Load on initial mount, page changes, or reload trigger
   useEffect(() => { load() }, [page, reloadTrigger, listTrigger]) // eslint-disable-line react-hooks/exhaustive-deps
+  // A link opened while already here (an alert, the sidebar) loads its filters at once; the
+  // filter fields themselves only replace the URL and still wait for Apply (2026-12-08)
+  const location = useLocation()
+  const navType = useNavigationType()
+  const firstNav = useRef(true)
+  useEffect(() => {
+    if (firstNav.current) { firstNav.current = false; return }
+    if (navType === 'PUSH') setReloadTrigger((t) => t + 1)
+  }, [location.key]) // eslint-disable-line react-hooks/exhaustive-deps
 
   async function save(e) {
     e.preventDefault()
@@ -538,7 +548,9 @@ export default function Auction() {
   const exportTotal = canSeeAmounts ? { code: 'Total', current_amount: dataForExport.reduce((s, a) => s + Number(a.current_amount || 0), 0) } : null
   return (
     <div>
+      {/* The workflow note moved from under the table into the ⓘ (2026-12-08) */}
       <PageTitle title={tr("Auction Management")} subtitle={tr("Record temple auctions and their winning devotees.")}
+        help={tr("Auction workflow: Auction from Stock (Counter Staff) → one committee member approves it (and may raise the base price) or rejects it → Record result (Sold with the winner's mobile, or Unsold; correct it until payment) → Sold: collect payment and print receipt · Unsold: re-auction the item (approved again). If a winner does not pay, the administrator marks it — the item goes back for auction. Only the administrator can edit details, before payment.")}
         actions={<span className="inline-flex items-center gap-2"><ExportButtons title={tr("Auction Register")} columns={EXPORT_COLS} rows={exportRows} total={exportTotal}
           screen="Auction Register" start={start} end={end} available={total} filters={[['Search', q], ['Status', status], ['Verification', verification], ['Approval', approval], ['Payment', payment], ...colFilters(filters, SORT_COLUMNS)]} />{canCreate ? <button onClick={() => setStockDrawer(true)} className="btn-maroon !py-2.5"><Boxes size={16} />{' '}<T>Auction from Stock</T></button> : !canWrite && <span className="px-2.5 py-1 rounded-full text-[0.6875rem] font-semibold bg-blue-50 text-blue-700"><T>View only</T></span>}</span>} />
 
@@ -571,14 +583,7 @@ export default function Auction() {
             <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>To</T></label>
             <DateField value={end} onChange={(e) => setEnd(e.target.value)} min={start} className="input" />
           </div>
-          <div className="w-[8rem]">
-            <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Committee Approval</T></label>
-            <Select value={approval} onChange={(e) => setApproval(e.target.value)} className="input"><option value="">{tr("All")}</option><option value="Pending">{tr("Waiting for committee")}</option><option value="Approved">{tr("Approved")}</option><option value="Rejected">{tr("Rejected")}</option></Select>
-          </div>
-          <div className="w-[8rem]">
-            <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Payment</T></label>
-            <Select value={payment} onChange={(e) => setPayment(e.target.value)} className="input"><option value="">{tr("All")}</option><option value="Pending">{tr("Pending")}</option><option value="Partially Paid">{tr("Partially Paid")}</option><option value="Paid">{tr("Paid")}</option></Select>
-          </div>
+          {/* Committee Approval / Payment selects removed — the status chips above filter them (2026-12-08) */}
           <button onClick={() => { setPage(1); setReloadTrigger(t => t + 1) }} className="btn-maroon !py-2.5 shrink-0"><Search size={14} />{' '}<T>Apply</T></button>
           <button onClick={() => { setFilters({ q: '', status: '', verification: '', approval: '', payment: '', start: '', end: '', page: 1 }); setReloadTrigger(t => t + 1) }} className="btn-outline !py-2.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>
         </div>
@@ -769,10 +774,6 @@ export default function Auction() {
         <div className="px-5 py-3.5 border-t border-gray-100 flex items-center justify-between">
           <Pager page={page} size={SIZE} total={total} onPage={setPage} unit={tr("auctions")} />
         </div>
-      </div>
-
-      <div className="mt-4 flex items-start gap-2 text-[0.8125rem] text-gray-600 bg-blue-50/60 border border-blue-100 rounded-lg px-4 py-3">
-        <Info size={16} className="text-blue-500 shrink-0 mt-0.5" />{' '}<T>Auction workflow: Auction from Stock (Counter Staff) → one committee member approves it (and may raise the base price) or rejects it → Record result (Sold with the winner's mobile, or Unsold; correct it until payment) → Sold: collect payment and print receipt · Unsold: re-auction the item (approved again). If a winner does not pay, the administrator marks it — the item goes back for auction. Only the administrator can edit details, before payment.</T>
       </div>
 
       {/* ── Create New Auction drawer ── */}

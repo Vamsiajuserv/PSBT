@@ -1,17 +1,15 @@
-import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react'
-import { useNavigate } from 'react-router-dom'
+import React, { useEffect, useState, useCallback, useRef } from 'react'
+import { useNavigate, useLocation } from 'react-router-dom'
 import {
   Search, RotateCcw, Eye, X, Printer, Flame, CalendarCheck, Users, Infinity as InfinityIcon,
-  FileText, User, Sparkles, ClipboardList, StickyNote, CheckCircle2, XCircle, Clock, Download,
+  CheckCircle2, XCircle, Clock, Download,
 } from 'lucide-react'
 import { toast } from '../../components/common/Dialog.jsx'
 import { useFilterableSortableTable, SortFilterPanel, SortableFilterableTh, filtersToParam } from '../../components/common/SortableTable.jsx'
-import { PageTitle, StatTile, KpiGrid, Pill, Pager, inr, num, fmtDate, fmtStamp, FilterPanel } from '../../components/admin/ui.jsx'
-import { Receipt } from '../../components/common/Receipt.jsx'
-import { te } from '../../lib/telugu.js'
+import { PageTitle, StatTile, KpiGrid, Pill, Pager, num, fmtDate, FilterPanel } from '../../components/admin/ui.jsx'
 import { PoojaHistoryAPI, PoojasAPI } from '../../api/client.js'
 import { Select, DateField } from '../../components/common/Field.jsx'
-import { T, tr, personName, useLang, stamp, teText, clock12 } from '../../i18n/LanguageContext.jsx'
+import { T, tr, personName, useLang, stamp, clock12 } from '../../i18n/LanguageContext.jsx'
 import { useFilterParams } from '../../hooks/useUrlState.js'
 import { useAuth } from '../../auth/AuthContext.jsx'
 import { guardExport, colFilters } from '../../lib/exportGuard.js'
@@ -30,46 +28,15 @@ function StatusPill({ completion }) {
 const monthLabel = () => stamp(new Date().toLocaleDateString('en-US', { timeZone: 'Asia/Kolkata', month: 'short', year: 'numeric' }))
   .replace(/[A-Za-z]{3,}/g, (w) => tr(w))
 const startOf = (slot) => (slot ? slot.split('-')[0].trim() : '')
-const endOf = (slot) => (slot && slot.includes('-') ? slot.split('-')[1].trim() : '')
 
 // Date helper
 const todayISO = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
-
-// Calculate validity end date based on plan
-const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x }
-function calcValidTo(plan, fromDate, bookingTime) {
-  if (!fromDate) return null
-  const n = (plan?.plan_name || '').toLowerCase()
-  if (n.includes('life')) return null // Lifetime = no end
-  let days = plan?.duration_days
-  if (!days) {
-    if (n.includes('monthly')) days = 30
-    else if (n.includes('year')) days = 365
-    else days = 1
-  }
-  // Calculate expiry with same time as booking
-  const from = new Date(fromDate)
-  if (bookingTime) {
-    const bt = new Date(bookingTime)
-    from.setHours(bt.getHours(), bt.getMinutes(), bt.getSeconds())
-  }
-  return addDays(from, days)
-}
-function formatValidTo(plan, fromDate, bookingTime) {
-  const validUntil = calcValidTo(plan, fromDate, bookingTime)
-  if (!validUntil) return tr('Lifetime')
-  const dateStr = fmtDate(validUntil)
-  const hours = validUntil.getHours()
-  const mins = String(validUntil.getMinutes()).padStart(2, '0')
-  const ampm = hours >= 12 ? 'PM' : 'AM'
-  const hr12 = hours % 12 || 12
-  return `${dateStr}, ${clock12(`${String(hr12).padStart(2, '0')}:${mins} ${ampm}`)}`
-}
 
 export default function PoojaHistory() {
   const { lang } = useLang()
   const { user } = useAuth()
   const nav = useNavigate()
+  const location = useLocation()
   const SIZE = 15
 
   // Only Admin, Committee, Accountant can see amounts in print
@@ -78,8 +45,6 @@ export default function PoojaHistory() {
   const [total, setTotal] = useState(0)
   const [stats, setStats] = useState(null)
   const [poojas, setPoojas] = useState([])
-  const [drawer, setDrawer] = useState(null)
-  const [printDoc, setPrintDoc] = useState(null)
 
   // filters - persisted in URL for state preservation across navigation
   const {
@@ -198,7 +163,7 @@ export default function PoojaHistory() {
     { key: 'pooja_name', label: 'Pooja Name', type: 'text' },
     { key: 'plan_name', label: 'Plan', type: 'text', filterable: true, filterOptions: ['One-Time', 'Daily', 'Monthly', 'Life Long'] },
     { key: 'poojari_name', label: 'Poojari Name', type: 'text' },
-    { key: 'scheduled_date', label: 'Performed On', type: 'date' },
+    { key: 'scheduled_date', label: 'Pooja Date', type: 'date' },   // was "Performed On" — it is the pooja date (2026-12-08)
     { key: 'ticket_no', label: 'Ticket No.', type: 'text' },
     { key: 'completion', label: 'Status', type: 'text', filterable: true, filterOptions: ['Completed', 'Ongoing', 'Cancelled'] },
   ]
@@ -239,21 +204,20 @@ export default function PoojaHistory() {
   useEffect(() => { PoojasAPI.list().then((r) => setPoojas(r.items || [])).catch(() => toast(tr('Failed to load poojas'), 'error')) }, [])
   const planNames = [...new Set(poojas.flatMap((p) => (p.plans || []).map((pl) => pl.plan_name)))]
 
-  function open(id) { nav(`/admin/pooja-history/${id}`) }
+  // The details page's Back returns here with the same filters (2026-12-08)
+  function open(id) { nav(`/admin/pooja-history/${id}`, { state: { back: location.search } }) }
 
   return (
     <div>
-      <div className="flex items-start justify-between mb-4">
-        <PageTitle title={tr("Pooja History")} subtitle={tr("View completed and historical pooja records.")} />
-        <div className="flex items-center gap-2">
-          <button onClick={downloadCSV} disabled={!displayRows.length} className="btn-outline !py-2 !px-3 text-sm disabled:!opacity-100" title={tr("Download CSV")}>
-            <Download size={15} /> <T>Download</T>
-          </button>
-          <button onClick={handlePrint} disabled={!displayRows.length || loadingAll} className="btn-outline !py-2 !px-3 text-sm disabled:!opacity-100" title={tr("Print History")}>
-            <Printer size={15} /> {loadingAll ? <T>Loading...</T> : <T>Print</T>}
-          </button>
-        </div>
-      </div>
+      {/* Subtitle row dropped (2026-12-08) */}
+      <PageTitle title={tr("Pooja History")} actions={<>
+        <button onClick={downloadCSV} disabled={!displayRows.length} className="btn-outline !py-2 !px-3 text-sm disabled:!opacity-100" title={tr("Download CSV")}>
+          <Download size={15} /> <T>Download</T>
+        </button>
+        <button onClick={handlePrint} disabled={!displayRows.length || loadingAll} className="btn-outline !py-2 !px-3 text-sm disabled:!opacity-100" title={tr("Print History")}>
+          <Printer size={15} /> {loadingAll ? <T>Loading...</T> : <T>Print</T>}
+        </button>
+      </>} />
 
       {user?.role !== 'Counter Staff' && (
         <KpiGrid>
@@ -269,36 +233,22 @@ export default function PoojaHistory() {
       )}
 
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
-        {/* Filters Row */}
-        <FilterPanel>
-        <div className="px-5 py-4 border-b border-gray-100 flex flex-wrap items-end gap-3">
-          <div className="flex-1 min-w-[10rem]">
-            <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Search</T></label>
-            <div className="relative"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("Devotee / Booking ID / Ticket No.")} className="input !pl-9" /></div>
+        {/* Compact toolbar like All bookings — one row, no field labels (2026-12-08) */}
+        <FilterPanel active={[q, pooja, plan, status].filter(Boolean).length}>
+        <div className="px-4 py-3 border-b border-gray-100 flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5" role="group" aria-label={tr('Pooja Date')}>
+            <div className="w-[9.25rem]"><DateField value={start} onChange={handleStartChange} className="input !py-1.5" aria-label={tr('From')} placeholder={tr('From')} /></div>
+            <span className="text-gray-400 text-sm">–</span>
+            <div className="w-[9.25rem]"><DateField value={end} onChange={handleEndChange} min={start} className="input !py-1.5" aria-label={tr('To')} placeholder={tr('To')} /></div>
           </div>
-          <div className="w-[8rem]">
-            <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>From</T></label>
-            <DateField value={start} onChange={handleStartChange} className="input" />
-          </div>
-          <div className="w-[8rem]">
-            <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>To</T></label>
-            <DateField value={end} onChange={handleEndChange} min={start} className="input" />
-          </div>
-          <div className="w-[9rem]">
-            <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Pooja</T></label>
-            <Select value={pooja} onChange={(e) => setPooja(e.target.value)} className="input"><option value="">{tr("All Poojas")}</option>{poojas.map((p) => <option key={p.id} value={p.name}>{tr(p.name)}</option>)}</Select>
-          </div>
-          <div className="w-[8rem]">
-            <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Plan</T></label>
-            <Select value={plan} onChange={(e) => setPlan(e.target.value)} className="input"><option value="">{tr("All Plans")}</option>{planNames.map((p) => <option key={p} value={p}>{tr(p)}</option>)}</Select>
-          </div>
-          <div className="w-[8rem]">
-            <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Status</T></label>
-            <Select value={status} onChange={(e) => setStatus(e.target.value)} className="input"><option value="">{tr("All Status")}</option><option value="Completed">{tr("Completed")}</option><option value="Ongoing">{tr("Ongoing")}</option><option value="Cancelled">{tr("Cancelled")}</option></Select>
-          </div>
-          <button onClick={() => { setPage(1); setReloadTrigger(t => t + 1) }} className="btn-maroon !py-2.5 shrink-0"><Search size={14} />{' '}<T>Apply</T></button>
-          <button onClick={() => { setFilters({ q: '', pooja: '', plan: '', status: '', start: '', end: '', page: 1 }); clearSorts(); clearAllFilters(); setReloadTrigger(t => t + 1) }} className="btn-outline !py-2.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>
+          <div className="relative w-full sm:w-[13rem]"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" aria-hidden="true" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { setPage(1); setReloadTrigger((t) => t + 1) } }}
+              placeholder={tr("Devotee / Booking ID / Ticket No.")} aria-label={tr('Search')} className="input !py-1.5 !pl-9" /></div>
+          <div className="w-[10rem]"><Select value={pooja} onChange={(e) => setPooja(e.target.value)} className="input !py-1.5" aria-label={tr('Pooja')}><option value="">{tr("All Poojas")}</option>{poojas.map((p) => <option key={p.id} value={p.name}>{tr(p.name)}</option>)}</Select></div>
+          <div className="w-[8.5rem]"><Select value={plan} onChange={(e) => setPlan(e.target.value)} className="input !py-1.5" aria-label={tr('Plan')}><option value="">{tr("All Plans")}</option>{planNames.map((p) => <option key={p} value={p}>{tr(p)}</option>)}</Select></div>
+          <div className="w-[8.5rem]"><Select value={status} onChange={(e) => setStatus(e.target.value)} className="input !py-1.5" aria-label={tr('Status')}><option value="">{tr("All Status")}</option><option value="Completed">{tr("Completed")}</option><option value="Ongoing">{tr("Ongoing")}</option><option value="Cancelled">{tr("Cancelled")}</option></Select></div>
+          <button onClick={() => { setPage(1); setReloadTrigger(t => t + 1) }} className="btn-maroon !py-1.5 shrink-0"><Search size={14} />{' '}<T>Apply</T></button>
+          <button onClick={() => { setFilters({ q: '', pooja: '', plan: '', status: '', start: '', end: '', page: 1 }); clearSorts(); clearAllFilters(); setReloadTrigger(t => t + 1) }} className="btn-outline !py-1.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>
         </div>
         </FilterPanel>
 
@@ -358,91 +308,6 @@ export default function PoojaHistory() {
           <Pager page={page} size={SIZE} total={total} onPage={setPage} unit={tr("records")} />
         </div>
       </div>
-
-      {/* ── Pooja Details drawer (read-only) ── */}
-      {drawer && (
-        <div className="fixed inset-0 z-50 flex justify-end">
-          <div className="absolute inset-0 bg-black/30" onClick={() => setDrawer(null)} />
-          <div className="relative w-full max-w-md bg-white h-full overflow-y-auto shadow-2xl flex flex-col">
-            <div className="px-6 py-5 border-b border-gray-100 flex items-start justify-between">
-              <div><h3 className="font-serif text-xl font-bold text-maroon-800"><T>Pooja Details</T></h3>
-                <p className="text-[0.8125rem] text-gray-500 mt-0.5"><T>View pooja booking and execution details.</T></p></div>
-              <button onClick={() => setDrawer(null)} className="text-gray-400 hover:text-maroon-700"><X size={20} /></button>
-            </div>
-            <div className="px-6 py-5 space-y-6 flex-1">
-              <DSection icon={FileText} n="1" title={tr("Booking Information")}>
-                <Field label={tr("Booking ID")} value={drawer.booking_code} />
-                <Field label={tr("Ticket No.")} value={drawer.ticket_no} />
-                <Field label={tr("Booking Date")} value={fmtStamp(drawer.created_at)} />
-                <Field label={tr("Booking Mode")} value={drawer.source} />
-                <Field label={tr("Payment Status")} value={<Pill tone={drawer.payment_status === 'Paid' ? 'green' : 'amber'}>{tr(drawer.payment_status)}</Pill>} />
-                <Field label={tr("Amount Paid")} value={inr(drawer.amount)} />
-              </DSection>
-
-              <DSection icon={User} n="2" title={tr("Devotee Information")}>
-                <Field label={tr("Devotee Name")} value={personName(drawer.devotee, lang)} />
-                <Field label={tr("Mobile Number")} value={drawer.devotee?.mobile} />
-                <Field label={tr("Email ID")} value={drawer.devotee?.email || '—'} />
-                <Field label={tr("Address")} value={drawer.devotee?.address || '—'} wide />
-              </DSection>
-
-              <DSection icon={Sparkles} n="3" title={tr("Pooja & Plan Details")}>
-                <Field label={tr("Pooja Name")} value={drawer.pooja_name} />
-                <Field label={tr("Plan")} value={drawer.plan?.plan_name} />
-                <Field label={tr("Rate Type")} value={drawer.plan?.rate_type} />
-                <Field label={tr("Rate Amount")} value={inr(drawer.plan?.rate_amount)} />
-                <Field label={tr("Validity")} value={drawer.plan?.frequency || drawer.plan?.validity_type || '—'} />
-                <Field label={tr("Valid From")} value={fmtDate(drawer.scheduled_date)} />
-                <Field label={tr("Valid To")} value={drawer.valid_until ? fmtDate(drawer.valid_until) : formatValidTo(drawer.plan, drawer.scheduled_date, drawer.created_at)} />
-              </DSection>
-
-              <DSection icon={ClipboardList} n="4" title={tr("Poojari & Execution Details")}>
-                <Field label={tr("Poojari Name")} value={drawer.poojari_name ? personName({ name: drawer.poojari_name }, lang) : '—'} />
-                <Field label={tr("Performed On")} value={fmtDate(drawer.scheduled_date)} />
-                <Field label={tr("Start Time")} value={clock12(startOf(drawer.time_slot)) || '—'} />
-                <Field label={tr("End Time")} value={clock12(endOf(drawer.time_slot)) || '—'} />
-                <Field label={tr("Execution Status")} value={<StatusPill completion={drawer.completion} />} />
-              </DSection>
-
-              <DSection icon={StickyNote} n="5" title={tr("Additional Information")}>
-                <div className="col-span-2">
-                  <div className="text-[0.6875rem] text-gray-400 mb-1"><T>Notes</T></div>
-                  <div className="text-[0.8125rem] text-gray-600 bg-gray-50 border border-gray-100 rounded-lg px-3 py-2.5 min-h-[2.75rem]">
-                    {drawer.completion === 'Completed' ? tr('Pooja completed successfully.') : drawer.completion === 'Cancelled' ? tr('Booking was cancelled.') : tr('Pooja is scheduled / ongoing.')}
-                  </div>
-                </div>
-              </DSection>
-            </div>
-            <div className="px-6 py-4 border-t border-gray-100 flex gap-3 sticky bottom-0 bg-white">
-              <button onClick={() => setPrintDoc(drawer)} className="btn-outline flex-1 justify-center"><Printer size={15} />{' '}<T>Print Receipt</T></button>
-              <button onClick={() => setDrawer(null)} className="btn-maroon flex-1 justify-center"><T>Close</T></button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {printDoc && (
-        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4 overflow-y-auto print-modal" onClick={() => setPrintDoc(null)}>
-          <div onClick={(e) => e.stopPropagation()} className="w-full max-w-lg my-auto">
-            <div id="print-area">
-              <Receipt title={tr("Pooja Ticket")} titleTe="పూజ టికెట్" no={printDoc.ticket_no} subNo={printDoc.booking_code} subNoLabel="Booking No" amount={printDoc.amount}
-                expiryHours={printDoc.plan?.plan_name === 'Daily' ? 24 : undefined}
-                rows={[
-                  { en: 'Devotee', value: printDoc.devotee?.name },
-                  { en: 'Pooja', value: printDoc.pooja_name, valueTe: te(printDoc.pooja_name) },
-                  { en: 'Plan', value: printDoc.plan?.plan_name },
-                  { en: 'Poojari', value: printDoc.poojari_name || '—' },
-                  { en: 'Date', value: fmtDate(printDoc.scheduled_date) },
-                  { en: 'Status', value: COMPLETION_LABEL[printDoc.completion] },
-                ]} />
-            </div>
-            <div className="flex gap-2 justify-center mt-4 no-print">
-              <button onClick={() => window.print()} className="btn-maroon"><Printer size={15} />{' '}<T>Print</T></button>
-              <button onClick={() => setPrintDoc(null)} className="btn-outline"><T>Close</T></button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Print History Modal */}
       {showPrintModal && (
@@ -551,25 +416,6 @@ export default function PoojaHistory() {
           </div>
         </div>
       )}
-    </div>
-  )
-}
-
-function DSection({ icon: Icon, n, title, children }) {
-  return (
-    <div>
-      <div className="flex items-center gap-2 mb-3 text-maroon-700"><Icon size={15} /><span className="font-semibold text-[0.84375rem]">{n}. {title}</span></div>
-      <div className="grid grid-cols-2 gap-x-4 gap-y-3.5">{children}</div>
-    </div>
-  )
-}
-function Field({ label, value, wide }) {
-  value = typeof value === 'string' ? teText(value) : value
-
-  return (
-    <div className={wide ? 'col-span-2' : ''}>
-      <div className="text-[0.6875rem] text-gray-400 mb-0.5">{label}</div>
-      <div className="text-[0.8125rem] text-gray-800 font-medium">{value ?? '—'}</div>
     </div>
   )
 }

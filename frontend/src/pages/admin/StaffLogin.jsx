@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { useNavigate, Link } from 'react-router-dom'
+import { useNavigate, useLocation, Link } from 'react-router-dom'
 import { UserRound, Lock, LogIn, Eye, EyeOff, ShieldCheck, ScrollText, KeyRound } from 'lucide-react'
 import { Flourish } from '../../components/common/UI.jsx'
 import { useTemple, useSite } from '../../lib/SiteContext.jsx'
@@ -16,6 +16,10 @@ const TRUST = [
 
 export default function StaffLogin() {
   const nav = useNavigate()
+  const location = useLocation()
+  // After login go back to the admin page the user was opening (2026-12-08)
+  const from = location.state?.from
+  const dest = typeof from === 'string' && (from === '/admin' || from.startsWith('/admin/')) ? from : '/admin'
   const { completeLogin } = useAuth()
   const temple = useTemple()
   const images = useSite()?.images
@@ -38,7 +42,7 @@ export default function StaffLogin() {
         setChallenge(res.access_token)
       } else {
         completeLogin(res)
-        nav('/admin')
+        nav(dest, { replace: true })
       }
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : tr('Login failed. Please try again.'))
@@ -54,7 +58,7 @@ export default function StaffLogin() {
     try {
       const res = await AuthAPI.verify2fa(challenge, otp.trim())
       completeLogin(res)
-      nav('/admin')
+      nav(dest, { replace: true })
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : tr('Verification failed.'))
     } finally {

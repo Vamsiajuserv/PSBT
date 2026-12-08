@@ -1,8 +1,8 @@
 import React, { useEffect, useState, useCallback } from 'react'
 import { useParams, useNavigate, useLocation, Link } from 'react-router-dom'
 import {
-  ArrowLeft, Printer, Download, User, Landmark, IndianRupee, CreditCard, ClipboardList,
-  Ticket, Calendar, UserCheck, Building2, CheckCircle2, ShieldCheck, CalendarDays, Tag, Info, Clock,
+  ArrowLeft, Printer, User, Landmark, IndianRupee, CreditCard, ClipboardList,
+  Ticket, Calendar, UserCheck, Building2, CheckCircle2, ShieldCheck, CalendarDays, Tag, Clock, AlertCircle,
 } from 'lucide-react'
 import { PageTitle, inr, fmtDate, fmtStamp } from '../../components/admin/ui.jsx'
 import { LoadingBlock, ErrorBlock } from '../../components/common/states.jsx'
@@ -31,6 +31,16 @@ function durDays(pl) {
 const validityShort = (pl) => { const n = (pl?.plan_name || '').toLowerCase(); if (n.includes('daily')) return tr('1 Day'); if (n.includes('monthly')) return tr('1 Month'); if (n.includes('life')) return tr('Lifetime'); if (n.includes('one')) return tr('One-Time'); if (n.includes('year')) return tr('1 Year'); return pl?.frequency || tr('Selected Date') }
 // The booking's own end date wins — a festival plan joined mid-festival ends with the festival (2026-11-26)
 function validityRange(pl, from, until) { if (until && from) { const d = Math.round((new Date(until) - new Date(from)) / 86400000) + 1; return `${d} ${tr(d > 1 ? 'Days' : 'Day')} (${fmtDate(from)} ${tr('to')} ${fmtDate(until)})` } const d = durDays(pl); if (d === null || !from) return tr('Lifetime'); const to = addDays(from, d - 1); return `${d} ${tr(d > 1 ? 'Days' : 'Day')} (${fmtDate(from)} ${tr('to')} ${fmtDate(to)})` }
+// Payment Status shows the booking's real payment_status (Paid | Pending | Failed) — it was always
+// "Payment Successful" (2026-12-08)
+const PAY_TONE = { Paid: 'text-emerald-700', Pending: 'text-amber-700', Failed: 'text-red-700' }
+const payLabel = (s) => (s === 'Paid' ? tr('Payment Successful') : s === 'Failed' ? tr('Payment failed') : s === 'Pending' ? tr('Payment Pending') : tr(s || '—'))
+function PayStatus({ s, small }) {
+  const Icon = s === 'Paid' ? CheckCircle2 : AlertCircle
+  return <span className={`inline-flex items-center ${small ? 'gap-1 text-[0.75rem]' : 'gap-1.5'} font-semibold ${PAY_TONE[s] || 'text-gray-600'}`}><Icon size={small ? 12 : 14} />{' '}{payLabel(s)}</span>
+}
+// 'Advance' = booked ahead from New Booking (2026-12-08)
+const sourceLabel = (s) => (s === 'Counter' ? tr('Counter Booking') : s === 'Advance' ? tr('Advance Booking') : tr('Online Booking'))
 const bookedBy = (u) => (u === 'admin' ? { name: tr('Administrator'), sub: tr('Super Admin') } : { name: u || '—', sub: tr('Staff') })
 
 export default function BookingDetails() {
@@ -62,18 +72,15 @@ export default function BookingDetails() {
 
   return (
     <div className="print-modal">
-      <div className="text-[0.75rem] text-gray-400 mb-1 no-print"><Link to={listUrl} className="hover:text-maroon-600"><T>Pooja Management</T></Link> › <Link to={listUrl} className="hover:text-maroon-600"><T>Bookings</T></Link> › <span className="text-gray-500"><T>Booking Details</T></span></div>
+      <div className="text-[0.75rem] text-gray-400 mb-1 no-print"><Link to={listUrl} className="hover:text-maroon-600"><T>Bookings</T></Link> › <span className="text-gray-500"><T>Booking Details</T></span></div>
       <div className="no-print"><PageTitle title={tr("Booking Details")} actions={<>
         <button onClick={() => nav(listUrl)} className="btn-outline !py-2.5"><ArrowLeft size={15} />{' '}<T>Back to Bookings List</T></button>
       </>} /></div>
 
-      {/* Summary strip */}
+      {/* Summary strip — only what the ticket doesn't already show (Booking ID / ticket / dates dropped 2026-12-08) */}
       <div className="bg-amber-50/40 border border-amber-100 rounded-xl px-5 py-4 mb-5 flex flex-wrap items-center gap-x-8 gap-y-4 no-print">
-        <Meta icon={ClipboardList} label={tr("Booking ID")} value={<span className="font-mono">{d.booking_code}</span>} />
-        <Meta icon={Ticket} label={tr("Ticket Number")} value={<span className="font-mono">{ticketNo}</span>} />
-        <Meta icon={Calendar} label={tr("Booking Date")} value={fmtStamp(d.created_at)} />
         <Meta icon={UserCheck} label={tr("Booked By")} value={trLocal(bb.name) || personName(bb, lang)} sub={`(${tr(bb.sub)})`} />
-        <Meta icon={Building2} label={tr("Booking Source")} value={d.source === 'Counter' ? tr('Counter Booking') : tr('Online Booking')} />
+        <Meta icon={Building2} label={tr("Booking Source")} value={sourceLabel(d.source)} />
         <div className="ml-auto"><span className={`inline-flex items-center gap-1.5 text-[0.8125rem] font-bold border rounded-lg px-3 py-1.5 ${statusChip(d.status || 'Confirmed')}`}>{d.status === 'Completed' && <CheckCircle2 size={15} />} {tr((d.status || 'Confirmed').toUpperCase())}</span></div>
       </div>
 
@@ -105,8 +112,8 @@ export default function BookingDetails() {
             <Row label={tr("Payment Mode")} value={mode} />
             {isUpi && <Row label={tr("UTR / Transaction ID")} value={<span className="text-emerald-700 font-mono">{d.payment_ref}</span>} />}
             <Row label={tr("Payment Date & Time")} value={fmtStamp(d.created_at)} />
-            <Row label={tr("Payment Status")} value={<span className="inline-flex items-center gap-1.5 text-emerald-700 font-semibold"><CheckCircle2 size={14} />{' '}<T>Payment Successful</T></span>} />
-            <div className="bg-emerald-50/60 border border-emerald-100 rounded-lg px-3.5 py-2.5 text-[0.78125rem] text-gray-600 flex items-center gap-2 mt-1"><CheckCircle2 size={15} className="text-emerald-600 shrink-0" />{' '}<T>Payment has been received successfully.</T></div>
+            <Row label={tr("Payment Status")} value={<PayStatus s={d.payment_status} />} />
+            {d.payment_status === 'Paid' && <div className="bg-emerald-50/60 border border-emerald-100 rounded-lg px-3.5 py-2.5 text-[0.78125rem] text-gray-600 flex items-center gap-2 mt-1"><CheckCircle2 size={15} className="text-emerald-600 shrink-0" />{' '}<T>Payment has been received successfully.</T></div>}
           </Section>
         </div>
 
@@ -129,7 +136,7 @@ export default function BookingDetails() {
             <TF icon={CreditCard} label={tr("Payment Mode")} value={mode} />
             <TF icon={Ticket} label={tr("UTR / Transaction ID")} value={isUpi ? <span className="text-emerald-700 font-mono text-[0.75rem]">{d.payment_ref}</span> : '—'} />
             <TF icon={Calendar} label={tr("Payment Date & Time")} value={fmtStamp(d.created_at)} />
-            <TF icon={CheckCircle2} label={tr("Payment Status")} value={<span className="inline-flex items-center gap-1 text-[0.75rem] font-semibold text-emerald-700"><CheckCircle2 size={12} />{' '}<T>Payment Successful</T></span>} />
+            <TF icon={CheckCircle2} label={tr("Payment Status")} value={<PayStatus s={d.payment_status} small />} />
           </TicketShell>
         </div>
       </div>
@@ -137,10 +144,7 @@ export default function BookingDetails() {
       <div className="flex flex-wrap items-center gap-3 justify-center mt-6 no-print">
         <PrintMobileToggle />
         <button onClick={() => window.print()} className="btn-outline"><Printer size={15} />{' '}<T>Print Ticket / Receipt</T></button>
-        <button onClick={() => window.print()} className="btn-outline"><Download size={15} />{' '}<T>Download PDF</T></button>
-        <button onClick={() => nav(listUrl)} className="btn-maroon"><ArrowLeft size={15} />{' '}<T>Back to Bookings List</T></button>
       </div>
-      <div className="mt-4 flex items-center gap-2 text-[0.8125rem] text-gray-500 bg-blue-50/60 border border-blue-100 rounded-lg px-4 py-2.5 no-print"><ShieldCheck size={15} className="text-blue-500" />{' '}<T>All bookings are subject to temple rules and availability.</T></div>
     </div>
   )
 }

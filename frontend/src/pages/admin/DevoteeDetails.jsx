@@ -13,7 +13,7 @@ import { T, tr, personName, useLang, stamp, teText, teAddress, clock12 } from '.
 import { sanitizePhone, sanitizeName, validatePhone, validateEmail, validatePAN } from '../../lib/validation.js'
 import { statusChip } from '../../lib/bookingStatus.js'
 import { useAuth } from '../../auth/AuthContext.jsx'
-import { canAccessKey } from '../../auth/access.js'
+import { canAccessKey, isAdminRole } from '../../auth/access.js'
 
 const inr = (n) => '₹ ' + Number(n || 0).toLocaleString('en-IN')
 const num = (n) => Number(n || 0).toLocaleString('en-IN')
@@ -118,6 +118,9 @@ const calcAge = (dob) => {
 
 export default function DevoteeDetails() {
   const { user } = useAuth()
+  // Same rule as the Devotees list (server: Devotees write) — other roles only view; their edits were
+  // refused with 403 (2026-12-08)
+  const canWrite = isAdminRole(user) || user?.role === 'Counter Staff'
   const { lang } = useLang()
   const { id } = useParams()
   const nav = useNavigate()
@@ -190,7 +193,8 @@ export default function DevoteeDetails() {
         </div>
         <div className="flex gap-3">
           <button onClick={() => nav('/admin/devotees')} className="btn-outline !py-2.5 !px-4"><ArrowLeft size={16} /> <T>Back</T></button>
-          <Link to="/admin/bookings/new" className="btn-maroon !py-2.5 !px-4"><Plus size={16} /> <T>New Booking</T></Link>
+          {/* Only for roles that may book; opens with this devotee already chosen (2026-12-08) */}
+          {canAccessKey(user, 'bookings/new') && <Link to="/admin/bookings/new" state={{ devoteeId: dev.id }} className="btn-maroon !py-2.5 !px-4"><Plus size={16} /> <T>New Booking</T></Link>}
         </div>
       </div>
 
@@ -216,9 +220,9 @@ export default function DevoteeDetails() {
               </div>
             </div>
           </div>
-          <button onClick={() => setEdit({ ...dev })} className="flex items-center gap-2 text-sm font-semibold text-maroon-700 border border-maroon-200 rounded-lg px-4 py-2 hover:bg-maroon-50 transition-colors">
+          {canWrite && <button onClick={() => setEdit({ ...dev })} className="flex items-center gap-2 text-sm font-semibold text-maroon-700 border border-maroon-200 rounded-lg px-4 py-2 hover:bg-maroon-50 transition-colors">
             <Pencil size={15} /> <T>Edit Profile</T>
-          </button>
+          </button>}
         </div>
 
         {/* Two-column info grid */}
@@ -267,7 +271,7 @@ export default function DevoteeDetails() {
       <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-6">
         <div className="flex items-center justify-between mb-4">
           <h3 className="font-serif text-lg font-bold text-maroon-800"><T>Family Members</T></h3>
-          <button onClick={async () => {
+          {canWrite && <button onClick={async () => {
             const res = await promptDialog({
               title: tr('Add family member'),
               confirmLabel: tr('Add Member'),
@@ -279,7 +283,7 @@ export default function DevoteeDetails() {
             if (!res) return
             try { await DevoteesAPI.addFamily(dev.id, { name: res.name.trim(), relation: res.relation.trim() }); toast(tr('Family member added.')); reload() }
             catch (ex) { toast(ex?.detail || tr('Could not add the family member.'), 'error') }
-          }} className="btn-outline !py-2 text-sm"><Plus size={14} /> <T>Add Member</T></button>
+          }} className="btn-outline !py-2 text-sm"><Plus size={14} /> <T>Add Member</T></button>}
         </div>
         {(dev.family || []).length === 0 ? (
           <p className="text-sm text-gray-400 py-2"><T>No family members recorded. Add family members to use as beneficiaries for poojas.</T></p>
@@ -290,13 +294,13 @@ export default function DevoteeDetails() {
                 <User size={14} className="text-gray-400" />
                 <span className="font-semibold">{personName(f, lang)}</span>
                 {f.relation && <span className="text-gray-400 text-xs bg-white px-2 py-0.5 rounded-full">{tr(f.relation)}</span>}
-                <button onClick={async () => {
+                {canWrite && <button onClick={async () => {
                   if (!(await confirmDialog({ title: `${tr('Remove')} ${personName(f, lang)}?`, tone: 'danger', confirmLabel: tr('Remove') }))) return
                   try { await DevoteesAPI.removeFamily(dev.id, f.id); reload() }
                   catch (ex) { toast(ex?.detail || tr('Could not remove.'), 'error') }
                 }} className="w-6 h-6 grid place-items-center rounded-full text-gray-300 hover:text-red-500 hover:bg-red-100 ml-1 transition-colors">
                   <X size={14} />
-                </button>
+                </button>}
               </span>
             ))}
           </div>
@@ -424,6 +428,7 @@ export default function DevoteeDetails() {
               <textarea
                 value={notes}
                 onChange={(e) => { setNotes(e.target.value); setNotesEdited(true) }}
+                readOnly={!canWrite}
                 placeholder={tr("Enter notes about the devotee (e.g., special preferences, VIP status, communication history)...")}
                 rows={6}
                 className="input w-full resize-none text-sm"
@@ -432,7 +437,7 @@ export default function DevoteeDetails() {
                 <p className="text-xs text-gray-400">
                   {notesEdited && <span className="text-amber-600"><T>Unsaved changes</T></span>}
                 </p>
-                <button
+                {canWrite && <button
                   onClick={saveNotes}
                   disabled={!notesEdited || notesSaving}
                   className="btn-maroon !py-2 !px-4 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
@@ -442,7 +447,7 @@ export default function DevoteeDetails() {
                   ) : (
                     <><Save size={14} /> <T>Save Notes</T></>
                   )}
-                </button>
+                </button>}
               </div>
             </div>
           )}

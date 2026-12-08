@@ -1,8 +1,8 @@
 import React, { useEffect, useState, useCallback } from 'react'
-import { useParams, useNavigate, Link } from 'react-router-dom'
+import { useParams, useNavigate, useLocation, Link } from 'react-router-dom'
 import {
-  ArrowLeft, Printer, Download, User, Landmark, IndianRupee, CreditCard, ClipboardList,
-  Ticket, Calendar, CalendarDays, Tag, CheckCircle2, UserCog, Clock,
+  ArrowLeft, Printer, User, Landmark, IndianRupee, CreditCard, ClipboardList,
+  Ticket, Calendar, CalendarDays, Tag, CheckCircle2, UserCog, Clock, XCircle, AlertCircle,
 } from 'lucide-react'
 import { PageTitle, fmtDate, fmtStamp } from '../../components/admin/ui.jsx'
 import { LoadingBlock, ErrorBlock } from '../../components/common/states.jsx'
@@ -17,23 +17,14 @@ const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); r
 const weekday = (d) => (d ? stamp(new Date(d).toLocaleDateString('en-US', { timeZone: 'Asia/Kolkata', weekday: 'long' })) : '')
 const modeLabel = (m) => tr(m === 'UPI' || m === 'UPI/QR Code' || m === 'Online' ? 'Online' : (m || 'Cash'))
 function durDays(pl) { const n = (pl?.plan_name || '').toLowerCase(); if (n.includes('life')) return null; if (pl?.duration_days) return pl.duration_days; if (n.includes('monthly')) return 30; if (n.includes('year')) return 365; return 1 }
-function validityRange(pl, fromDate, bookingTime) {
-  const d = durDays(pl)
-  if (d === null || !fromDate) return tr('Lifetime')
-  // Calculate expiry: booking date + duration days, same time as booking
-  const from = new Date(fromDate)
-  if (bookingTime) {
-    const bt = new Date(bookingTime)
-    from.setHours(bt.getHours(), bt.getMinutes(), bt.getSeconds())
-  }
-  const validUntil = addDays(from, d)
-  // Format with time including AM/PM
-  const dateStr = fmtDate(validUntil)
-  const hours = validUntil.getHours()
-  const mins = String(validUntil.getMinutes()).padStart(2, '0')
-  const ampm = hours >= 12 ? 'PM' : 'AM'
-  const hr12 = hours % 12 || 12
-  return `${dateStr}, ${clock12(`${String(hr12).padStart(2, '0')}:${mins} ${ampm}`)}`
+// Same validity as Booking Details (2026-12-08): the booking's own end date wins — a festival plan
+// joined mid-festival ends with the festival; else the plan's length from the pooja date.
+function validityRange(pl, from, until) { if (until && from) { const d = Math.round((new Date(until) - new Date(from)) / 86400000) + 1; return `${d} ${tr(d > 1 ? 'Days' : 'Day')} (${fmtDate(from)} ${tr('to')} ${fmtDate(until)})` } const d = durDays(pl); if (d === null || !from) return tr('Lifetime'); const to = addDays(from, d - 1); return `${d} ${tr(d > 1 ? 'Days' : 'Day')} (${fmtDate(from)} ${tr('to')} ${fmtDate(to)})` }
+// Completion (Completed | Ongoing | Cancelled) sets the colour and wording — it always said "completed" (2026-12-08)
+const DONE_TONE = {
+  Completed: { box: 'bg-emerald-50 border-emerald-200', text: 'text-emerald-700', icon: CheckCircle2, note: 'Pooja Completed Successfully' },
+  Cancelled: { box: 'bg-red-50 border-red-200', text: 'text-red-700', icon: XCircle, note: 'This booking was cancelled.' },
+  Ongoing: { box: 'bg-amber-50 border-amber-200', text: 'text-amber-700', icon: AlertCircle, note: 'Pooja not yet performed.' },
 }
 const validityShort = (pl) => { const n = (pl?.plan_name || '').toLowerCase(); if (n.includes('daily')) return tr('1 Day'); if (n.includes('monthly')) return tr('1 Month'); if (n.includes('life')) return tr('Lifetime'); if (n.includes('one')) return tr('One-Time'); if (n.includes('year')) return tr('1 Year'); return pl?.frequency || tr('Selected Date') }
 
@@ -42,6 +33,8 @@ export default function PoojaHistoryDetails() {
   const { lang } = useLang()
   const { id } = useParams()
   const nav = useNavigate()
+  // Back to the list with the filters it was opened from (2026-12-08)
+  const listUrl = '/admin/pooja-history' + (useLocation().state?.back || '')
   const [d, setD] = useState(null)
   const [loadErr, setLoadErr] = useState('')
   const load = useCallback(() => {
@@ -56,23 +49,21 @@ export default function PoojaHistoryDetails() {
   const ticketNo = d.ticket_no || d.receipt_no
   const mode = modeLabel(d.payment_method)
   const isUpi = mode.includes('UPI')
-  const validRange = validityRange(plan, d.scheduled_date, d.created_at)
+  const validRange = validityRange(plan, d.scheduled_date, d.valid_until)
   const completed = d.completion === 'Completed'
+  const tone = DONE_TONE[d.completion] || DONE_TONE.Ongoing
+  const DoneIcon = tone.icon
 
   return (
     <div className="print-modal">
-      <div className="text-[0.75rem] text-gray-400 mb-1 no-print"><Link to="/admin/pooja-history" className="hover:text-maroon-600"><T>Pooja Management</T></Link> › <Link to="/admin/pooja-history" className="hover:text-maroon-600"><T>Pooja History</T></Link> › <span className="text-gray-500"><T>Pooja History Details</T></span></div>
-      <PageTitle title={tr("Pooja History Details")} actions={<button onClick={() => nav('/admin/pooja-history')} className="btn-outline !py-2.5"><ArrowLeft size={15} />{' '}<T>Back to Pooja History List</T></button>} />
+      <div className="text-[0.75rem] text-gray-400 mb-1 no-print"><Link to={listUrl} className="hover:text-maroon-600"><T>Pooja History</T></Link> › <span className="text-gray-500"><T>Pooja History Details</T></span></div>
+      <div className="no-print"><PageTitle title={tr("Pooja History Details")} actions={<button onClick={() => nav(listUrl)} className="btn-outline !py-2.5"><ArrowLeft size={15} />{' '}<T>Back to Pooja History List</T></button>} /></div>
 
-      {/* Summary strip */}
-      <div className="bg-amber-50/40 border border-amber-100 rounded-xl px-5 py-4 mb-5 flex flex-wrap items-center gap-x-8 gap-y-4">
-        <Meta icon={ClipboardList} label={tr("Booking ID")} value={<span className="font-mono">{d.booking_code}</span>} />
-        <Meta icon={Ticket} label={tr("Ticket Number")} value={<span className="font-mono">{ticketNo}</span>} />
-        <Meta icon={Calendar} label={tr("Booking Date & Time")} value={fmtStamp(d.created_at)} />
-        <Meta icon={CalendarDays} label={tr("Pooja Date")} value={fmtDate(d.scheduled_date)} />
-        <div className="ml-auto flex items-center gap-3 bg-emerald-50 border border-emerald-200 rounded-lg px-4 py-2">
-          <CheckCircle2 size={26} className="text-emerald-600" />
-          <div><div className="text-[0.6875rem] text-gray-500"><T>Final Status</T></div><div className="text-[0.9375rem] font-extrabold text-emerald-700 leading-none">{completed ? tr('COMPLETED') : tr((d.completion || '').toUpperCase())}</div><div className="text-[0.625rem] text-gray-400 mt-0.5"><T>Pooja Completed Successfully</T></div></div>
+      {/* Final status only — Booking ID / ticket / dates are on the ticket and in section 3 (2026-12-08) */}
+      <div className="mb-5 flex no-print">
+        <div className={`flex items-center gap-3 border rounded-lg px-4 py-2 ${tone.box}`}>
+          <DoneIcon size={26} className={tone.text} />
+          <div><div className="text-[0.6875rem] text-gray-500"><T>Final Status</T></div><div className={`text-[0.9375rem] font-extrabold leading-none ${tone.text}`}>{tr((d.completion || '').toUpperCase())}</div><div className="text-[0.625rem] text-gray-400 mt-0.5">{tr(tone.note)}</div></div>
         </div>
       </div>
 
@@ -95,12 +86,12 @@ export default function PoojaHistoryDetails() {
             <Row label={tr("Pooja Date")} value={`${fmtDate(d.scheduled_date)} (${weekday(d.scheduled_date)})`} />
             <Row label={tr("Booking Date & Time")} value={fmtStamp(d.created_at)} />
             <Row label={tr("Validity")} value={validRange} />
-            <Row label={tr("Completion Status")} value={<span className="inline-flex items-center gap-1.5 text-emerald-700 font-semibold"><CheckCircle2 size={14} /> {tr(d.completion)}</span>} />
+            <Row label={tr("Completion Status")} value={<span className={`inline-flex items-center gap-1.5 font-semibold ${tone.text}`}><DoneIcon size={14} /> {tr(d.completion)}</span>} />
           </Section>
           {pr.name && (
             <Section n="4" icon={UserCog} title={tr("Poojari Details")}>
               <Row label={tr("Poojari Name")} value={personName(pr, lang)} />
-              <div className="bg-emerald-50/60 border border-emerald-100 rounded-lg px-3.5 py-2.5 text-[0.78125rem] text-gray-600 flex items-center gap-2 mt-1"><CheckCircle2 size={15} className="text-emerald-600 shrink-0" />{' '}<T>Pooja was performed by the assigned Poojari.</T></div>
+              {completed && <div className="bg-emerald-50/60 border border-emerald-100 rounded-lg px-3.5 py-2.5 text-[0.78125rem] text-gray-600 flex items-center gap-2 mt-1"><CheckCircle2 size={15} className="text-emerald-600 shrink-0" />{' '}<T>Pooja was performed by the assigned Poojari.</T></div>}
             </Section>
           )}
         </div>
@@ -117,7 +108,7 @@ export default function PoojaHistoryDetails() {
               <TF icon={Tag} label={tr("Plan Type")} value={plan.plan_name} />
             {d.time_slot && <TF icon={Clock} label={tr("Time Slot")} value={clock12(d.time_slot)} />}
               <TF icon={Calendar} label={tr("Pooja Date")} value={fmtDate(d.scheduled_date)} />
-              <TF icon={CheckCircle2} label={tr("Status")} value={<span className="text-emerald-700">{tr(d.completion)}</span>} />
+              <TF icon={CheckCircle2} label={tr("Status")} value={<span className={tone.text}>{tr(d.completion)}</span>} />
               <TF icon={IndianRupee} label={tr("Rate Type")} value={plan.rate_type} />
               <TF icon={IndianRupee} label={tr("Amount Paid (₹)")} value={money2(d.amount)} />
             </TicketShell>
@@ -131,8 +122,11 @@ export default function PoojaHistoryDetails() {
             <Row label={tr("Payment Mode")} value={mode} />
             {isUpi && <Row label={tr("UTR / Transaction ID")} value={<span className="text-emerald-700 font-mono">{d.payment_ref}</span>} />}
             <Row label={tr("Payment Date & Time")} value={fmtStamp(d.created_at)} />
-            <Row label={tr("Payment Status")} value={<span className="inline-flex items-center gap-1.5 text-emerald-700 font-semibold"><CheckCircle2 size={14} />{' '}<T>Payment Successful</T></span>} />
-            <div className="bg-emerald-50/60 border border-emerald-100 rounded-lg px-3.5 py-2.5 text-[0.78125rem] text-gray-600 flex items-center gap-2 mt-1"><CheckCircle2 size={15} className="text-emerald-600 shrink-0" /> {tr('Payment received successfully on')} {fmtStamp(d.created_at)}.</div>
+            {/* The real payment_status, as on Booking Details (2026-12-08) */}
+            <Row label={tr("Payment Status")} value={d.payment_status === 'Paid'
+              ? <span className="inline-flex items-center gap-1.5 text-emerald-700 font-semibold"><CheckCircle2 size={14} />{' '}<T>Payment Successful</T></span>
+              : <span className={`inline-flex items-center gap-1.5 font-semibold ${d.payment_status === 'Failed' ? 'text-red-700' : 'text-amber-700'}`}><AlertCircle size={14} />{' '}{d.payment_status === 'Failed' ? tr('Payment failed') : tr('Payment Pending')}</span>} />
+            {d.payment_status === 'Paid' && <div className="bg-emerald-50/60 border border-emerald-100 rounded-lg px-3.5 py-2.5 text-[0.78125rem] text-gray-600 flex items-center gap-2 mt-1"><CheckCircle2 size={15} className="text-emerald-600 shrink-0" /> {tr('Payment received successfully on')} {fmtStamp(d.created_at)}.</div>}
           </Section>
         </div>
       </div>
@@ -140,18 +134,11 @@ export default function PoojaHistoryDetails() {
       <div className="flex flex-wrap items-center gap-3 justify-center mt-6 no-print">
         <PrintMobileToggle />
         <button onClick={() => window.print()} className="btn-outline"><Printer size={15} />{' '}<T>Print Ticket / Receipt</T></button>
-        <button onClick={() => window.print()} className="btn-outline"><Download size={15} />{' '}<T>Download PDF</T></button>
-        <button onClick={() => nav('/admin/pooja-history')} className="btn-maroon"><ArrowLeft size={15} />{' '}<T>Back to Pooja History List</T></button>
       </div>
     </div>
   )
 }
 
-function Meta({ icon: Icon, label, value }) {
-  value = typeof value === 'string' ? teText(value) : value
-
-  return <div className="flex items-center gap-2.5"><Icon size={18} className="text-maroon-500 shrink-0" /><div><div className="text-[0.6875rem] text-gray-400">{label}</div><div className="text-[0.8125rem] text-gray-800 font-semibold">{value}</div></div></div>
-}
 function Section({ n, icon: Icon, title, children }) {
   return <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-5"><div className="flex items-center gap-2 text-maroon-700 mb-4"><Icon size={18} /><h3 className="font-serif text-lg font-bold">{n}. {title}</h3></div><div className="space-y-3">{children}</div></div>
 }

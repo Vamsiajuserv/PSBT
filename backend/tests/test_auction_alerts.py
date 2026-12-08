@@ -63,7 +63,7 @@ class AuctionAlerts(unittest.TestCase):
             a = self.alerts(c)
             self.assertEqual([x["params"]["stage"] for x in a], ["approve"])
             self.assertEqual((a[0]["event"], a[0]["params"]["code"], a[0]["params"]["base"], a[0]["link"]),
-                             ("auction", au.code, "5,000", "/admin/auction"))
+                             ("auction", au.code, "5,000", "/admin/auction?approval=Pending&start=&end="))   # any date (2026-12-08)
         for other in ("admin", "counter1", "acc", "store"):
             self.assertEqual(self.alerts(other), [], other)
 
@@ -75,6 +75,7 @@ class AuctionAlerts(unittest.TestCase):
             a = self.alerts(who)[0]
             self.assertEqual((a["params"]["stage"], a["params"]["base"], a["params"].get("old_base")),
                              ("approved", "5,000", None), who)
+            self.assertEqual(a["link"], f"/admin/auction?q={au.code}&start=&end=", who)   # any date (2026-12-08)
         self.assertEqual(self.alerts("acc"), [])
 
     def test_raised_base_price_is_in_the_alert(self):
@@ -89,6 +90,7 @@ class AuctionAlerts(unittest.TestCase):
         self.assertEqual(self.unread("c2"), 0)
         a = self.alerts("counter1")[0]
         self.assertEqual((a["params"]["stage"], a["params"]["reason"]), ("rejected", "Base too low"))
+        self.assertEqual(a["link"], f"/admin/auction?q={au.code}&start=&end=")
         self.assertEqual(self.stages("admin"), ["rejected"])
         r.resubmit_auction(au.id, AuctionResubmitIn(base_amount=6000, note="Raised"), self.req, self.db, self.u["counter1"])
         self.assertEqual(self.stages("c2"), ["approve", "approve"])

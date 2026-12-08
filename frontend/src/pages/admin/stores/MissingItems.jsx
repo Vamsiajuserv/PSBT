@@ -32,6 +32,7 @@ export default function MissingItems() {
   const { lang } = useLang()
   const canFollow = canFollowMissing(user)
   const canDecide = canDecideLost(user)
+  const rowActs = canFollow || canDecide        // no empty Actions column for a view-only role (2026-12-08)
   const { categories, locations, activeLocations } = useStoresMeta()
   const tagged = categories.filter((c) => c.tracking === 'Tagged')
   const [tab, setTab] = useState('open')
@@ -55,6 +56,7 @@ export default function MissingItems() {
   }, [tab, applied, page])
   useEffect(() => { load() }, [load])
   const apply = (z) => { setF(z); setPage(1); setApplied(z) }
+  const openList = (t, z) => { setTab(t); apply(z) }     // a tile opens its list (2026-12-08)
   const filtered = Object.values(applied).some((v) => v !== '')
   const done = (msg) => { toast(msg); changed(); load() }
 
@@ -100,18 +102,20 @@ export default function MissingItems() {
         help={<span>{tr('An item comes here when the Stores Officer asks to write it off (Stock Register), or when a gold / silver weight is changed.')} <b>{tr('Committee')}:</b> {tr('approves or rejects every write-off.')}</span>} />
       <KpiGrid>
         <StatTile icon={Hourglass} color="#b45309" bg="bg-amber-50" title={tr('Awaiting committee')} value={sum ? num(sum.awaiting_committee + (sum.shortages_waiting || 0)) : '—'}
-          sub={tr('Write-offs, gold / silver changes, count shortages')} />
-        <StatTile icon={SearchX} color="#dc2626" bg="bg-red-50" title={tr('Missing now')} value={sum ? num(sum.missing_now) : '—'} sub={tr('Not found yet — keep looking')} />
-        <StatTile icon={CheckCircle2} color="#059669" bg="bg-emerald-50" title={tr('Found this month')} value={sum ? num(sum.found_month) : '—'} sub={tr('Back in store')} />
+          sub={tr('Write-offs, gold / silver changes, count shortages')} onClick={() => openList('open', NO_FILTER)} />
+        <StatTile icon={SearchX} color="#dc2626" bg="bg-red-50" title={tr('Missing now')} value={sum ? num(sum.missing_now) : '—'} sub={tr('Not found yet — keep looking')} onClick={() => openList('open', { ...NO_FILTER, kind: 'Missing' })} />
+        <StatTile icon={CheckCircle2} color="#059669" bg="bg-emerald-50" title={tr('Found this month')} value={sum ? num(sum.found_month) : '—'} sub={tr('Back in store')} onClick={() => openList('closed', NO_FILTER)} />
         <StatTile icon={XCircle} color="#6b7280" bg="bg-gray-100" title={tr('Written off this month')} value={sum ? num(sum.lost_month + (sum.damaged_month || 0)) : '—'}
-          sub={sum ? `${num(sum.lost_month)} ${tr('lost')} · ${num(sum.damaged_month || 0)} ${tr('damaged')}` : ''} />
+          sub={sum ? `${num(sum.lost_month)} ${tr('lost')} · ${num(sum.damaged_month || 0)} ${tr('damaged')}` : ''} onClick={() => openList('closed', NO_FILTER)} />
       </KpiGrid>
 
       {tab === 'open' && <ShortageApprovals />}
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
-        <div className="px-5 py-4 flex gap-1 border-b border-gray-100">{tabBtn('open', 'Open')}{tabBtn('closed', 'Closed')}</div>
-        <FilterPanel>
-        <form onSubmit={(e) => { e.preventDefault(); apply(f) }} className="px-5 py-4 flex flex-wrap items-end gap-3 border-b border-gray-100">
+        {/* Open / Closed sit in the filter row (2026-12-08); on a phone the filters fold away beside them */}
+        <div className="px-5 py-4 flex flex-wrap items-end gap-3 border-b border-gray-100">
+        <div className="flex gap-1 shrink-0">{tabBtn('open', 'Open')}{tabBtn('closed', 'Closed')}</div>
+        <FilterPanel className="w-full md:w-auto md:flex-1 min-w-0">
+        <form onSubmit={(e) => { e.preventDefault(); apply(f) }} className="flex flex-wrap items-end gap-3">
           <div className="flex-1 min-w-[12rem]"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Search ID, item or donor</T></label>
             <div className="relative"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
               <input className="input !pl-9" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} placeholder={tr('SLV-00003, item, donor…')} /></div></div>
@@ -130,10 +134,11 @@ export default function MissingItems() {
           <button type="button" onClick={() => apply(NO_FILTER)} className="btn-outline !py-2.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>
         </form>
         </FilterPanel>
+        </div>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead><tr className="bg-gray-50/70 text-left text-[0.6875rem] uppercase tracking-wide text-gray-700">
-              {['ID', 'Item', 'Last place', 'Kind', 'Days', 'Value', 'Status', 'Actions'].map((h) => <th key={h} className="px-3 py-3 font-semibold whitespace-nowrap">{tr(h)}</th>)}
+              {['ID', 'Item', 'Last place', 'Kind', 'Days', 'Value', 'Status', ...(rowActs ? ['Actions'] : [])].map((h) => <th key={h} className="px-3 py-3 font-semibold whitespace-nowrap">{tr(h)}</th>)}
             </tr></thead>
             <tbody className="divide-y divide-gray-100">
               {rows.map((c) => (
@@ -154,6 +159,7 @@ export default function MissingItems() {
                     {c.status === 'Found' && <div className="text-[0.6875rem] text-gray-600 mt-1">{tr(c.found_location || '')} · {staffName(c.found_by)} · {fmtStamp(c.found_at)}{c.found_note ? ` · ${tr(c.found_note)}` : ''}</div>}
                     {c.status === 'Lost' && <div className="text-[0.6875rem] text-gray-600 mt-1">{tr(c.report_reason)} — {tr('Approved by')} {staffName(c.decided_by)}</div>}
                     {c.status === 'Rejected' && <div className="text-[0.6875rem] text-gray-600 mt-1">{isChange(c) ? tr('Not changed') : tr('Kept in store')}: {tr(c.decision_note)} — {staffName(c.decided_by)}</div>}</td>
+                  {rowActs && (
                   <td className="px-3 py-3"><div className="flex flex-wrap items-center gap-1.5">
                     {canFollow && (!c.kind || c.kind === 'Missing') && (c.status === 'Missing' || c.status === 'Write-off requested') && (
                       <button onClick={() => setFoundFor({ case: c, location_id: c.location_id ? String(c.location_id) : '', note: '' })} className="h-8 px-2.5 inline-flex items-center gap-1 rounded-lg border border-emerald-300 text-emerald-700 hover:bg-emerald-50 text-[0.75rem] font-semibold whitespace-nowrap"><CheckCircle2 size={14} />{tr('Found')}</button>)}
@@ -163,9 +169,9 @@ export default function MissingItems() {
                       <button onClick={() => approve(c)} className="h-8 px-2.5 rounded-lg border border-red-300 text-red-700 hover:bg-red-50 text-[0.75rem] font-semibold">{tr('Approve')}</button>
                       <button onClick={() => reject(c)} className="h-8 px-2.5 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 text-[0.75rem] font-semibold">{tr('Reject')}</button>
                     </>)}
-                  </div></td>
+                  </div></td>)}
                 </tr>))}
-              {rows.length === 0 && <TableStates colSpan={8} loading={loading} error={loadErr} onRetry={load}
+              {rows.length === 0 && <TableStates colSpan={rowActs ? 8 : 7} loading={loading} error={loadErr} onRetry={load}
                 empty={filtered ? tr('No pieces match these filters.') : tab === 'open' ? tr('Nothing is waiting here.') : tr('No closed cases yet.')} />}
             </tbody>
           </table>

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { Boxes, Store, Gavel, BadgeIndianRupee, Archive, Search, RotateCcw, PackageOpen, XCircle, Plus, Tags, CheckCircle2, AlertTriangle, MapPin, Send, SearchX, MoreHorizontal, List, LayoutGrid } from 'lucide-react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { Boxes, Store, Gavel, BadgeIndianRupee, Archive, Search, RotateCcw, PackageOpen, XCircle, Tags, AlertTriangle, MapPin, Send, SearchX, MoreHorizontal, List, LayoutGrid } from 'lucide-react'
 import { PageTitle, StatTile, KpiGrid, FilterPanel, Pill, Pager, inr, num, fmtDate } from '../../../components/admin/ui.jsx'
 import { StoresAPI, getErrorMessage } from '../../../api/client.js'
 import { canAccessKey } from '../../../auth/access.js'
@@ -137,18 +137,8 @@ export default function StockRegister() {
   const showTab = (held) => { const z = { ...f, held, status: '' }; setF(z); setPage(1); setApplied(z); setView('pieces') }
   const tabStatuses = applied.held === 'out' ? GONE_OUT : applied.held === 'in' ? IN_HAND : [...IN_HAND, ...GONE_OUT]
   const tabTotal = (list) => list.reduce((n, st) => n + c(st), 0)
-  const apply = () => { setPage(1); setApplied(f) }
-  // Track item (2026-12-07, Item Tracker left the menu): type / scan a sticker ID → that piece's history.
-  // A donation / receipt / hundi / manual-entry number covers many pieces: shows them here, wherever they are now.
-  const navigate = useNavigate()
-  const [track, setTrack] = useState('')
-  const goTrack = (e) => {
-    e.preventDefault()
-    const v = track.trim().toUpperCase()
-    if (!v) return
-    if (/^(DON|RCPT|HUN|MSE)-/.test(v)) { const z = { ...NO_FILTER, q: v, held: '' }; setF(z); setPage(1); setApplied(z); setView('pieces'); setTrack('') }
-    else navigate(itemPath(v))
-  }
+  // a search looks at every piece — In hand and Gone out — so a sold or lent-out piece's ID is found too (2026-12-08)
+  const apply = () => { const z = f.q.trim() ? { ...f, held: '' } : { ...f, held: f.held || 'in' }; setF(z); setPage(1); setApplied(z) }
   const clear = () => { const z = { ...NO_FILTER, held: applied.held || 'in' }; setF(z); setPage(1); setApplied(z) }
   const rowActions = (r) => [
     canIssue && issuable(r) && [tr('Issue'), Send, () => setIssueFor([r]), 'text-maroon-700'],
@@ -195,17 +185,17 @@ export default function StockRegister() {
 
   return (
     <div>
-      <StoresTabs group="stock" />
+      {/* 2026-12-08 (client): the Tagged Items | Consumables switch sits in the title row; the "Track item" box
+          went — the search below finds a piece by its ID (or a sticker scan), and its row opens the history */}
       <PageTitle title={tr('Stock Register')} subtitle={tr('Every tagged piece the temple has received — where it is kept and where it went.')}
+        middle={<StoresTabs group="stock" />}
         actions={<span className="inline-flex flex-wrap items-center gap-2">
-          {canAccessKey(user, 'stores/item') && <form onSubmit={goTrack} className="relative" title={tr('Type or scan the ID on a sticker to see the full life of that piece.')}>
-            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-            <input className="input !py-2.5 !pl-9 w-44 font-mono uppercase" value={track} onChange={(e) => setTrack(e.target.value)}
-              placeholder={tr('Track item')} aria-label={tr('Track item')} /></form>}
           {canPlace && pickedAwaiting.length > 0 && <button onClick={() => setPlaceFor({ items: pickedAwaiting, location_id: '', note: '' })} className="btn-outline !py-2.5 !border-orange-300 !text-orange-700"><MapPin size={15} />{' '}{tr('Place selected')} ({pickedAwaiting.length})</button>}
-          {canIssue && pickedInStore.length > 0 && <button onClick={() => setIssueFor(pickedInStore)} className="btn-outline !py-2.5"><Send size={15} />{' '}{tr('Issue selected')} ({pickedInStore.length})</button>}
           {canPrint && <button disabled={!pickedRows.length} onClick={() => setStickers(pickedRows)} title={pickedRows.length ? undefined : tr('Tick the pieces to print stickers for')} className="btn-outline !py-2.5 disabled:opacity-50 disabled:cursor-not-allowed"><Tags size={15} />{' '}{tr('Print stickers')}{pickedRows.length > 0 && ` (${pickedRows.length})`}</button>}
-          {canIssue && <Link to="/admin/stores/manual?new=1" className="btn-maroon !py-2.5"><Plus size={16} />{' '}<T>Manual Stock Entry</T></Link>}
+          {/* Issue items moved here from Items Lent Out; Manual Stock Entry went (Purchased Items is in the menu) — 2026-12-08 */}
+          {/* one button: "Issue selected (3)" when pieces are ticked, else "Issue items" (search / scan in the drawer) */}
+          {canIssue && <button onClick={() => setIssueFor(pickedInStore)} className="btn-maroon !py-2.5"><Send size={16} />{' '}
+            {pickedInStore.length ? `${tr('Issue selected')} (${pickedInStore.length})` : tr('Issue items')}</button>}
         </span>} />
 
       {/* In hand / Gone out (2026-11-16); the chips are that tab's statuses — click one to list just those pieces */}
@@ -229,15 +219,16 @@ export default function StockRegister() {
             active={applied.status === st} onClick={() => showStatus(st)} />))}
       </KpiGrid>}
 
-      {sum && (
-        <div className={`mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-[0.8125rem] rounded-lg px-4 py-2 border ${sum.balanced ? 'bg-emerald-50/60 border-emerald-100 text-emerald-800' : 'bg-red-50 border-red-200 text-red-700'}`}>
-          {/* the chips above already show each status — the full sum only when it does not add up */}
-          <span className="inline-flex items-center gap-1.5 font-semibold">{sum.balanced ? <CheckCircle2 size={15} /> : <AlertTriangle size={15} />}
-            {sum.balanced ? tr('Register balances — every piece received is accounted for.')
-              : <>{tr('Received')} {num(sum.received)} ≠ {STATUSES.map((st) => `${tr(st)} ${num(c(st))}`).join(' + ')}</>}</span>
+      {/* 2026-12-08: the "Register balances" bar shows only when the numbers do not add up; the "waiting" links
+          are a small line, only when there is something waiting */}
+      {sum && !sum.balanced && (
+        <div className="mb-3 inline-flex items-center gap-1.5 text-[0.8125rem] font-semibold rounded-lg px-4 py-2 border bg-red-50 border-red-200 text-red-700">
+          <AlertTriangle size={15} />{tr('Received')} {num(sum.received)} ≠ {STATUSES.map((st) => `${tr(st)} ${num(c(st))}`).join(' + ')}</div>)}
+      {sum && ((canTag && pendingCount > 0) || sum.deity_used_in_store > 0 || (canAccessKey(user, 'stores/manual') && sum.pending_manual > 0)) && (
+        <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[0.8125rem]">
           {canTag && pendingCount > 0 && <Link to="/admin/stores/pending" className="text-amber-800 font-semibold hover:underline">{num(pendingCount)} {tr('receipt(s) waiting to be tagged')} →</Link>}
           {sum.deity_used_in_store > 0 && <button onClick={() => { const z = { ...NO_FILTER, deity_used: 'true', status: 'In Store' }; setF(z); setPage(1); setApplied(z) }} className="text-amber-800 font-semibold hover:underline">{num(sum.deity_used_in_store)} {tr('used item(s) in store')} →</button>}
-          {canAccessKey(user, 'stores/manual') && sum.pending_manual > 0 && <Link to="/admin/stores/manual" className="text-amber-800 font-semibold hover:underline">{num(sum.pending_manual)} {tr('purchased item(s) waiting for committee')} →</Link>}
+          {canAccessKey(user, 'stores/manual') && sum.pending_manual > 0 && <Link to="/admin/stores/manual?status=Pending%20Verification" className="text-amber-800 font-semibold hover:underline">{num(sum.pending_manual)} {tr('purchased item(s) waiting for committee')} →</Link>}
         </div>
       )}
 
@@ -280,7 +271,7 @@ export default function StockRegister() {
                     {x.weighed && x.grams_in_hand > 0 && <span className="block text-[0.6875rem] font-normal text-gray-500">{num(x.grams_in_hand)} {gramUnit()}</span>}</td>
                   <td className={`px-4 py-3 text-right tabular-nums ${x.gone_out ? 'text-gray-600' : 'text-gray-300'}`}>{num(x.gone_out)}</td>
                 </tr>))}
-              {!(byItem || []).length && <TableStates colSpan={7} loading={byItem === null} empty={tr('No pieces found. Tag items from Receive & Tag.')} />}
+              {!(byItem || []).length && <TableStates colSpan={7} loading={byItem === null} empty={(canWrite ? tr('No pieces found. Tag items from Receive & Tag.') : tr('No pieces found.'))} />}
             </tbody>
           </table>
         </div>
@@ -328,7 +319,7 @@ export default function StockRegister() {
                   </div></td>
                 </tr>)
               })}
-              {rows.length === 0 && <TableStates colSpan={7} loading={loading} error={loadErr} onRetry={load} empty={applied.held === 'out' ? tr('Nothing has gone out yet.') : tr('No pieces found. Tag items from Receive & Tag.')} />}
+              {rows.length === 0 && <TableStates colSpan={7} loading={loading} error={loadErr} onRetry={load} empty={applied.held === 'out' ? tr('Nothing has gone out yet.') : (canWrite ? tr('No pieces found. Tag items from Receive & Tag.') : tr('No pieces found.'))} />}
             </tbody>
           </table>
         </div>

@@ -1,13 +1,13 @@
 import React, { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { Search, ArrowLeft, Pencil, Save } from 'lucide-react'
+import { ArrowLeft, Pencil, Save } from 'lucide-react'
 import { PageTitle, Pill, inr, num, fmtDate, fmtStamp } from '../../../components/admin/ui.jsx'
 import { StoresAPI, getErrorMessage } from '../../../api/client.js'
 import { T, tr, gramUnit } from '../../../i18n/LanguageContext.jsx'
 import { NumberField } from '../../../components/common/Field.jsx'
 import { toast } from '../../../components/common/Dialog.jsx'
 import { useAuth } from '../../../auth/AuthContext.jsx'
-import { itemPath, STATUS_TONE, staffName, storeDetail, canManageStores, sourceRef, DeityBadge, BundleBadge } from './shared.jsx'
+import { STATUS_TONE, staffName, storeDetail, canManageStores, sourceRef, DeityBadge, BundleBadge } from './shared.jsx'
 import { canAccessKey } from '../../../auth/access.js'
 
 export default function ItemHistory() {
@@ -15,7 +15,6 @@ export default function ItemHistory() {
   const params = useParams()
   const tag = [params.tag, params['*']].filter(Boolean).join('/') || undefined
   const navigate = useNavigate()
-  const [q, setQ] = useState(tag || '')
   const [item, setItem] = useState(null)
   const [err, setErr] = useState('')
   const [loading, setLoading] = useState(false)
@@ -23,40 +22,28 @@ export default function ItemHistory() {
   const [fixing, setFixing] = useState(null)   // the correction form
 
   useEffect(() => {
-    setQ(tag || ''); setItem(null); setErr('')
+    setItem(null); setErr('')
     if (!tag) return
     setLoading(true)
     StoresAPI.item(tag).then(setItem).catch((ex) => setErr(tr(getErrorMessage(ex, 'Not found.')))).finally(() => setLoading(false))
   }, [tag])
 
-  // One piece by its ID. A donation / receipt / hundi / manual-entry number can cover many
-  // pieces, so it opens the Stock Register filtered to them instead.
-  const go = (e) => {
-    e.preventDefault()
-    const v = q.trim().toUpperCase()
-    if (!v) return
-    navigate(/^(DON|RCPT|HUN|MSE)-/.test(v) ? `/admin/stores/register?q=${encodeURIComponent(v)}` : itemPath(v))
-  }
   const Row = ({ label, value }) => <div><div className="text-[0.6875rem] text-gray-400">{label}</div><div className="text-[0.8125rem] font-medium text-gray-800 break-words">{value ?? '—'}</div></div>
 
   return (
     <div>
-      <PageTitle title={tr('Item Tracker')} subtitle={tr('Type or scan the ID on a sticker to see the full life of that piece.')}
-        actions={<button type="button" onClick={() => (window.history.length > 1 ? navigate(-1) : navigate('/admin/stores/register'))} className="btn-outline !py-2.5"><ArrowLeft size={16} />{' '}<T>Back</T></button>} />
-      <form onSubmit={go} className="bg-white rounded-xl border border-gray-100 shadow-sm p-5 flex flex-wrap gap-3 items-end mb-5">
-        <div className="flex-1 min-w-[14rem]"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Item ID</T></label>
-          <div className="relative"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-            <input autoFocus className="input !pl-9 font-mono uppercase" value={q} onChange={(e) => setQ(e.target.value)} placeholder="PAN-00003" /></div></div>
-        <button className="btn-maroon !py-2.5"><Search size={14} />{' '}<T>Show history</T></button>
-      </form>
+      {/* 2026-12-08 (client): opened from a piece, so the page is that piece — no "Item Tracker" heading or search
+          (the Stock Register's search finds a piece by its ID or a sticker scan) */}
+      <PageTitle title={item ? `${item.tag_id} — ${tr(item.description || item.item_name)}` : (tag || tr('Stock Register'))}
+        actions={<button type="button" onClick={() => (window.history.length > 1 ? navigate(-1) : navigate('/admin/stores/register'))} className="btn-outline !py-2.5"><ArrowLeft size={16} />{' '}<T>Back to Stock Register</T></button>} />
       {loading && <div className="text-sm text-gray-500"><T>Loading...</T></div>}
       {err && <div className="text-sm text-red-700 bg-red-50 border border-red-100 rounded-lg px-4 py-3">{err}</div>}
       {item && (
         <div className="grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] gap-5">
           <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-5 space-y-4">
             <div className="flex items-start justify-between gap-3">
-              <div><div className="font-mono text-xl font-bold text-maroon-800 flex items-center gap-2">{item.tag_id} <BundleBadge item={item} /></div>
-                <div className="font-semibold text-gray-800">{tr(item.description || item.item_name)}</div></div>
+              {/* the ID and name are the page heading (2026-12-08) — only the bundle badge stays here */}
+              <div><BundleBadge item={item} /></div>
               <div className="flex flex-col items-end gap-2">
                 <Pill tone={STATUS_TONE[item.status] || 'gray'}>{tr(item.status)}</Pill>
                 <DeityBadge item={item} />

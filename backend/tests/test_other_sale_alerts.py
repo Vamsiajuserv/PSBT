@@ -55,7 +55,8 @@ class OtherSaleAlerts(unittest.TestCase):
             self.assertEqual(len(a), 1)
             p = a[0]["params"]
             self.assertEqual((a[0]["event"], p["stage"], p["code"], p["amount"], p["qty"], p["unit"], p["buyer"], a[0]["link"]),
-                             ("other_sale", "verify", s["code"], "500", "40", "Kilogram (kg)", "Raju Scrap", "/admin/waste-sales"))
+                             ("other_sale", "verify", s["code"], "500", "40", "Kilogram (kg)", "Raju Scrap",
+                              "/admin/waste-sales?verification=Pending&start=&end="))   # pending, any date (2026-12-08)
         for other in ("admin", "counter1", "acc", "store"):
             self.assertEqual(self.alerts(other), [], other)
 
@@ -73,7 +74,22 @@ class OtherSaleAlerts(unittest.TestCase):
         for who in ("counter1", "admin"):
             p = self.alerts(who)[0]["params"]
             self.assertEqual((p["stage"], p["reason"], p["by"]), ("rejected", "Weight looks wrong", "C2"), who)
+            self.assertEqual(self.alerts(who)[0]["link"], f"/admin/waste-sales?q={s['code']}&start=&end=", who)
         self.assertEqual(self.alerts("acc"), [])
+
+    def test_an_already_decided_sale_cannot_be_rejected_again(self):
+        # (2026-12-08) re-rejecting re-alerted Counter Staff + Administrator
+        s = self.sell()
+        w.reject_sale(s["id"], {"reason": "Weight looks wrong"}, self.req, self.db, self.u["c2"])
+        with self.assertRaises(HTTPException) as cm:
+            w.reject_sale(s["id"], {"reason": "Again"}, self.req, self.db, self.u["c1"])
+        self.assertEqual(cm.exception.status_code, 409)
+        self.assertEqual(len(self.alerts("counter1")), 1)
+        v = self.sell()
+        w.verify_sale(v["id"], {}, self.req, self.db, self.u["c1"])
+        with self.assertRaises(HTTPException) as cm:
+            w.reject_sale(v["id"], {"reason": "Late"}, self.req, self.db, self.u["c2"])
+        self.assertEqual(cm.exception.status_code, 409)
 
     def test_refused_rejection_sends_nothing(self):
         s = self.sell()

@@ -424,7 +424,8 @@ export default function AdminLayout() {
 
           {/* Right: All controls — never shrink; the less important ones hide on narrower screens */}
           <div className="flex items-center gap-2 lg:gap-4 shrink-0">
-            {role === 'Stores Officer'
+            {/* Date opens the Calendar only for roles that can open it (2026-12-08) */}
+            {!canAccessKey(user, 'calendar')
               ? <span className="hidden md:flex items-center gap-1.5 text-[0.875rem] text-[#FFF1C7] whitespace-nowrap"><Calendar size={15} className="text-[#E5B94F]" /> {todayLabel()}</span>
               : <button onClick={() => navigate('/admin/calendar')} title={tr("Open Calendar")} className="hidden md:flex items-center gap-1.5 text-[0.875rem] text-[#FFF1C7] whitespace-nowrap hover:text-white hover:bg-white/10 rounded-lg px-2 py-1 -mx-2 transition-all duration-300 cursor-pointer"><Calendar size={15} className="text-[#E5B94F]" /> {todayLabel()}</button>}
             <span className="hidden xl:flex items-center gap-1.5 text-[0.875rem] text-[#FFF1C7] whitespace-nowrap tabular-nums"><Clock size={15} className="text-[#E5B94F]" /> {liveTime}</span>

@@ -39,7 +39,7 @@ Whenever you add a feature or change existing behaviour:
 4. Run `npm run build` (frontend) and `npm run check:telugu` when UI or backend message text changed.
 5. In the final message, report the test count and result.
 
-Routers with NO tests yet (add tests when you next touch them): auth, users, roles, payments, waste,
+Routers with NO tests yet (add tests when you next touch them): auth, users, payments,
 schedules, masters, pooja_history, sevas, backup, analytics, public,
 prokerala, tithi, translate.
 

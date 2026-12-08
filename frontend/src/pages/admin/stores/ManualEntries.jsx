@@ -31,15 +31,23 @@ export default function ManualEntries() {
   const { lang } = useLang()
   const canWrite = canManageStores(user)   // Stores Officer + Administrator (2026-11-16)
   const isCommittee = user?.role === 'Committee' || ['Admin', 'Administrator'].includes(user?.role)
+  const rowActs = isCommittee || canWrite         // no empty Actions column for a view-only role (2026-12-08)
   const { categories, activeLocations } = useStoresMeta()
   // Tagged items are then tagged piece by piece; Quantity items just add to the Consumables balance
   const material = categories.filter((c) => c.tracking === 'Tagged' || c.tracking === 'Quantity')
   const trackingOf = (cid) => categories.find((c) => c.id === cid)?.tracking
-  // ?source=Temple purchase (old "Bought Items" links) opens the list already filtered
+  // ?source=Temple purchase (old "Bought Items" links) or ?status=Pending Verification (the "waiting for
+  // committee" links and alerts — 2026-12-08) opens the list already filtered
   const [params] = useSearchParams()
-  const start = SOURCES.includes(params.get('source')) ? { ...NO_FILTER, source: params.get('source') } : NO_FILTER
+  const start = { ...NO_FILTER, ...(SOURCES.includes(params.get('source')) && { source: params.get('source') }),
+    ...(params.get('status') in STATUS_TONE && { status: params.get('status') }) }
   const [f, setF] = useState(start)
   const [applied, setApplied] = useState(start)
+  // an alert clicked while already here (?status=…) applies its filter (2026-12-08)
+  const urlStatus = params.get('status')
+  useEffect(() => {
+    if (urlStatus in STATUS_TONE) { const z = { ...NO_FILTER, status: urlStatus }; setF(z); setApplied(z); setPage(1) }
+  }, [urlStatus]) // eslint-disable-line react-hooks/exhaustive-deps
   const [page, setPage] = useState(1)
   const [total, setTotal] = useState(0)
   const [rows, setRows] = useState([])
@@ -48,7 +56,7 @@ export default function ManualEntries() {
   const [drawer, setDrawer] = useState(null)
   const [saving, setSaving] = useState(false)
   const [tagging, setTagging] = useState(null)
-  // ?new=1 (Stock Register's "Manual Stock Entry") opens the form at once (2026-12-07)
+  // ?new=1 opens the form at once (2026-12-07; no screen links to it since 2026-12-08 — kept for bookmarks)
   const [, setParams] = useSearchParams()
   useEffect(() => {
     if (params.get('new') === '1' && canWrite) { setDrawer(empty()); setParams((p) => { p.delete('new'); return p }, { replace: true }) }
@@ -109,7 +117,7 @@ export default function ManualEntries() {
     <div>
       <PageTitle title={tr('Purchased Items')} subtitle={tr('Stock that did not come from a donation — bought from a shop, opening balance, old stock.')}
         help={tr('Bought from a shop with a bill no.: counts at once — the bill is the proof. Without a bill (and opening balance, old stock…): a committee member verifies it first.')}
-        actions={canWrite && <button onClick={() => setDrawer(empty())} className="btn-maroon !py-2.5"><Plus size={16} />{' '}<T>Manual Stock Entry</T></button>} />
+        actions={canWrite && <button onClick={() => setDrawer(empty())} className="btn-maroon !py-2.5"><Plus size={16} />{' '}<T>Add Purchased Item</T></button>} />
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
         <FilterPanel>
         <form onSubmit={(e) => { e.preventDefault(); apply(f) }} className="px-5 py-4 flex flex-wrap items-end gap-3 border-b border-gray-100">
@@ -138,7 +146,7 @@ export default function ManualEntries() {
             <thead><tr className="bg-gray-50/70 text-left text-[0.6875rem] uppercase tracking-wide text-gray-700">
               <th className="px-4 py-3 font-semibold">{tr('Entry')}</th><th className="px-4 py-3 font-semibold">{tr('Item')}</th>
               <th className="px-4 py-3 font-semibold">{tr('Source')}</th><th className="px-4 py-3 font-semibold">{tr('Reason')}</th>
-              <th className="px-4 py-3 font-semibold">{tr('Status')}</th><th className="px-4 py-3 font-semibold">{tr('Actions')}</th>
+              <th className="px-4 py-3 font-semibold">{tr('Status')}</th>{rowActs && <th className="px-4 py-3 font-semibold">{tr('Actions')}</th>}
             </tr></thead>
             <tbody className="divide-y divide-gray-100">
               {rows.map((m) => (
@@ -154,16 +162,17 @@ export default function ManualEntries() {
                     {m.rejection_reason && <div className="text-[0.6875rem] text-red-600 mt-1">{tr(m.rejection_reason)}</div>}
                     {m.tagging && <div className={`text-[0.6875rem] mt-1 ${m.tagging.complete ? 'text-emerald-700' : 'text-amber-700'}`}>
                       {m.tagging.complete ? `✓ ${tr('All tagged')}` : `${tr('Tagged')} ${m.tagging.done} / ${m.tagging.needed}`}</div>}</td>
+                  {rowActs && (
                   <td className="px-4 py-3"><div className="flex gap-1.5 flex-nowrap">
                     {isCommittee && m.status === 'Pending Verification' && m.created_by !== user?.username && (<>
                       <button onClick={() => verify(m)} title={tr('Verify')} aria-label={tr('Verify')} className="w-8 h-8 grid place-items-center rounded-lg border border-emerald-200 text-emerald-700 hover:bg-emerald-50"><CheckCircle2 size={15} /></button>
                       <button onClick={() => reject(m)} title={tr('Reject')} aria-label={tr('Reject')} className="w-8 h-8 grid place-items-center rounded-lg border border-red-200 text-red-600 hover:bg-red-50"><XCircle size={15} /></button>
                     </>)}
                     {canWrite && m.status === 'Verified' && trackingOf(m.category_id) === 'Tagged' && !m.tagging?.complete && <button onClick={() => setTagging({ type: 'Manual', id: m.id })} title={tr('Tag items')} aria-label={tr('Tag items')} className="w-8 h-8 grid place-items-center rounded-lg border border-maroon-200 text-maroon-700 hover:bg-maroon-50"><Tag size={15} /></button>}
-                  </div></td>
+                  </div></td>)}
                 </tr>
               ))}
-              {rows.length === 0 && <TableStates colSpan={6} loading={loading} error={loadErr} onRetry={load}
+              {rows.length === 0 && <TableStates colSpan={rowActs ? 6 : 5} loading={loading} error={loadErr} onRetry={load}
                 empty={filtered ? tr('No entries match these filters.') : tr('No purchased items.')} />}
             </tbody>
           </table>
@@ -178,7 +187,7 @@ export default function ManualEntries() {
           <div className="absolute inset-0 bg-black/30" onClick={() => setDrawer(null)} />
           <form onSubmit={save} className="relative w-full max-w-md bg-white h-full overflow-y-auto shadow-2xl flex flex-col">
             <div className="px-6 py-5 border-b border-gray-100 flex items-start justify-between">
-              <div><h3 className="font-serif text-xl font-bold text-maroon-800"><T>Manual Stock Entry</T></h3>
+              <div><h3 className="font-serif text-xl font-bold text-maroon-800"><T>Add Purchased Item</T></h3>
                 {/* bought with a bill no. counts at once — only the rest waits for the committee (2026-12-07) */}
                 <p className="text-[0.8125rem] text-gray-500 mt-0.5">{drawer.source === BOUGHT && drawer.bill_no.trim()
                   ? tr('For items with no donation receipt. With a bill no. it counts at once — the bill is the proof.')

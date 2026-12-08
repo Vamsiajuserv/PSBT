@@ -19,7 +19,8 @@ Hundi counts (client decision 2026-11-13), all in the "hundi" category (`params.
 * Count saved / corrected & resubmitted → the 2+ assigned committee members' own logins
   ("waiting for your approval") + Administrator (FYI)
 * Rejected by a member                  → Administrator + the login that counted it (to correct)
-* Fully approved (Verified)             → Administrator + Accountant (cash to deposit)
+* Fully approved (Verified)             → Counter Staff + Administrator (deposit the cash / store the
+  valuables); Accountant: information only, stage "verified_info" (2026-12-08)
 
 Auctions (client decision 2026-11-13), category "auction" (`params.stage`):
 
@@ -326,7 +327,7 @@ def donation_alert(db: Session, d) -> None:
         cat = db.query(DonationCategory).filter(DonationCategory.type == "Material",
                                                 DonationCategory.name == d.fund).first()
         tagged = bool(cat and cat.tracking == "Tagged") or bool(metal)
-        link = "/admin/stores/pending" if tagged else "/admin/stores/consumables"
+        link = "/admin/stores/pending"   # consumables too: received in Receive & Tag since 2026-11-27 (2026-12-08)
         if metal:
             p.update(metal=metal, value=_num(d.est_value) if d.est_value else None)
             push_alert(db, "valuable", f"{metal} donation", [STORES, ADMIN], params=p, link=link,
@@ -364,6 +365,13 @@ def _hundi_params(db: Session, h) -> dict:
             "members": h.committee_members, "counted_by": h.created_by}
 
 
+def list_link(path: str, **params) -> str:
+    """A list screen's link that shows every date (blank start / end — the lists open on this
+    month) with the given filters, e.g. /admin/auction?approval=Pending&start=&end= (2026-12-08)."""
+    from urllib.parse import urlencode, quote
+    return f"{path}?{urlencode({**params, 'start': '', 'end': ''}, quote_via=quote)}"
+
+
 def hundi_alert(db: Session, h, stage: str, *, actor=None, reason: str | None = None) -> None:
     """Hundi count alerts (see the module doc). stage: submitted | resubmitted | rejected | verified.
     Best effort — the count is already saved."""
@@ -379,10 +387,12 @@ def _hundi_alert(db: Session, h, stage: str, actor, reason) -> None:
     from .routers.misc import _assigned_ids
     p = {**_hundi_params(db, h), "stage": stage}
     who = (getattr(actor, "name", None) or getattr(actor, "username", None)) if actor else None
-    common = dict(params=p, link="/admin/hundi", entity="Hundi", entity_id=h.id,
+    # Links open the list on this count whatever its date — the screen opens on this month (2026-12-08)
+    common = dict(params=p, link=list_link("/admin/hundi", q=h.code), entity="Hundi", entity_id=h.id,
                   created_by=getattr(actor, "username", None) or h.created_by)
     line = f"{h.code} · ₹{p['amount']}"
     if stage in ("submitted", "resubmitted"):
+        common["link"] = list_link("/admin/hundi", verification="Pending Verification")
         ids = _assigned_ids(db, h)
         approvers = [u for (u,) in db.query(User.id).filter(User.committee_member_id.in_(ids or [0]),
                                                            User.is_active.is_(True)).all()]
@@ -399,8 +409,12 @@ def _hundi_alert(db: Session, h, stage: str, actor, reason) -> None:
                    body=f"{line} · by {who}: {reason}", **common)
     elif stage == "verified":
         p.update(by=h.verified_by)
-        push_alert(db, "hundi", "Hundi count approved", [ADMIN, ACCOUNTANT],
+        # Counter Staff + Administrator deposit the cash / store the valuables (h_write); the
+        # Accountant is only told — an information-only stage, no deposit instruction (2026-12-08)
+        push_alert(db, "hundi", "Hundi count approved", [COUNTER, ADMIN],
                    body=f"{line} · approved by {h.verified_by}", **common)
+        push_alert(db, "hundi", "Hundi count approved", [ACCOUNTANT],
+                   body=f"{line} · approved by {h.verified_by}", **{**common, "params": {**p, "stage": "verified_info"}})
 
 
 # ── Auctions ──
@@ -423,12 +437,14 @@ def _auction_alert(db: Session, au, stage, actor, reason, old_base, changed) -> 
          "date": au.auction_date.isoformat() if au.auction_date else None, "time": au.start_time,
          "by": (getattr(actor, "name", None) or getattr(actor, "username", None)) if actor else None,
          "reauction_of": au.reauction_of, "changed": changed}
-    common = dict(link="/admin/auction", entity="Auction", entity_id=au.id,
+    # Links show this auction whatever its date — the screen opens on this month (2026-12-08)
+    common = dict(link=list_link("/admin/auction", q=au.code), entity="Auction", entity_id=au.id,
                   created_by=getattr(actor, "username", None) or au.created_by)
     line = f"{au.code} · {au.item} · base ₹{p['base']}{' each' if lot else ''}"
     if stage == "approve":
         push_alert(db, "auction", "Auction waiting for committee approval", [COMMITTEE], params=p,
-                   body=f"{line} · {p['date'] or ''} {au.start_time or ''}".strip(), **common)
+                   body=f"{line} · {p['date'] or ''} {au.start_time or ''}".strip(),
+                   **{**common, "link": list_link("/admin/auction", approval="Pending")})
         return
     mark_entity_read_for_role(db, COMMITTEE, "Auction", au.id)      # one member decided for all
     if stage == "approved":
@@ -451,11 +467,13 @@ def other_sale_alert(db: Session, s, stage: str, *, actor=None, reason: str | No
              "unit": s.unit, "amount": _num(s.amount), "buyer": s.vendor_name,
              "mode": s.mode, "by": (getattr(actor, "name", None) or getattr(actor, "username", None)) if actor else None,
              "recorded_by": s.created_by}
-        common = dict(params=p, link="/admin/waste-sales", entity="WasteSale", entity_id=s.id,
+        # Links open the list with no date limit — the screen opens on this month (2026-12-08)
+        common = dict(params=p, link=list_link("/admin/waste-sales", q=s.code), entity="WasteSale", entity_id=s.id,
                       created_by=getattr(actor, "username", None) or s.created_by)
         line = f"{s.code} · {s.material} · ₹{p['amount']} · {s.vendor_name}"
         if stage == "verify":
-            push_alert(db, "other_sale", "Other sale waiting for verification", [COMMITTEE], body=line, **common)
+            push_alert(db, "other_sale", "Other sale waiting for verification", [COMMITTEE], body=line,
+                       **{**common, "link": list_link("/admin/waste-sales", verification="Pending")})
         elif stage == "rejected":
             mark_entity_read_for_role(db, COMMITTEE, "WasteSale", s.id)
             p["reason"] = reason
@@ -494,6 +512,8 @@ def stores_alert(db: Session, stage: str, *, entity: str, entity_id: int, params
         # goes back to the Stores Officer, who recounts in Consumables
         link = ("/admin/stores/consumables" if entity == "ConsumableUse" and stage == "rejected"
                 else STORES_LINKS.get(entity, "/admin/stores/missing"))
+        if entity == "ManualStockEntry":     # opens the list on the entries it is about (2026-12-08)
+            link += "?status=Rejected" if stage == "rejected" else "?status=Pending%20Verification"
         common = dict(params=p, link=link,
                       entity=entity, entity_id=entity_id, created_by=getattr(actor, "username", None))
         line = " · ".join(str(x) for x in (p.get("tag") or p.get("code"), p.get("item"), p.get("what"), p.get("reason")) if x)

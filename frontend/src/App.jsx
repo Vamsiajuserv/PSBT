@@ -31,8 +31,6 @@ const Gallery = lazy(() => import('./pages/public/Gallery.jsx'))
 const Contact = lazy(() => import('./pages/public/Contact.jsx'))
 const Sevas = lazy(() => import('./pages/public/Sevas.jsx'))
 const Donations = lazy(() => import('./pages/public/Donations.jsx'))
-const Hundi = lazy(() => import('./pages/public/Hundi.jsx'))
-const Auction = lazy(() => import('./pages/public/Auction.jsx'))
 const Annadanam = lazy(() => import('./pages/public/Annadanam.jsx'))
 const Timings = lazy(() => import('./pages/public/Timings.jsx'))
 
@@ -102,12 +100,17 @@ function Guard({ k, children }) {
 // Landing screen for /admin. The money dashboard is meaningless to a Poojari, so
 // they land on their pooja queue instead. Counter Staff go to the Counter module
 // directly (Client UAT requirement). Everyone else gets the dashboard.
+// Stores Officer works only in Stores & Inventory — land on the Stores Overview.
+const LANDING = { 'Poojari': 'my-poojas', 'Counter Staff': 'counter', 'Stores Officer': 'stores/overview' }
 function AdminHome() {
   const { user } = useAuth()
-  if (user?.role === 'Poojari') return <Navigate to="/admin/my-poojas" replace />
-  if (user?.role === 'Counter Staff') return <Navigate to="/admin/counter" replace />
-  // Stores Officer works only in Stores & Inventory — land on the Stores Overview.
-  if (user?.role === 'Stores Officer') return <Navigate to="/admin/stores/overview" replace />
+  const landing = LANDING[user?.role]
+  if (landing) {
+    // If Role & Access took the landing module away, Guard would bounce back here and
+    // loop — fall back to Alerts, which every role can open (2026-12-08).
+    const to = canAccessKey(user, landing) ? landing : 'alerts'
+    return <Navigate to={`/admin/${to}`} replace />
+  }
   return <Dashboard />
 }
 
@@ -139,8 +142,7 @@ export default function App() {
         <Route path="/contact" element={<Contact />} />
         <Route path="/sevas" element={<Sevas />} />
         <Route path="/donations" element={<Donations />} />
-        <Route path="/hundi" element={<Hundi />} />
-        <Route path="/auction" element={<Auction />} />
+        {/* /hundi and /auction removed (2026-12-08): unlinked, and the auction page described seva bidding the temple does not do */}
         <Route path="/annadanam" element={<Annadanam />} />
         <Route path="/timings" element={<Timings />} />
       </Route>
@@ -199,6 +201,7 @@ export default function App() {
         <Route path="stores/bought" element={<Navigate to="/admin/stores/manual?source=Temple%20purchase" replace />} />
         <Route path="stores/consumables" element={<Guard k="stores/consumables"><ConsumablesStock /></Guard>} />
         <Route path="stores/report" element={<Guard k="stores/report"><StockReport /></Guard>} />
+        <Route path="stores/report/consumables" element={<Guard k="stores/report/consumables"><StockReport view="consumables" /></Guard>} />
         {/* Stock Check removed (client, 2026-11-27): an old link opens Write-offs & Approvals */}
         <Route path="stores/check" element={<Navigate to="/admin/stores/missing" replace />} />
         <Route path="stores/unsold" element={<Guard k="stores/unsold"><UnsoldItems /></Guard>} />
@@ -206,7 +209,8 @@ export default function App() {
         <Route path="stores/deity-used" element={<Navigate to="/admin/stores/register?deity_used=true" replace />} />
         <Route path="stores/open-sale" element={<Guard k="stores/open-sale"><OpenSale /></Guard>} />
         <Route path="stores/sold" element={<Guard k="stores/sold"><OpenSale view="sold" /></Guard>} />
-        <Route path="stores/item" element={<Guard k="stores/item"><ItemHistory /></Guard>} />
+        {/* no piece given: the Stock Register's search finds one (2026-12-08) */}
+        <Route path="stores/item" element={<Navigate to="/admin/stores/register" replace />} />
         <Route path="stores/item/:tag" element={<Guard k="stores/item"><ItemHistory /></Guard>} />
         <Route path="stores/item/:tag/*" element={<Guard k="stores/item"><ItemHistory /></Guard>} />
         <Route path="stores/locations" element={<Guard k="stores/locations"><StoreLocations /></Guard>} />

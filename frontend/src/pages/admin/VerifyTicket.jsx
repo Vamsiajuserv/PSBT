@@ -7,6 +7,8 @@ import { PageHeader } from '../../components/common/UI.jsx'
 import { BookingsAPI, ApiError, getErrorMessage } from '../../api/client.js'
 import { T, tr, clock12, personName, useLang, teText, stamp } from '../../i18n/LanguageContext.jsx'
 import { halfLabel } from '../../lib/halfSlots.js'
+import { useAuth } from '../../auth/AuthContext.jsx'
+import { canPrintMobile } from '../../components/admin/PrintMobile.jsx'
 
 const fmtDate = (iso) =>
   iso ? stamp(new Date(iso).toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' })) : ''
@@ -30,12 +32,13 @@ function verdictText(r) {
 
 export default function VerifyTicket() {
   const { lang } = useLang()
+  const { user } = useAuth()
+  // Masked numbers (••••••3210) for a Poojari etc. are no use here — shown only to Admin / Counter Staff (2026-12-08)
+  const showMobile = canPrintMobile(user)
   const [ticket, setTicket] = useState('')
   const [result, setResult] = useState(null)      // lookup response
-  const [justMarked, setJustMarked] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [marking, setMarking] = useState(false)
   const inputRef = useRef(null)
 
   const lookup = (code) => BookingsAPI.lookup(code)
@@ -44,7 +47,7 @@ export default function VerifyTicket() {
     e?.preventDefault()
     const code = ticket.trim()
     if (!code) { setError(tr('Enter or scan a ticket / receipt number.')); return }
-    setBusy(true); setError(''); setResult(null); setJustMarked(false)
+    setBusy(true); setError(''); setResult(null)
     try {
       setResult(await lookup(code))
     } catch (err) {
@@ -54,14 +57,8 @@ export default function VerifyTicket() {
     }
   }
 
-  // Re-read the ticket after a change so the screen always shows the server's view
-  // (count, verdict, who performed it).
-  async function refresh() {
-    setResult(await lookup(result.booking_code))
-  }
-
   function reset() {
-    setTicket(''); setResult(null); setError(''); setJustMarked(false); inputRef.current?.focus()
+    setTicket(''); setResult(null); setError(''); inputRef.current?.focus()
   }
 
   // Open one pooja of a bill on its own (its own ticket number)
@@ -115,7 +112,7 @@ export default function VerifyTicket() {
             {tr('{v} of {n} poojas valid today').replace('{v}', result.valid_count).replace('{n}', result.items.length)}
           </div>
           <div className="px-5 pt-4 pb-2">
-            <div className="text-lg font-bold text-gray-800">{personName({ name: result.devotee_name }, lang)}{result.mobile ? <span className="text-gray-600 font-normal text-[0.875rem]"> · {result.mobile}</span> : null}</div>
+            <div className="text-lg font-bold text-gray-800">{personName({ name: result.devotee_name }, lang)}{showMobile && result.mobile ? <span className="text-gray-600 font-normal text-[0.875rem]"> · {result.mobile}</span> : null}</div>
             <div className="text-[0.75rem] text-gray-600 font-mono mt-0.5">{tr('Bill No')}: {result.bill_no} · ₹ {Number(result.total || 0).toLocaleString('en-IN')}</div>
           </div>
           <div className="divide-y divide-gray-100">
@@ -141,11 +138,11 @@ export default function VerifyTicket() {
       {result && !result.bill && (
         <div className="mt-4 card overflow-hidden">
           {/* Verdict banner */}
-          <div className={`px-5 py-3 flex items-center gap-2 font-semibold ${ok || (justMarked && done) ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'}`}>
-            {ok || (justMarked && done) ? <CheckCircle2 size={20} /> : <XCircle size={20} />}
-            {justMarked && done ? tr('Performed — done for today') : verdictText(result)}
+          <div className={`px-5 py-3 flex items-center gap-2 font-semibold ${ok ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'}`}>
+            {ok ? <CheckCircle2 size={20} /> : <XCircle size={20} />}
+            {verdictText(result)}
           </div>
-          {done && perf && (perf.poojari_name || perf.performed_at || perf.can_undo) && (
+          {done && perf && (perf.poojari_name || perf.performed_at) && (
             <div className="px-5 py-2 border-b border-emerald-100 bg-emerald-50/40 flex items-center gap-3 text-[0.8125rem] text-emerald-800">
               <span className="flex-1">
                 {tr('Performed today')}
@@ -169,7 +166,7 @@ export default function VerifyTicket() {
 
             <div className="grid sm:grid-cols-2 gap-x-6 gap-y-2 text-[0.8125rem]">
               <Field icon={User} label={tr('Devotee')} value={personName({ name: result.devotee_name, name_te: result.devotee_name_te }, lang)} />
-              {result.mobile && <Field icon={Phone} label={tr('Mobile')} value={result.mobile} />}
+              {showMobile && result.mobile && <Field icon={Phone} label={tr('Mobile')} value={result.mobile} />}
               <Field icon={CalendarDays} label={single ? tr('Pooja date') : tr('Valid from')} value={fmtDate(result.scheduled_date)} />
               <Field icon={Clock} label={tr('Slot')} value={result.time_slot ? clock12(result.time_slot) : tr('Any time')} />
               {result.batch_slot && <Field icon={Clock} label={tr('Pooja slot')} value={halfLabel(result.batch_slot)} />}

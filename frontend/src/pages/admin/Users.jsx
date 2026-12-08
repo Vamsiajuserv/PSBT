@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react'
 import {
-  Plus, Pencil, X, Search, RotateCcw, Eye, EyeOff, Save, Info, Trash2,
+  Plus, Pencil, X, Search, RotateCcw, Eye, EyeOff, Save, Trash2,
   Users as UsersIcon, UserCheck, UserX, ShieldCheck,
 } from 'lucide-react'
 import { useFilterableSortableTable, SortFilterPanel, SortableFilterableTh } from '../../components/common/SortableTable.jsx'
@@ -99,10 +99,11 @@ export default function Users() {
     { key: 'name', label: 'Full Name', type: 'text' },
     { key: 'username', label: 'Username', type: 'text' },
     { key: 'email', label: 'Email / Mobile', type: 'text' },
-    { key: 'role', label: 'Role', type: 'text', filterable: true, filterOptions: roles },
+    // Role is filtered by the "Select Role" dropdown above, not a second column filter (2026-12-08)
+    { key: 'role', label: 'Role', type: 'text' },
     { key: 'status', label: 'Status', type: 'text', filterable: true, filterOptions: ['Active', 'Inactive'] },
     { key: 'last_login', label: 'Last Login', type: 'date' },
-  ], [roles])
+  ], [])
   const {
     filteredSortedRows,
     sorts, handleColumnClick, removeSort, clearSorts, getSortIndex, getSortDirection,
@@ -110,7 +111,7 @@ export default function Users() {
   } = useFilterableSortableTable(tableRows, sortColumns, [{ key: 'last_login', direction: 'desc' }])
 
   // Sort and column-filter the whole list first, then cut the page out of it, so sorting and
-  // the Role / Status column filters cover every user, not just the visible page.
+  // the Status column filter cover every user, not just the visible page.
   const totalPages = Math.max(1, Math.ceil(filteredSortedRows.length / perPage))
   const pageNum = Math.min(page, totalPages)
   const paged = filteredSortedRows.slice((pageNum - 1) * perPage, pageNum * perPage)
@@ -130,7 +131,9 @@ export default function Users() {
   }
   function openEdit(u) {
     setTab('details'); setErr('')
-    setDrawer({ mode: 'edit', data: { id: u.id, name: u.name, email: u.email, mobile: u.mobile || '', role: u.role, is_active: u.is_active, password: '', confirm: '', modules: (u.modules || '').split(',').filter(Boolean), poojari_id: u.poojari_id || '', committee_member_id: u.committee_member_id || '' } })
+    // `original` lets Reset restore this user's saved details, keeping the id (2026-12-08)
+    const data = { id: u.id, name: u.name, name_te: u.name_te || '', email: u.email, mobile: u.mobile || '', role: u.role, is_active: u.is_active, password: '', confirm: '', modules: (u.modules || '').split(',').filter(Boolean), poojari_id: u.poojari_id || '', committee_member_id: u.committee_member_id || '' }
+    setDrawer({ mode: 'edit', data, original: data })
   }
   const setD = (patch) => setDrawer((d) => ({ ...d, data: { ...d.data, ...patch } }))
   const toggleMod = (k) => setDrawer((d) => { const has = d.data.modules.includes(k); return { ...d, data: { ...d.data, modules: has ? d.data.modules.filter((x) => x !== k) : [...d.data.modules, k] } } })
@@ -400,10 +403,9 @@ export default function Users() {
             </div>
             <div className="px-6 py-4 border-t border-gray-100 sticky bottom-0 bg-white">
               <div className="flex gap-3">
-                <button type="button" onClick={() => setDrawer({ ...drawer, data: emptyUser() })} className="btn-outline flex-1 justify-center"><RotateCcw size={14} />{' '}<T>Reset</T></button>
+                <button type="button" onClick={() => setDrawer({ ...drawer, data: drawer.mode === 'edit' ? { ...drawer.original } : emptyUser() })} className="btn-outline flex-1 justify-center"><RotateCcw size={14} />{' '}<T>Reset</T></button>
                 <button className="btn-maroon flex-1 justify-center"><Save size={15} />{' '}<T>Save User</T></button>
               </div>
-              <div className="mt-3 flex items-start gap-2 text-[0.75rem] text-gray-600 bg-blue-50/70 border border-blue-100 rounded-lg px-3 py-2.5"><Info size={14} className="text-blue-500 shrink-0 mt-0.5" />{' '}<T>User will receive login credentials on their registered email.</T></div>
             </div>
           </form>
         </div>

@@ -251,6 +251,7 @@ export default function Bookings() {
         : <div className="text-[0.6875rem] font-semibold text-red-700">{tr(b.payment_status === 'Failed' ? 'Payment failed' : 'Not paid')}</div>}
     </>)
   const statusBadge = (b) => <span className={`inline-flex px-2.5 py-0.5 rounded-full border text-[0.6875rem] font-semibold whitespace-nowrap ${statusChip(b.status)}`}>{tr(b.status)}</span>
+  const rowHasAction = (b) => canReschedule(b) || (isAdmin && b.status !== 'Cancelled')
   const actions = (b) => (
     <div className="flex flex-wrap items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
       {canReschedule(b) && (
@@ -260,16 +261,16 @@ export default function Bookings() {
         <button type="button" onClick={() => cancel(b)} className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-gray-200 text-[0.75rem] font-semibold text-red-700 hover:bg-red-50 hover:border-red-300 whitespace-nowrap">
           <Ban size={14} />{tr('Cancel')}</button>)}
     </div>)
-  const hasActions = canOperate && !assignMode   // hidden while ticking bookings to assign
+  // Only when some row can show a button for this user — Reschedule / Cancel are Admin-only, so Counter
+  // Staff got an empty column and strip (2026-12-08). Hidden while ticking bookings to assign.
+  const hasActions = !assignMode && rows.some(rowHasAction)
 
   return (
     <div>
       {/* Header: title · view tabs · Advance Booking on one row (wraps on a phone) */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3 mb-4">
-        <div className="mr-auto">
-          <h1 className="font-serif text-2xl font-bold text-maroon-700"><T>Pooja Management</T></h1>
-          <p className="text-sm text-gray-500 mt-1"><T>Manage pooja bookings and related operations.</T></p>
-        </div>
+        {/* Same name as the sidebar; the one-line subtitle dropped (2026-12-08) */}
+        <h1 className="mr-auto font-serif text-2xl font-bold text-maroon-700"><T>Bookings</T></h1>
         <div role="tablist" className="order-last sm:order-none inline-flex rounded-lg border border-gray-200 bg-white p-1 text-[0.8125rem] font-semibold">
           {[['list', 'All bookings'], ['hourly', 'Half-hour slots']].map(([k, l]) => (
             <button key={k} role="tab" aria-selected={(k === 'hourly') === hourly} onClick={() => setView(k)}
@@ -421,7 +422,7 @@ export default function Bookings() {
               <div className="text-right">{amountCell(b)}</div>
             </div>
             <div className="text-[0.8125rem]">{timeCell(b)}</div>
-            {hasActions && !assignMode && actions(b)}
+            {hasActions && rowHasAction(b) && actions(b)}
           </div>))}
         {rows.length === 0 && (
           <div className="md:col-span-2 bg-white rounded-xl border border-gray-100 px-4 py-8 text-center text-[0.8125rem] text-gray-500">

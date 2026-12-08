@@ -1,13 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Send, AlertTriangle, PackageMinus, Undo2, Plus, Search, RotateCcw, Receipt as ReceiptIcon } from 'lucide-react'
+import { Send, AlertTriangle, PackageMinus, Undo2, Search, RotateCcw, Receipt as ReceiptIcon } from 'lucide-react'
 import { PageTitle, StatTile, KpiGrid, Pager, fmtDate, fmtStamp, num } from '../../../components/admin/ui.jsx'
 import { StoresAPI, getErrorMessage } from '../../../api/client.js'
 import { useAuth } from '../../../auth/AuthContext.jsx'
 import { TableStates } from '../../../components/common/states.jsx'
 import { T, tr, gramUnit } from '../../../i18n/LanguageContext.jsx'
 import { itemPath, canIssueStock, staffName, useStoresMeta, itemsText } from './shared.jsx'
-import { IssueDrawer, PieceIssueSlip, ReturnDialog, SlipStatus } from './issue.jsx'
+import { PieceIssueSlip, ReturnDialog, SlipStatus } from './issue.jsx'
 
 const SIZE = 25
 const qty = (n) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 })
@@ -29,7 +29,6 @@ export default function IssueReturn() {
   const [sum, setSum] = useState(null)
   const [loading, setLoading] = useState(true)
   const [loadErr, setLoadErr] = useState('')
-  const [issuing, setIssuing] = useState(false)
   const [returning, setReturning] = useState(null)
   const [printing, setPrinting] = useState(null)
 
@@ -50,8 +49,9 @@ export default function IssueReturn() {
 
   return (
     <div>
-      <PageTitle title={tr('Items Lent Out')} subtitle={tr('Items lent out of the store for poojas, alankaram and festivals — who has them and when they come back.')}
-        actions={canIssue && <button onClick={() => setIssuing(true)} className="btn-maroon !py-2.5"><Plus size={16} />{' '}<T>Issue items</T></button>} />
+      {/* Issuing moved to the Stock Register (client, 2026-12-08): this screen tracks who has what and takes returns */}
+      <PageTitle title={tr('Items Lent Out')} subtitle={canIssue ? tr('Items lent out of the store for poojas, alankaram and festivals — who has them and when they come back. Issue pieces from the Stock Register.')
+        : tr('Items lent out of the store for poojas, alankaram and festivals — who has them and when they come back.')} />
 
       <KpiGrid>
         <StatTile icon={PackageMinus} color="#8a1c1c" bg="bg-maroon-50" title={tr('Out now')} value={sum ? `${num(sum.out_now)} ${tr('item(s)')}` : '—'} sub={tr('Issued, not yet back')} onClick={() => showTab('out')} />
@@ -98,7 +98,9 @@ export default function IssueReturn() {
                   </div></td>
                 </tr>))}
               {rows.length === 0 && <TableStates colSpan={8} loading={loading} error={loadErr} onRetry={load}
-                empty={applied ? tr('No slips match this search.') : tab === 'out' ? tr('Nothing is out on issue.') : tab === 'overdue' ? tr('Nothing is overdue.') : tr('No issue slips yet.')} />}
+                empty={applied ? tr('No slips match this search.') : tab === 'overdue' ? tr('Nothing is overdue.') : (
+                  <>{tab === 'out' ? tr('Nothing is out on issue.') : tr('No issue slips yet.')}
+                    {canIssue && <div className="mt-2"><Link to="/admin/stores/register" className="text-maroon-700 font-semibold hover:underline">{tr('Issue pieces from the Stock Register')} →</Link></div>}</>)} />}
             </tbody>
           </table>
         </div>
@@ -107,7 +109,6 @@ export default function IssueReturn() {
         </div>
       </div>
 
-      {issuing && <IssueDrawer onClose={() => { setIssuing(false); load() }} onDone={load} />}
       {returning && <ReturnDialog slip={returning} locations={activeLocations} onClose={() => setReturning(null)} onDone={() => { setReturning(null); load() }} />}
       {printing && <PieceIssueSlip slip={printing} onClose={() => setPrinting(null)} />}
     </div>

@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   CalendarDays, HeartHandshake, HandHeart, HandCoins, Gavel, Flame, Recycle,
-  Calendar, Filter, RotateCcw, TrendingUp, ArrowRight, Clock, ChevronRight, BarChart3, Loader2, Moon,
+  Calendar, Filter, RotateCcw, TrendingUp, Clock, ChevronRight, BarChart3, Loader2, Moon,
 } from 'lucide-react'
 import { Donut } from '../../components/common/UI.jsx'
 import { useAuth, useHasModule } from '../../auth/AuthContext.jsx'
@@ -56,7 +56,7 @@ function alertText(a) {
   })
 }
 
-const ALERT_ROUTE = { hundi: '/admin/hundi', auction: '/admin/auction', donation: '/admin/donations', waste: '/admin/waste-sales', almanac: '/admin/almanac' }
+const ALERT_ROUTE = { hundi: '/admin/hundi', auction: '/admin/auction', donation: '/admin/donations', festival: '/admin/festivals', waste: '/admin/waste-sales', almanac: '/admin/almanac' }
 
 function Kpi({ icon: Icon, iconBg, iconColor, title, sub, value, footLabel, footValue, to }) {
   const inner = (
@@ -115,28 +115,9 @@ export default function Dashboard() {
   const hasModule = useHasModule()
   const name = personName(user, lang) || tr('Administrator')
   const role = user?.role === 'Admin' ? 'Administrator' : (user?.role || '')
-  // Counter Staff should not see the dashboard - redirect to Counter module (Client UAT)
-  const isCounterStaff = user?.role === 'Counter Staff'
-
-  // If Counter Staff, show redirect message instead of dashboard
-  if (isCounterStaff) {
-    return (
-      <div className="flex flex-col items-center justify-center py-16 text-center">
-        <div className="w-16 h-16 rounded-full bg-maroon-50 grid place-items-center mb-4">
-          <Recycle size={32} className="text-maroon-600" />
-        </div>
-        <h2 className="font-serif text-xl font-bold text-maroon-700 mb-2">
-          <T>Counter Operations</T>
-        </h2>
-        <p className="text-gray-600 mb-6 max-w-md">
-          <T>Please use the Counter module to record sales and manage operations.</T>
-        </p>
-        <Link to="/admin/counter" className="btn-maroon">
-          <T>Go to Counter</T> <ArrowRight size={16} />
-        </Link>
-      </div>
-    )
-  }
+  // Counter Staff never reach the dashboard: AdminHome sends them to the Counter (2026-12-08)
+  // Pooja panels (chart, recent, upcoming) only for roles with Bookings — as the Pooja tile (2026-12-08)
+  const seesBookings = hasModule('Bookings')
 
   const [d, setD] = useState(null)
   const todayISO = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })   // IST, not UTC
@@ -237,8 +218,9 @@ export default function Dashboard() {
           value={t ? num(t.waste.count) : '—'} footLabel={tr("Total Weight")} footValue={t ? `${num(t.waste.weight)} ${tr("Kg")}` : '—'} />}
       </KpiGrid>}
 
-      {/* Row: Today's Overview | Week chart | Recent Bookings - Hidden for Counter Staff (Item 14) */}
-      {d && !isCounterStaff && <div className="grid lg:grid-cols-3 gap-4 sm:gap-5 mb-5">
+      {/* Panels, three to a row: Overview | Week chart | Recent Bookings, then Upcoming Special |
+          Donations by Category | Alerts — the pooja panels only with Bookings (2026-12-08) */}
+      {d && <div className="grid lg:grid-cols-3 gap-4 sm:gap-5">
         {/* Today's Overview */}
         <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-5">
           <h3 className="font-serif text-lg font-bold text-maroon-800">{ap === 'today' ? tr("Today's Overview") : tr('Overview')} <span className="text-xs font-sans font-normal text-gray-600">({rangeLabel})</span></h3>
@@ -264,7 +246,7 @@ export default function Dashboard() {
         </div>
 
         {/* Week chart */}
-        <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-5 overflow-x-auto">
+        {seesBookings && <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-5 overflow-x-auto">
           <h3 className="font-serif text-lg font-bold text-maroon-800"><T>Pooja Bookings</T>{' '}<span className="text-xs font-sans font-normal text-gray-600">– {ap === 'today' ? tr('This Week') : rangeLabel}</span></h3>
           <div className="text-[0.6875rem] text-gray-600 mt-0.5"><T>No. of Bookings</T></div>
           {d && <BarChart days={d.week_chart.days} />}
@@ -273,10 +255,10 @@ export default function Dashboard() {
             <div><div className="text-[0.6875rem] text-gray-600"><T>Prev Period</T></div><div className="text-lg font-extrabold text-gray-800 tabular-nums">{d ? num(d.week_chart.last_week) : '—'}</div></div>
             <div><div className="text-[0.6875rem] text-gray-600"><T>Change</T></div><div className={`text-lg font-extrabold flex items-center justify-center gap-1 tabular-nums ${d?.week_chart.change_pct >= 0 ? 'text-emerald-600' : 'text-red-600'}`}><TrendingUp size={14} /> {d ? `${d.week_chart.change_pct}%` : '—'}</div></div>
           </div>
-        </div>
+        </div>}
 
         {/* Recent Bookings */}
-        <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-5">
+        {seesBookings && <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-5">
           <div className="flex items-center justify-between">
             <h3 className="font-serif text-lg font-bold text-maroon-800"><T>Recent Pooja Bookings</T></h3>
             {canAccessKey(user, 'bookings') && <Link to="/admin/bookings" className="text-[0.75rem] font-semibold text-maroon-600"><T>View All</T></Link>}
@@ -297,13 +279,10 @@ export default function Dashboard() {
             ))}
             {d?.recent_bookings?.length === 0 && <div className="text-xs text-gray-600 py-6 text-center"><T>No recent bookings.</T></div>}
           </div>
-        </div>
-      </div>}
+        </div>}
 
-      {/* Row: Upcoming Special | Donations by Category | Alerts - Hidden for Counter Staff (Item 14) */}
-      {d && !isCounterStaff && <div className="grid lg:grid-cols-3 gap-4 sm:gap-5">
         {/* Upcoming Special Poojas */}
-        <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-5">
+        {seesBookings && <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-5">
           <div className="flex items-center justify-between">
             <h3 className="font-serif text-lg font-bold text-maroon-800"><T>Upcoming Special Pooja Bookings</T></h3>
             {canAccessKey(user, 'bookings') && <Link to={`/admin/bookings?start=${todayISO}`} className="text-[0.75rem] font-semibold text-maroon-600"><T>View All</T></Link>}
@@ -327,7 +306,7 @@ export default function Dashboard() {
             ))}
             {d?.upcoming_special?.length === 0 && <div className="text-xs text-gray-600 py-6 text-center"><T>No upcoming special poojas.</T></div>}
           </div>
-        </div>
+        </div>}
 
         {/* Donations by Category */}
         <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-4">
@@ -343,7 +322,7 @@ export default function Dashboard() {
                   <span className="text-gray-600 shrink-0 ml-2">{inr(s.value)} <span className="text-gray-500">({s.pct}%)</span></span>
                 </div>
               ))}
-              {donutSegs.length === 0 && <div className="text-xs text-gray-600"><T>No donations this week.</T></div>}
+              {donutSegs.length === 0 && <div className="text-xs text-gray-600"><T>No donations for this period.</T></div>}
             </div>
           </div>
           <div className="mt-3 pt-2 border-t border-gray-100 flex items-center justify-between">
@@ -357,10 +336,10 @@ export default function Dashboard() {
           <h3 className="font-serif text-lg font-bold text-maroon-800"><T>Important Alerts</T></h3>
           <div className="mt-4 space-y-3">
             {(d?.alerts || []).map((a, i) => {
-              const map = { hundi: { icon: Calendar, c: '#d97706', bg: 'bg-amber-50' }, auction: { icon: Gavel, c: '#7c3aed', bg: 'bg-violet-50' }, donation: { icon: HeartHandshake, c: '#e11d48', bg: 'bg-rose-50' }, waste: { icon: Recycle, c: '#059669', bg: 'bg-emerald-50' }, almanac: { icon: Moon, c: '#b45309', bg: 'bg-amber-50' } }
+              const map = { hundi: { icon: Calendar, c: '#d97706', bg: 'bg-amber-50' }, auction: { icon: Gavel, c: '#7c3aed', bg: 'bg-violet-50' }, donation: { icon: HeartHandshake, c: '#e11d48', bg: 'bg-rose-50' }, festival: { icon: HeartHandshake, c: '#e11d48', bg: 'bg-rose-50' }, waste: { icon: Recycle, c: '#059669', bg: 'bg-emerald-50' }, almanac: { icon: Moon, c: '#b45309', bg: 'bg-amber-50' } }
               const m = map[a.type] || map.hundi
               const Icon = m.icon
-              const to = ALERT_ROUTE[a.type] || '/admin/hundi'
+              const to = a.link || ALERT_ROUTE[a.type] || '/admin/hundi'
               return (
                 <Link key={i} to={to} className="flex items-center gap-3 border border-gray-100 rounded-lg px-3 py-2.5 hover:bg-gray-50 hover:border-maroon-200 transition">
                   <div className={`w-9 h-9 rounded-lg grid place-items-center shrink-0 ${m.bg}`} style={{ color: m.c }}><Icon size={16} /></div>
@@ -374,7 +353,6 @@ export default function Dashboard() {
         </div>
       </div>}
 
-      {d && !isCounterStaff && <div className="mt-5 text-[0.6875rem] sm:text-[0.75rem] text-gray-600 text-center"><T>Note: All amounts shown are for the selected date range. Change the date range to view data for a different period.</T></div>}
     </div>
   )
 }

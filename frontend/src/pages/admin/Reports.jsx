@@ -10,7 +10,7 @@ import { LOAD_ERROR } from '../../components/common/states.jsx'
 import { ReportsAPI } from '../../api/client.js'
 import { exportReportToExcel } from '../../lib/excel.js'
 import { exportReportToPdf } from '../../lib/pdf.js'
-import { Select, DateField } from '../../components/common/Field.jsx'
+import { DateField } from '../../components/common/Field.jsx'
 import { T, tr } from '../../i18n/LanguageContext.jsx'
 import { reportText } from '../../lib/reportText.js'
 import { useFilterParams } from '../../hooks/useUrlState.js'
@@ -38,7 +38,7 @@ const lastMonthRange = () => {
 }
 const money2 = (n) => Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
-// 4 consolidated categories
+// 4 consolidated categories — icons for the list's group headings
 const CAT_ICON = {
   pooja: { icon: Flame, color: '#8a1c1c', bg: 'bg-maroon-50', desc: tr('Bookings, schedules, poojari performance') },
   donation: { icon: HandCoins, color: '#059669', bg: 'bg-emerald-50', desc: tr('Donations, annadanam, 80G certificates') },
@@ -138,13 +138,12 @@ export default function Reports() {
     }).catch((ex) => setLoadErr(ex?.detail || tr("Couldn't load reports — check your connection and retry.")))
   }, []) // eslint-disable-line react-hooks/exhaustive-deps -- once, with the URL selection at mount
 
-  const allReports = useMemo(() => cats.flatMap((c) => c.reports.map((rp) => ({ category: c.key, name: rp }))), [cats])
-  const reportsInCat = useMemo(() => cats.find((c) => c.key === category)?.reports || [], [cats, category])
-  // The list follows the Report Category filter; a search looks across every category.
-  const filteredList = useMemo(() => {
+  // Every report, grouped by category; a search looks across all of them (2026-12-08)
+  const groupedList = useMemo(() => {
     const q = rq.trim().toLowerCase()
-    return q ? allReports.filter((r) => r.name.toLowerCase().includes(q)) : allReports.filter((r) => r.category === category)
-  }, [allReports, rq, category])
+    return cats.map((c) => ({ key: c.key, label: c.label, reports: q ? c.reports.filter((r) => r.toLowerCase().includes(q)) : c.reports }))
+      .filter((g) => g.reports.length)
+  }, [cats, rq])
 
   async function generate(rep = report, s = start, e = end) {
     if (!rep) { setLoadErr(tr('Please select a report.')); return }
@@ -202,82 +201,59 @@ export default function Reports() {
 
   return (
     <div>
-      <PageTitle title={tr("Reports")} subtitle={tr("Generate, view and export reports for all temple activities.")} />
-
-      {/* Report Categories - 4 consolidated categories */}
-      <div className="text-[0.9375rem] font-bold text-maroon-800 mb-3"><T>Report Categories</T></div>
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-5">
-        {cats.map((c) => {
-          const cfg = CAT_ICON[c.key] || CAT_ICON.pooja; const Icon = cfg.icon; const on = category === c.key
-          return (
-            <button key={c.key} onClick={() => pickReport(c.reports[0], c.key)}
-              className={`bg-white rounded-xl border p-4 text-left transition-all ${on ? 'border-maroon-400 ring-2 ring-maroon-100 shadow-sm' : 'border-gray-100 hover:border-maroon-200 hover:shadow-sm'}`}>
-              <div className="flex items-center gap-3">
-                <div className={`w-11 h-11 rounded-lg grid place-items-center shrink-0 ${cfg.bg}`} style={{ color: cfg.color }}><Icon size={20} /></div>
-                <div className="min-w-0">
-                  <div className="text-[0.875rem] font-semibold text-gray-800 leading-tight">{tr(c.label)}</div>
-                  <div className="text-[0.6875rem] text-gray-500 leading-tight">{c.reports.length} {tr('reports')}</div>
-                </div>
+      {/* (2026-12-08) One way to pick a report — the grouped list on the left. The category tiles and the
+          Category / Report Name dropdowns repeated it and were removed; dates + Generate sit in the title row. */}
+      <PageTitle title={tr("Reports")} subtitle={tr("Generate, view and export reports for all temple activities.")}
+        actions={
+          <div className="flex flex-col items-stretch sm:items-end gap-2">
+            <div className="flex flex-wrap items-end gap-2">
+              <div className="w-[9.5rem]">
+                <label className="block text-[0.75rem] text-gray-500 mb-1"><T>From</T></label>
+                <DateField value={start} onChange={(e) => { setStart(e.target.value); if (end && e.target.value > end) setEnd('') }} className="input" />
               </div>
-            </button>
-          )
-        })}
-      </div>
+              <div className="w-[9.5rem]">
+                <label className="block text-[0.75rem] text-gray-500 mb-1"><T>To</T></label>
+                <DateField value={end} onChange={(e) => setEnd(e.target.value)} min={start} className="input" />
+              </div>
+              <button onClick={reset} className="btn-outline !py-2 !px-3 !text-[0.8125rem]"><RotateCcw size={14} />{' '}<T>Reset</T></button>
+              <button onClick={() => generate(report, start, end)} className="btn-maroon !py-2 !px-3 !text-[0.8125rem]"><Search size={14} />{' '}<T>Generate</T></button>
+            </div>
+            {/* Quick date presets */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button onClick={setToday} className="h-7 px-2.5 rounded-md border border-gray-200 bg-white text-[0.75rem] font-medium text-gray-600 hover:bg-maroon-50 hover:text-maroon-700 hover:border-maroon-200 transition-colors"><T>Today</T></button>
+              <button onClick={() => { setStart(thisWeekStart()); setEnd(today()) }} className="h-7 px-2.5 rounded-md border border-gray-200 bg-white text-[0.75rem] font-medium text-gray-600 hover:bg-maroon-50 hover:text-maroon-700 hover:border-maroon-200 transition-colors"><T>This Week</T></button>
+              <button onClick={() => { setStart(firstOfMonth()); setEnd(today()) }} className="h-7 px-2.5 rounded-md border border-gray-200 bg-white text-[0.75rem] font-medium text-gray-600 hover:bg-maroon-50 hover:text-maroon-700 hover:border-maroon-200 transition-colors"><T>This Month</T></button>
+              <button onClick={() => { const [a, b] = lastMonthRange(); setStart(a); setEnd(b) }} className="h-7 px-2.5 rounded-md border border-gray-200 bg-white text-[0.75rem] font-medium text-gray-600 hover:bg-maroon-50 hover:text-maroon-700 hover:border-maroon-200 transition-colors"><T>Last Month</T></button>
+              <button onClick={() => { setStart(today().slice(0, 4) + '-01-01'); setEnd(today()) }} className="h-7 px-2.5 rounded-md border border-gray-200 bg-white text-[0.75rem] font-medium text-gray-600 hover:bg-maroon-50 hover:text-maroon-700 hover:border-maroon-200 transition-colors"><T>This Year</T></button>
+            </div>
+          </div>
+        } />
 
-      {/* Filter bar with quick presets */}
-      <div className="bg-white rounded-xl border border-gray-100 shadow-sm px-5 py-5 mb-5">
-        {/* Quick date presets */}
-        <div className="flex flex-wrap items-center gap-2 mb-4 pb-4 border-b border-gray-100">
-          <span className="text-[0.75rem] text-gray-500 font-medium mr-1"><T>Quick Select</T>:</span>
-          <button onClick={setToday} className="h-7 px-3 rounded-md border border-gray-200 bg-white text-[0.75rem] font-medium text-gray-600 hover:bg-maroon-50 hover:text-maroon-700 hover:border-maroon-200 transition-colors"><T>Today</T></button>
-          <button onClick={() => { setStart(thisWeekStart()); setEnd(today()) }} className="h-7 px-3 rounded-md border border-gray-200 bg-white text-[0.75rem] font-medium text-gray-600 hover:bg-maroon-50 hover:text-maroon-700 hover:border-maroon-200 transition-colors"><T>This Week</T></button>
-          <button onClick={() => { setStart(firstOfMonth()); setEnd(today()) }} className="h-7 px-3 rounded-md border border-gray-200 bg-white text-[0.75rem] font-medium text-gray-600 hover:bg-maroon-50 hover:text-maroon-700 hover:border-maroon-200 transition-colors"><T>This Month</T></button>
-          <button onClick={() => { const [a, b] = lastMonthRange(); setStart(a); setEnd(b) }} className="h-7 px-3 rounded-md border border-gray-200 bg-white text-[0.75rem] font-medium text-gray-600 hover:bg-maroon-50 hover:text-maroon-700 hover:border-maroon-200 transition-colors"><T>Last Month</T></button>
-          <button onClick={() => { setStart(today().slice(0, 4) + '-01-01'); setEnd(today()) }} className="h-7 px-3 rounded-md border border-gray-200 bg-white text-[0.75rem] font-medium text-gray-600 hover:bg-maroon-50 hover:text-maroon-700 hover:border-maroon-200 transition-colors"><T>This Year</T></button>
-        </div>
-
-        {/* Main filters */}
-        <div className="flex flex-wrap items-end gap-4">
-          <div className="min-w-[7rem]">
-            <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>From</T></label>
-            <DateField value={start} onChange={(e) => { setStart(e.target.value); if (end && e.target.value > end) setEnd('') }} className="input" />
-          </div>
-          <div className="min-w-[7rem]">
-            <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>To</T></label>
-            <DateField value={end} onChange={(e) => setEnd(e.target.value)} min={start} className="input" />
-          </div>
-          <div className="flex-1 min-w-[12rem]">
-            <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Report Category</T></label>
-            <Select value={category} onChange={(e) => { const k = e.target.value; setCategory(k); const rp = cats.find((c) => c.key === k)?.reports[0]; if (rp) setReport(rp) }} className="input">
-              {cats.map((c) => <option key={c.key} value={c.key}>{tr(c.label)}</option>)}
-            </Select>
-          </div>
-          <div className="flex-1 min-w-[16rem]">
-            <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Report Name</T></label>
-            <Select value={report} onChange={(e) => setReport(e.target.value)} className="input">
-              {reportsInCat.map((r) => <option key={r}>{r}</option>)}
-            </Select>
-          </div>
-          <div className="flex gap-2">
-            <button onClick={reset} className="btn-outline !py-2 !px-3 !text-[0.8125rem]"><RotateCcw size={14} />{' '}<T>Reset</T></button>
-            <button onClick={() => generate(report, start, end)} className="btn-maroon !py-2 !px-3 !text-[0.8125rem]"><Search size={14} />{' '}<T>Generate</T></button>
-          </div>
-        </div>
-      </div>
-
-      {/* Reports list + result */}
+      {/* Reports list (every report, grouped by category) + result */}
       <div className="grid grid-cols-1 lg:grid-cols-[300px_1fr] gap-5">
         <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-4 lg:sticky lg:top-4 lg:self-start lg:max-h-[calc(100vh-120px)] lg:overflow-y-auto scrollbar-thin">
           <div className="font-serif text-lg font-bold text-maroon-800 mb-3"><T>Reports List</T></div>
           <div className="relative mb-3"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
             <input value={rq} onChange={(e) => setRq(e.target.value)} placeholder={tr("Search reports…")} className="input !pl-9" /></div>
-          <div className="space-y-0.5">
-            {filteredList.map((r) => (
-              <button key={r.name} onClick={() => pickReport(r.name, r.category)}
-                className={`w-full text-left px-3 py-2 rounded-lg text-[0.8125rem] transition-colors ${report === r.name ? 'bg-maroon-50 text-maroon-700 font-semibold' : 'text-gray-600 hover:bg-gray-50'}`}>
-                {tr(r.name)}
-              </button>
-            ))}
+          <div className="space-y-3">
+            {groupedList.map((g) => {
+              const cfg = CAT_ICON[g.key] || CAT_ICON.pooja; const Icon = cfg.icon
+              return (
+                <div key={g.key}>
+                  <div className="flex items-center gap-2 px-1 mb-1 text-[0.75rem] font-bold uppercase tracking-wide text-gray-500">
+                    <Icon size={14} style={{ color: cfg.color }} /> {tr(g.label)}
+                  </div>
+                  <div className="space-y-0.5">
+                    {g.reports.map((name) => (
+                      <button key={name} onClick={() => pickReport(name, g.key)}
+                        className={`w-full text-left px-3 py-2 rounded-lg text-[0.8125rem] transition-colors ${report === name ? 'bg-maroon-50 text-maroon-700 font-semibold' : 'text-gray-600 hover:bg-gray-50'}`}>
+                        {tr(name)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )
+            })}
           </div>
         </div>
 

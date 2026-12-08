@@ -16,9 +16,12 @@ export default function Timings() {
           </div>
         ))}
       </div>
-      <div className="bg-saffron-50 border border-saffron-200 rounded-xl p-4 mt-6 text-sm text-saffron-900">
-        🛕 <strong><T>Special Note:</T></strong> <T>{site?.temple?.timingsNote || 'On Thursdays and festival days, the temple remains open from 4:30 AM to 10:30 PM. Please call for special seva timings.'}</T>
-      </div>
+      {/* Only the note the site serves — the old hard-coded Thursday hours were never confirmed (2026-12-08) */}
+      {site?.temple?.timingsNote && (
+        <div className="bg-saffron-50 border border-saffron-200 rounded-xl p-4 mt-6 text-sm text-saffron-900">
+          🛕 <strong><T>Special Note:</T></strong> <T>{site.temple.timingsNote}</T>
+        </div>
+      )}
     </div>
   )
 }

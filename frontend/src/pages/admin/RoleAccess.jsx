@@ -92,7 +92,6 @@ export default function RoleAccess() {
 
   return (
     <div>
-      <div className="mb-1 text-[0.75rem] text-gray-400"><Link to="/admin/settings" className="hover:text-maroon-600"><T>Settings</T></Link> › <span className="text-gray-500">{tr('Role & Access Management')}</span></div>
       <PageTitle title={tr("Role & Access Management")} subtitle={tr("Manage roles and configure module-level permissions.")} />
 
       <KpiGrid variant="note">
