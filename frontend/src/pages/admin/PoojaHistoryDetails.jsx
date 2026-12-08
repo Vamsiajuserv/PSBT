@@ -8,6 +8,7 @@ import { PageTitle, fmtDate, fmtStamp } from '../../components/admin/ui.jsx'
 import { LoadingBlock, ErrorBlock } from '../../components/common/states.jsx'
 import { TicketShell, TF } from '../../components/admin/BookingTicket.jsx'
 import { PoojaHistoryAPI } from '../../api/client.js'
+import { PrintMobileToggle, usePrintMobile } from '../../components/admin/PrintMobile.jsx'
 import { T, tr, personName, useLang, stamp, teText, clock12 } from '../../i18n/LanguageContext.jsx'
 
 const money2 = (n) => Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -37,6 +38,7 @@ function validityRange(pl, fromDate, bookingTime) {
 const validityShort = (pl) => { const n = (pl?.plan_name || '').toLowerCase(); if (n.includes('daily')) return tr('1 Day'); if (n.includes('monthly')) return tr('1 Month'); if (n.includes('life')) return tr('Lifetime'); if (n.includes('one')) return tr('One-Time'); if (n.includes('year')) return tr('1 Year'); return pl?.frequency || tr('Selected Date') }
 
 export default function PoojaHistoryDetails() {
+  const [showMobile] = usePrintMobile()   // "Show mobile number on print" — remembered on this computer
   const { lang } = useLang()
   const { id } = useParams()
   const nav = useNavigate()
@@ -109,7 +111,7 @@ export default function PoojaHistoryDetails() {
             <TicketShell code={d.booking_code} categories={d.category}>
               <TF icon={ClipboardList} label={tr("Booking ID")} value={d.booking_code} mono />
               <TF icon={Ticket} label={tr("Ticket Number")} value={ticketNo} mono />
-              <TF icon={User} label={tr("Devotee")} value={personName(dev, lang)} sub={dev.mobile} />
+              <TF icon={User} label={tr("Devotee")} value={personName(dev, lang)} sub={showMobile ? dev.mobile : undefined} />
               <TF icon={Landmark} label={tr("Pooja")} value={d.pooja_name} />
               <TF icon={CalendarDays} label={tr("Plan")} value={`${tr(plan.plan_name || '')} ${tr(shortPooja(d.pooja_name))}`} />
               <TF icon={Tag} label={tr("Plan Type")} value={plan.plan_name} />
@@ -135,7 +137,8 @@ export default function PoojaHistoryDetails() {
         </div>
       </div>
 
-      <div className="flex flex-wrap gap-3 justify-center mt-6 no-print">
+      <div className="flex flex-wrap items-center gap-3 justify-center mt-6 no-print">
+        <PrintMobileToggle />
         <button onClick={() => window.print()} className="btn-outline"><Printer size={15} />{' '}<T>Print Ticket / Receipt</T></button>
         <button onClick={() => window.print()} className="btn-outline"><Download size={15} />{' '}<T>Download PDF</T></button>
         <button onClick={() => nav('/admin/pooja-history')} className="btn-maroon"><ArrowLeft size={15} />{' '}<T>Back to Pooja History List</T></button>

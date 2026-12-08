@@ -13,6 +13,7 @@ import { toast } from '../../components/common/Dialog.jsx'
 import { T, tr, trLocal, personName, useLang, teText, clock12 } from '../../i18n/LanguageContext.jsx'
 import { halfLabel } from '../../lib/halfSlots.js'
 import { festTicketNote } from '../../lib/festivalPlan.js'
+import { PrintMobileToggle, usePrintMobile } from '../../components/admin/PrintMobile.jsx'
 import { statusChip } from '../../lib/bookingStatus.js'
 
 const money2 = (n) => Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -33,6 +34,7 @@ function validityRange(pl, from, until) { if (until && from) { const d = Math.ro
 const bookedBy = (u) => (u === 'admin' ? { name: tr('Administrator'), sub: tr('Super Admin') } : { name: u || '—', sub: tr('Staff') })
 
 export default function BookingDetails() {
+  const [showMobile] = usePrintMobile()   // "Show mobile number on print" — remembered on this computer
   const { lang } = useLang()
   const { id } = useParams()
   const nav = useNavigate()
@@ -113,7 +115,7 @@ export default function BookingDetails() {
           <TicketShell code={d.booking_code} categories={d.category}>
             <TF icon={ClipboardList} label={tr("Booking ID")} value={d.booking_code} mono />
             <TF icon={Ticket} label={tr("Ticket Number")} value={ticketNo} mono />
-            <TF icon={User} label={tr("Devotee")} value={personName(dev, lang)} sub={dev.mobile} />
+            <TF icon={User} label={tr("Devotee")} value={personName(dev, lang)} sub={showMobile ? dev.mobile : undefined} />
             <TF icon={Landmark} label={tr("Pooja")} value={d.pooja_name} />
             <TF icon={CalendarDays} label={tr("Plan")} value={`${tr(plan.plan_name || '')} ${tr(shortPooja(d.pooja_name))}`} />
             <TF icon={Tag} label={tr("Plan Type")} value={tr(plan.plan_name)} />
@@ -132,7 +134,8 @@ export default function BookingDetails() {
         </div>
       </div>
 
-      <div className="flex flex-wrap gap-3 justify-center mt-6 no-print">
+      <div className="flex flex-wrap items-center gap-3 justify-center mt-6 no-print">
+        <PrintMobileToggle />
         <button onClick={() => window.print()} className="btn-outline"><Printer size={15} />{' '}<T>Print Ticket / Receipt</T></button>
         <button onClick={() => window.print()} className="btn-outline"><Download size={15} />{' '}<T>Download PDF</T></button>
         <button onClick={() => nav(listUrl)} className="btn-maroon"><ArrowLeft size={15} />{' '}<T>Back to Bookings List</T></button>

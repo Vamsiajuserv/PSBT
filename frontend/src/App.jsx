@@ -205,6 +205,7 @@ export default function App() {
         {/* Deity-Used Items merged into the Stock Register as the "Used" filter (2026-11-15) */}
         <Route path="stores/deity-used" element={<Navigate to="/admin/stores/register?deity_used=true" replace />} />
         <Route path="stores/open-sale" element={<Guard k="stores/open-sale"><OpenSale /></Guard>} />
+        <Route path="stores/sold" element={<Guard k="stores/sold"><OpenSale view="sold" /></Guard>} />
         <Route path="stores/item" element={<Guard k="stores/item"><ItemHistory /></Guard>} />
         <Route path="stores/item/:tag" element={<Guard k="stores/item"><ItemHistory /></Guard>} />
         <Route path="stores/item/:tag/*" element={<Guard k="stores/item"><ItemHistory /></Guard>} />

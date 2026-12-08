@@ -2,7 +2,7 @@
 // The bell owns the live stream; it publishes the unread count and each new alert here so the
 // sidebar badge and an open Alerts page update at once without their own connections.
 import { useEffect, useState } from 'react'
-import { BellRing, Coins, Package, HeartPulse, PartyPopper, Soup, BadgeIndianRupee, Landmark, Gavel, Recycle, ClipboardCheck } from 'lucide-react'
+import { BellRing, Coins, Package, HeartPulse, PartyPopper, Soup, BadgeIndianRupee, Landmark, Gavel, Recycle, ClipboardCheck, ShoppingBag } from 'lucide-react'
 import { tr, personName, getLang } from '../i18n/LanguageContext.jsx'
 
 // ── Categories (= the alert event), in the page's order ──
@@ -11,6 +11,7 @@ export const CATEGORY = {
   auction: { label: 'Auction', icon: Gavel, color: '#6d28d9' },
   other_sale: { label: 'Other Sales', icon: Recycle, color: '#4d7c0f' },
   stores_approval: { label: 'Stores approvals', icon: ClipboardCheck, color: '#0e7490' },
+  open_sale: { label: 'Open Sale', icon: ShoppingBag, color: '#be185d' },
   valuable: { label: 'Gold / Silver', icon: Coins, color: '#b45309' },
   material: { label: 'Material', icon: Package, color: '#2563eb' },
   medical: { label: 'Medical (80G)', icon: HeartPulse, color: '#0f766e' },
@@ -64,6 +65,9 @@ export function alertText(a) {
     }
     case 'stores_approval':
       return storesText(p, join)
+    case 'open_sale':     // the Committee put pieces on Open Sale → Counter Staff (2026-12-08)
+      return { title: tr('Pieces put on Open Sale'), body: join(`${p.n} ${tr('piece(s)')}`, p.item && tr(p.item), p.tags, `₹${p.price} ${tr('each')}`, p.by && `${tr('Price set by')} ${p.by}`),
+        action: tr('Sell them from Open Sale') }
     case 'donation_big':
       return { title: tr('Big donation'), body: join(who, fund, `₹${p.amount}`), action: tr('Consider thanking the donor') }
     default:
@@ -140,7 +144,13 @@ function storesText(p, join) {
         action: join(p.what, tr('Open Write-offs & Approvals and approve or reject it')) }
     case 'count':
       return { title: tr('Stock count shortage waiting for approval'), body: join(head, p.by && `${tr('Counted by')} ${p.by}`),
-        action: tr('Open Consumable Stock Management and approve or reject it') }
+        action: tr('Open Write-offs & Approvals and approve or reject it') }
+    case 'manual':
+      return { title: tr('Stock entry waiting for verification'), body: join(head, p.what && tr(p.what), p.by && `${tr('Entered by')} ${p.by}`),
+        action: join(p.reason && `${tr('Reason')}: ${p.reason}`, tr('Open Manual Entries and verify or reject it')) }
+    case 'shortage':
+      return { title: tr('Fewer items arrived at the store'), body: join(head, p.what, p.by && `${tr('Received by')} ${p.by}`),
+        action: join(p.reason && `${tr('Reason')}: ${tr(p.reason)}`, tr('Open Receive & Tag → Shortages; close it once checked')) }
     case 'rejected':
       return { title: tr('Stores request rejected by the committee'), body: join(head, p.what && tr(p.what), p.by && `${tr('Rejected by')} ${p.by}`),
         action: join(p.reason && `${tr('Reason')}: ${p.reason}`) }

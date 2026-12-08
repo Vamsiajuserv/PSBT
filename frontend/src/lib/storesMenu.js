@@ -7,7 +7,7 @@
 // Each tab keeps its own route, so links, bookmarks and access rules are unchanged; the menu
 // line opens the first tab the user may see and is highlighted on any of them.
 import {
-  LayoutDashboard, Boxes, Tag, FilePlus2, Store, ClipboardCheck, History, MapPin,
+  LayoutDashboard, Boxes, Tag, FilePlus2, Store, ClipboardCheck, MapPin,
   CalendarCheck, ArrowRightLeft, FileBarChart,
 } from 'lucide-react'
 import { canAccessKey, keyOf } from '../auth/access.js'
@@ -21,7 +21,8 @@ export const STORES_TABS = {
   ],
   sales: [
     ['/admin/stores/unsold', 'Unsold Items'],
-    ['/admin/stores/open-sale', 'Open Sale'],
+    ['/admin/stores/open-sale', 'On Sale'],   // Open Sale split in two (client, 2026-12-07)
+    ['/admin/stores/sold', 'Sold'],
   ],
   reports: [
     ['/admin/stores/report', 'Stock Report'],
@@ -35,7 +36,8 @@ export const STORES_SECTIONS = [
     { to: '/admin/stores/manual', label: 'Purchased Items', icon: FilePlus2 },
   ] },
   { heading: 'In the Store', items: [
-    { tabs: 'stock', label: 'Stock Register', icon: Boxes },
+    // `also`: an item's history (Item Tracker) counts as the Stock Register in the menu
+    { tabs: 'stock', label: 'Stock Register', icon: Boxes, also: ['/admin/stores/item'] },
     { to: '/admin/stores/issue', label: 'Items Lent Out', icon: ArrowRightLeft },
   ] },
   { heading: 'Sales', items: [
@@ -43,7 +45,8 @@ export const STORES_SECTIONS = [
   ] },
   { heading: 'Reports', items: [
     { tabs: 'reports', label: 'Stock Reports', icon: FileBarChart },
-    { to: '/admin/stores/item', label: 'Item Tracker', icon: History },
+    // Item Tracker left the menu (client, 2026-12-07): open it from the "Track item" box on the
+    // Stock Register's Tagged Items tab, or by clicking any item ID
   ] },
   { heading: 'Setup', items: [
     { to: '/admin/stores/locations', label: 'Store Locations', icon: MapPin },
@@ -77,4 +80,4 @@ export function storesSectionsFor(user) {
 // Is this menu entry the current page? (a tab entry: any of its tabs; deep links like
 // /admin/stores/item/PAN-00042 count for their screen)
 export const entryActive = (entry, pathname) =>
-  entry.match.some((to) => pathname === to || pathname.startsWith(to + '/'))
+  [...entry.match, ...(entry.also || [])].some((to) => pathname === to || pathname.startsWith(to + '/'))

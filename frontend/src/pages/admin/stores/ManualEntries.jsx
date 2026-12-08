@@ -48,6 +48,11 @@ export default function ManualEntries() {
   const [drawer, setDrawer] = useState(null)
   const [saving, setSaving] = useState(false)
   const [tagging, setTagging] = useState(null)
+  // ?new=1 (Stock Register's "Manual Stock Entry") opens the form at once (2026-12-07)
+  const [, setParams] = useSearchParams()
+  useEffect(() => {
+    if (params.get('new') === '1' && canWrite) { setDrawer(empty()); setParams((p) => { p.delete('new'); return p }, { replace: true }) }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const load = useCallback(() => {
     setLoading(true); setLoadErr('')
@@ -77,7 +82,7 @@ export default function ManualEntries() {
         ...(bought ? { shop_name: drawer.shop_name.trim() || null, bill_no: drawer.bill_no.trim() || null,
           bill_date: drawer.bill_no.trim() ? drawer.bill_date || null : null, bill_amount: drawer.bill_amount !== '' ? Number(drawer.bill_amount) : null } : {}),
       })
-      toast(m.status === 'Verified' ? `${m.code}: ${isQty ? tr('added to Consumables Stock.') : tr('saved — now give each piece its ID.')}`
+      toast(m.status === 'Verified' ? `${m.code}: ${isQty ? tr('added to Consumables.') : tr('saved — now give each piece its ID.')}`
         : `${m.code} ${tr('sent to the committee for verification.')}`)
       if (m.status === 'Verified' && !isQty) setTagging({ type: 'Manual', id: m.id })
       setDrawer(null); load()
@@ -146,13 +151,15 @@ export default function ManualEntries() {
                   <td className="px-4 py-3 text-gray-700 max-w-[18rem]">{tr(m.reason)}</td>
                   <td className="px-4 py-3"><Pill tone={STATUS_TONE[m.status]}>{tr(m.status)}</Pill>
                     {m.verified_by && <div className="text-[0.6875rem] text-gray-500 mt-1">{staffName(m.verified_by)}</div>}
-                    {m.rejection_reason && <div className="text-[0.6875rem] text-red-600 mt-1">{tr(m.rejection_reason)}</div>}</td>
+                    {m.rejection_reason && <div className="text-[0.6875rem] text-red-600 mt-1">{tr(m.rejection_reason)}</div>}
+                    {m.tagging && <div className={`text-[0.6875rem] mt-1 ${m.tagging.complete ? 'text-emerald-700' : 'text-amber-700'}`}>
+                      {m.tagging.complete ? `✓ ${tr('All tagged')}` : `${tr('Tagged')} ${m.tagging.done} / ${m.tagging.needed}`}</div>}</td>
                   <td className="px-4 py-3"><div className="flex gap-1.5 flex-nowrap">
                     {isCommittee && m.status === 'Pending Verification' && m.created_by !== user?.username && (<>
                       <button onClick={() => verify(m)} title={tr('Verify')} aria-label={tr('Verify')} className="w-8 h-8 grid place-items-center rounded-lg border border-emerald-200 text-emerald-700 hover:bg-emerald-50"><CheckCircle2 size={15} /></button>
                       <button onClick={() => reject(m)} title={tr('Reject')} aria-label={tr('Reject')} className="w-8 h-8 grid place-items-center rounded-lg border border-red-200 text-red-600 hover:bg-red-50"><XCircle size={15} /></button>
                     </>)}
-                    {canWrite && m.status === 'Verified' && trackingOf(m.category_id) === 'Tagged' && <button onClick={() => setTagging({ type: 'Manual', id: m.id })} title={tr('Tag items')} aria-label={tr('Tag items')} className="w-8 h-8 grid place-items-center rounded-lg border border-maroon-200 text-maroon-700 hover:bg-maroon-50"><Tag size={15} /></button>}
+                    {canWrite && m.status === 'Verified' && trackingOf(m.category_id) === 'Tagged' && !m.tagging?.complete && <button onClick={() => setTagging({ type: 'Manual', id: m.id })} title={tr('Tag items')} aria-label={tr('Tag items')} className="w-8 h-8 grid place-items-center rounded-lg border border-maroon-200 text-maroon-700 hover:bg-maroon-50"><Tag size={15} /></button>}
                   </div></td>
                 </tr>
               ))}
@@ -172,7 +179,10 @@ export default function ManualEntries() {
           <form onSubmit={save} className="relative w-full max-w-md bg-white h-full overflow-y-auto shadow-2xl flex flex-col">
             <div className="px-6 py-5 border-b border-gray-100 flex items-start justify-between">
               <div><h3 className="font-serif text-xl font-bold text-maroon-800"><T>Manual Stock Entry</T></h3>
-                <p className="text-[0.8125rem] text-gray-500 mt-0.5"><T>For items with no donation receipt. A committee member verifies it before it counts.</T></p></div>
+                {/* bought with a bill no. counts at once — only the rest waits for the committee (2026-12-07) */}
+                <p className="text-[0.8125rem] text-gray-500 mt-0.5">{drawer.source === BOUGHT && drawer.bill_no.trim()
+                  ? tr('For items with no donation receipt. With a bill no. it counts at once — the bill is the proof.')
+                  : tr('For items with no donation receipt. A committee member verifies it before it counts.')}</p></div>
               <button type="button" onClick={() => setDrawer(null)} className="text-gray-400 hover:text-maroon-700" aria-label={tr('Close')}><X size={20} /></button>
             </div>
             <div className="px-6 py-5 space-y-4 flex-1">

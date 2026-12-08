@@ -156,6 +156,8 @@ def move_to_open_sale(body: MoveIn, request: Request, db: Session = Depends(get_
     db.commit()
     log_action(db, username=user.username, action="UPDATE", entity="StockItem",
                detail=f"Open Sale at {_inr(body.price)}: {', '.join(sorted(i.tag_id for i in items))[:200]}", ip=client_ip(request))
+    from ..staff_alerts import open_sale_alert
+    open_sale_alert(db, items, body.price, actor=user)     # Counter Staff sell them (2026-12-08)
     codes = donation_codes(db, items)
     return {"items": [_item_dict(i, names, codes) for i in items]}
 

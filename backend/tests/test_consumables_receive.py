@@ -178,3 +178,70 @@ class ConsumablesReceived(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ConsumableHistory(unittest.TestCase):
+    """History tab (client picked design 1, 2026-12-08): every consumable's ins and outs in one list, newest
+    first, filtered by item, what happened, location, dates and search, with totals for the filtered view."""
+    tearDown, status = ConsumablesReceived.tearDown, ConsumablesReceived.status
+    donate, receive, use, move = (ConsumablesReceived.donate, ConsumablesReceived.receive, ConsumablesReceived.use,
+                                  ConsumablesReceived.move)
+    setUp_base, setUp_received = tc.Consumables.setUp, ConsumablesReceived.setUp
+
+    def setUp(self):
+        self.setUp_received()
+        self.db.add(DonationCategory(id=3, code="C3", name="Rice", type="Material", unit="Kg", tracking="Quantity"))
+        self.db.commit()
+        d = self.donate(10)
+        self.receive(d, 10)                                            # Oil +10 L into the Oil Room
+        self.donate(5, rno="R-WAIT")                                   # 5 L still waiting at the store
+        self.use(2, loc=1)
+        self.move(3, 1, 2)
+        bad = self.use(1, loc=1)
+        c.cancel_use(bad["id"], s.ReasonIn(reason="Entered twice"), self.req, self.db, OFFICER)
+
+    def h(self, **kw):
+        return c.history(db=self.db, user=login("counter1", "Counter Staff"), **kw)
+
+    def test_everything_newest_first_with_totals(self):
+        out = self.h()
+        self.assertEqual(out["total"], 6)                              # R-1, R-NEW, R-WAIT, use, move, cancelled use
+        self.assertEqual(out["items"][-1]["ref"], "R-1")               # oldest last
+        self.assertEqual({e["what"] for e in out["items"]}, {"Donated", "Waiting", "Used", "Moved"})
+        self.assertEqual([(t["item"], t["in"], t["used"], t["waiting"]) for t in out["totals"]], [("Oil", 30.0, 2.0, 5.0)])
+        self.assertTrue(all(e["item"] == "Oil" and e["unit"] == "Liters" for e in out["items"]))
+
+    def test_filters(self):
+        refs = lambda **kw: sorted(e["ref"] for e in self.h(**kw)["items"])
+        self.assertEqual(refs(what="Waiting"), ["R-WAIT"])
+        self.assertEqual(refs(what="Donated"), ["R-1", "R-NEW"])
+        self.assertEqual(len(refs(what="Used")), 2)                    # the cancelled one is listed …
+        used = self.h(what="Used")
+        self.assertEqual(used["totals"][0]["used"], 2.0)               # … but not counted
+        self.assertEqual(refs(what="Moved"), ["MOV-0001"])
+        self.assertEqual(refs(location_id=2), ["MOV-0001"])            # moved into the Kitchen
+        self.assertEqual(len(refs(location_id=1)), 4)                  # received, used, cancelled, moved out
+        self.assertEqual(refs(q="ramesh"), ["R-NEW", "R-WAIT"])
+        self.assertEqual(refs(category_id=3), [])
+        self.assertEqual(self.h(category_id=3)["totals"], [])
+        self.assertEqual(refs(date_from=TODAY + timedelta(days=1)), [])
+        self.assertEqual(refs(date_to=TODAY - timedelta(days=1)), ["R-1"])
+        page = self.h(page=2, size=4)
+        self.assertEqual((page["total"], len(page["items"])), (6, 2))
+
+    def test_bad_filters_are_refused(self):
+        self.status(422, lambda: self.h(what="Stolen"))
+        self.status(404, lambda: self.h(location_id=99))
+        self.status(422, lambda: self.h(category_id=999))
+        self.status(422, lambda: self.h(category_id=2))               # a tagged item has no history here
+
+    def test_every_stores_reader_may_see_it(self):
+        rt = next(x for x in c.router.routes if x.path == "/api/stores/consumables/history")
+        dep = next(d for d in rt.dependant.dependencies if d.name == "user").call
+        from types import SimpleNamespace
+        from fastapi import HTTPException
+        for role in ("Counter Staff", "Stores Officer", "Committee", "Administrator"):
+            u = SimpleNamespace(username="x", name="X", role=role, modules="Stores")
+            self.assertIs(dep(u), u)
+        with self.assertRaises(HTTPException):                         # no Stores module
+            dep(SimpleNamespace(username="p", name="P", role="Poojari", modules="Bookings"))

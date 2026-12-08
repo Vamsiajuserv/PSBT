@@ -392,6 +392,7 @@ export const StoresAPI = {
   recordCheck: (b) => api.post('/stores/checks', b),
   checks: (params = {}) => api.get('/stores/checks' + qs(params)),
   ledger: (cid) => api.get(`/stores/consumables/${cid}/ledger`),
+  consumableHistory: (params = {}) => api.get('/stores/consumables/history' + qs(params)),
   recordUse: (b) => api.post('/stores/consumables/use', b),
   moveConsumable: (b) => api.post('/stores/consumables/move', b),
   useSlip: (id) => api.get(`/stores/consumables/use/${id}`),

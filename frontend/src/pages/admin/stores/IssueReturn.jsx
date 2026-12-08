@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Send, AlertTriangle, PackageMinus, Undo2, Plus, Search, Receipt as ReceiptIcon } from 'lucide-react'
-import { PageTitle, StatTile, KpiGrid, fmtDate, fmtStamp, num } from '../../../components/admin/ui.jsx'
+import { Send, AlertTriangle, PackageMinus, Undo2, Plus, Search, RotateCcw, Receipt as ReceiptIcon } from 'lucide-react'
+import { PageTitle, StatTile, KpiGrid, Pager, fmtDate, fmtStamp, num } from '../../../components/admin/ui.jsx'
 import { StoresAPI, getErrorMessage } from '../../../api/client.js'
 import { useAuth } from '../../../auth/AuthContext.jsx'
 import { TableStates } from '../../../components/common/states.jsx'
@@ -9,6 +9,7 @@ import { T, tr, gramUnit } from '../../../i18n/LanguageContext.jsx'
 import { itemPath, canIssueStock, staffName, useStoresMeta, itemsText } from './shared.jsx'
 import { IssueDrawer, PieceIssueSlip, ReturnDialog, SlipStatus } from './issue.jsx'
 
+const SIZE = 25
 const qty = (n) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 })
 
 // Items Lent Out (was "Issue & Return", renamed 2026-12-07): pieces lent out of the store (abhishekam, alankaram, festivals…)
@@ -18,7 +19,10 @@ export default function IssueReturn() {
   const { user } = useAuth()
   const canIssue = canIssueStock(user)
   const { activeLocations } = useStoresMeta()
-  const [tab, setTab] = useState('out')
+  // ?tab=overdue (the Overview's "N overdue") opens the overdue slips (2026-12-07)
+  const [tab, setTab] = useState(() => { const t = new URLSearchParams(window.location.search).get('tab'); return ['out', 'overdue', 'history'].includes(t) ? t : 'out' })
+  const [page, setPage] = useState(1)
+  const [total, setTotal] = useState(0)
   const [q, setQ] = useState('')
   const [applied, setApplied] = useState('')
   const [rows, setRows] = useState([])
@@ -31,15 +35,17 @@ export default function IssueReturn() {
 
   const load = useCallback(() => {
     setLoading(true); setLoadErr('')
-    Promise.all([StoresAPI.issueSlips({ tab, q: applied }), StoresAPI.issueSummary()])
-      .then(([d, s]) => { setRows(d.items || []); setSum(s) })
-      .catch((ex) => { setRows([]); setLoadErr(tr(getErrorMessage(ex, 'Could not load the issue register.'))) })
+    Promise.all([StoresAPI.issueSlips({ tab, q: applied, page, size: SIZE }), StoresAPI.issueSummary()])
+      .then(([d, s]) => { setRows(d.items || []); setTotal(d.total ?? (d.items || []).length); setSum(s) })
+      .catch((ex) => { setRows([]); setTotal(0); setLoadErr(tr(getErrorMessage(ex, 'Could not load the issue register.'))) })
       .finally(() => setLoading(false))
-  }, [tab, applied])
+  }, [tab, applied, page])
+  const showTab = (k) => { setTab(k); setPage(1) }
+  const search = (v) => { setQ(v); setApplied(v); setPage(1) }
   useEffect(() => { load() }, [load])
 
   const tabBtn = (k, label) => (
-    <button onClick={() => setTab(k)} className={`px-4 py-2 rounded-lg text-[0.8125rem] font-semibold ${tab === k ? 'bg-maroon-700 text-cream' : 'text-gray-600 hover:bg-gray-100'}`}>{tr(label)}</button>
+    <button onClick={() => showTab(k)} className={`px-4 py-2 rounded-lg text-[0.8125rem] font-semibold ${tab === k ? 'bg-maroon-700 text-cream' : 'text-gray-600 hover:bg-gray-100'}`}>{tr(label)}</button>
   )
 
   return (
@@ -48,18 +54,21 @@ export default function IssueReturn() {
         actions={canIssue && <button onClick={() => setIssuing(true)} className="btn-maroon !py-2.5"><Plus size={16} />{' '}<T>Issue items</T></button>} />
 
       <KpiGrid>
-        <StatTile icon={PackageMinus} color="#8a1c1c" bg="bg-maroon-50" title={tr('Out now')} value={sum ? `${num(sum.out_now)} ${tr('item(s)')}` : '—'} sub={tr('Issued, not yet back')} />
-        <StatTile icon={AlertTriangle} color="#dc2626" bg="bg-red-50" title={tr('Overdue')} value={sum ? num(sum.overdue) : '—'} sub={tr('Past the return date')} />
+        <StatTile icon={PackageMinus} color="#8a1c1c" bg="bg-maroon-50" title={tr('Out now')} value={sum ? `${num(sum.out_now)} ${tr('item(s)')}` : '—'} sub={tr('Issued, not yet back')} onClick={() => showTab('out')} />
+        <StatTile icon={AlertTriangle} color="#dc2626" bg="bg-red-50" title={tr('Overdue')} value={sum ? num(sum.overdue) : '—'} sub={tr('Past the return date')} onClick={() => showTab('overdue')} />
         <StatTile icon={Send} color="#2563eb" bg="bg-blue-50" title={tr('Issued today')} value={sum ? num(sum.issued_today) : '—'} sub={tr('Items')} />
         <StatTile icon={Undo2} color="#059669" bg="bg-emerald-50" title={tr('Returned today')} value={sum ? num(sum.returned_today) : '—'} sub={tr('Items')} />
       </KpiGrid>
 
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
         <div className="px-5 py-4 flex flex-wrap items-center gap-3 border-b border-gray-100">
-          <div className="flex gap-1">{tabBtn('out', 'Out now')}{tabBtn('history', 'History')}</div>
-          <div className="relative ml-auto w-full sm:w-80"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-            <input className="input !pl-9" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && setApplied(q)}
-              placeholder={tr('ISS-0004, SLV-00002, name… (Enter)')} /></div>
+          <div className="flex gap-1">{tabBtn('out', 'Out now')}{tabBtn('overdue', 'Overdue')}{tabBtn('history', 'History')}</div>
+          <form onSubmit={(e) => { e.preventDefault(); search(q) }} className="ml-auto flex w-full sm:w-auto items-center gap-2">
+            <div className="relative flex-1 sm:w-72"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+              <input className="input !pl-9" value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr('ISS-0004, SLV-00002, name…')} /></div>
+            <button className="btn-maroon !py-2.5 shrink-0"><Search size={14} />{' '}<T>Search</T></button>
+            {applied && <button type="button" onClick={() => search('')} className="btn-outline !py-2.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>}
+          </form>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
@@ -89,9 +98,12 @@ export default function IssueReturn() {
                   </div></td>
                 </tr>))}
               {rows.length === 0 && <TableStates colSpan={8} loading={loading} error={loadErr} onRetry={load}
-                empty={tab === 'out' ? tr('Nothing is out on issue.') : tr('No issue slips yet.')} />}
+                empty={applied ? tr('No slips match this search.') : tab === 'out' ? tr('Nothing is out on issue.') : tab === 'overdue' ? tr('Nothing is overdue.') : tr('No issue slips yet.')} />}
             </tbody>
           </table>
+        </div>
+        <div className="px-5 py-3.5 border-t border-gray-100 flex items-center justify-between">
+          <Pager page={page} size={SIZE} total={total} onPage={setPage} unit={tr('slips')} />
         </div>
       </div>
 

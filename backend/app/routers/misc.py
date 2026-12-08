@@ -975,7 +975,13 @@ def record_result(aid: int, body: AuctionResultIn, request: Request,
             au.devotee_id = body.devotee_id
         if body.status == "Completed":
             _check_sold(au)
-            au.winner_mobile, did = _winner_mobile(db, au.winner, body.winner_mobile or au.winner_mobile)
+            # a Committee member sees the number masked (app/privacy.py): sent back as is, it stands for
+            # the one already saved or the picked devotee's — never stored masked
+            from ..models import Devotee
+            from ..privacy import unmask
+            picked = db.get(Devotee, au.devotee_id) if au.devotee_id else None
+            mobile = unmask(body.winner_mobile, au.winner_mobile, picked.mobile if picked else None, who=au.winner)
+            au.winner_mobile, did = _winner_mobile(db, au.winner, mobile or au.winner_mobile)
             au.devotee_id = au.devotee_id or did
             summary = f"Sold to {au.winner} for {_inr(au.current_amount)} ({au.bids or 0} bids)"
         else:

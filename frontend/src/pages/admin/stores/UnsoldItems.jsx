@@ -73,7 +73,8 @@ export default function UnsoldItems() {
   return (
     <div>
       <StoresTabs group="sales" />
-      <PageTitle title={tr('Unsold Items')} subtitle={tr('Pieces that came back unsold from an auction and are back in store. Tick them and re-auction in one step.')}
+      <PageTitle title={tr('Unsold Items')} subtitle={canPick ? tr('Pieces that came back unsold from an auction and are back in store. Tick them and re-auction in one step.')
+        : tr('Pieces that came back unsold from an auction and are back in store.')}
         actions={<span className="inline-flex flex-wrap gap-2">
           {isCommitteeUser(user) && <button disabled={!chosen.length} onClick={toOpenSale} className="btn-outline !py-2.5 disabled:opacity-50">
             <ShoppingBag size={16} />{' '}{tr('Move to Open Sale')} ({chosen.length})</button>}
@@ -90,7 +91,7 @@ export default function UnsoldItems() {
           <div className="flex-1 min-w-[12rem] max-w-md"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Search ID, item or donor</T></label>
             <div className="relative"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
               <input className="input !pl-9" value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr('PAN-00012, silk, AUC-…')} /></div></div>
-          <div className="text-[0.8125rem] text-gray-600">{view.length !== rows.length ? `${view.length} / ` : ''}{rows.reduce((n, r) => n + (r.pieces || 1), 0)} {tr('unsold pieces in store')}</div>
+          <div className="text-[0.8125rem] text-gray-600">{/* pieces over pieces — a bundle row counts all its pieces (2026-12-07) */}{view.length !== rows.length ? `${view.reduce((n, r) => n + (r.pieces || 1), 0)} / ` : ''}{rows.reduce((n, r) => n + (r.pieces || 1), 0)} {tr('unsold pieces in store')}</div>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">

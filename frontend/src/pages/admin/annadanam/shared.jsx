@@ -23,6 +23,7 @@ import usePickList from '../../../hooks/usePickList.js'
 import { Select, DateField, DateTimeField, Combobox } from '../../../components/common/Field.jsx'
 import { T, tr, clock12, personName, useLang, getLang, stamp } from '../../../i18n/LanguageContext.jsx'
 import { useFilterParams } from '../../../hooks/useUrlState.js'
+import { PrintMobileToggle, usePrintMobile } from '../../../components/admin/PrintMobile.jsx'
 import { useTemple } from '../../../lib/SiteContext.jsx'
 
 export const RATE = 50
@@ -49,7 +50,7 @@ const emptyForm = (rate = RATE) => ({ devotee: null, persons: 1, rate, occasionC
 // Print Annadanam receipt in new window — in the screen's language, with the
 // temple's name and address from Admin → Settings (same source as <Receipt>).
 const escapeHtml = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
-export function printAnnadanamReceipt(doc, temple) {
+export function printAnnadanamReceipt(doc, temple, showMobile = false) {
   const te = getLang() === 'te'
   const L = (s) => escapeHtml(te ? tr(s) : s)
   const fmtDateLocal = (d) => d ? stamp(new Date(d).toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' })) : ''
@@ -102,7 +103,7 @@ export function printAnnadanamReceipt(doc, temple) {
       </div>
       <div class="details">
         <div class="detail-row"><span>${L('Devotee')}</span><span>${escapeHtml(donor || '—')}</span></div>
-        <div class="detail-row"><span>${L('Mobile')}</span><span>${escapeHtml(doc.mobile || '—')}</span></div>
+        ${showMobile && doc.mobile ? `<div class="detail-row"><span>${L('Mobile')}</span><span>${escapeHtml(doc.mobile)}</span></div>` : ''}
         <div class="detail-row"><span>${L('No. of Persons')}</span><span>${escapeHtml(doc.plates || 1)}</span></div>
         <div class="detail-row"><span>${L('Rate')}</span><span>₹${Number(doc.rate || 50).toLocaleString('en-IN')} ${te ? escapeHtml(tr('per person')) : '/ person'}</span></div>
         <div class="detail-row"><span>${L('Payment Mode')}</span><span>${L(modeText)}</span></div>
@@ -143,6 +144,7 @@ export function canWriteAnnadanam(user) {
 
 // On-screen annadanam receipt with a Print button.
 export function AnnadanamReceiptModal({ doc, onClose }) {
+  const [showMobile] = usePrintMobile()   // "Show mobile number on print" — remembered on this computer
   const temple = useTemple()
   if (!doc) return null
   return (
@@ -152,7 +154,7 @@ export function AnnadanamReceiptModal({ doc, onClose }) {
           <Receipt title={tr("Annadanam Receipt")} titleTe="అన్నదానం రసీదు" no={doc.code} subNo={fmtDate(doc.paid_at || doc.created_at)} subNoLabel="Date" amount={doc.amount}
             rows={[
               { en: 'Devotee', value: doc.donor, valueTe: personName({ name: doc.donor }, 'te') },
-              { en: 'Mobile', value: doc.mobile || '—' },
+              ...(showMobile && doc.mobile ? [{ en: 'Mobile', value: doc.mobile }] : []),
               { en: 'No. of Persons', value: doc.plates },
               { en: 'Rate', value: `₹${num(doc.rate || RATE)} / ${tr('person')}` },
               { en: 'Payment Mode', value: modeLabel(doc.mode) },
@@ -161,7 +163,8 @@ export function AnnadanamReceiptModal({ doc, onClose }) {
             footerNote={toWords(doc.amount)} />
         </div>
         <div className="flex gap-2 justify-center px-4 py-4 border-t border-gray-100 bg-gray-50 rounded-b-xl">
-          <button onClick={() => printAnnadanamReceipt(doc, temple)} className="btn-maroon"><Printer size={15} />{' '}<T>Print Receipt</T></button>
+          <PrintMobileToggle />
+          <button onClick={() => printAnnadanamReceipt(doc, temple, showMobile)} className="btn-maroon"><Printer size={15} />{' '}<T>Print Receipt</T></button>
           <button onClick={onClose} className="btn-outline"><T>Close</T></button>
         </div>
       </div>
@@ -360,6 +363,7 @@ export function AnnadanamForm({ onSaved, onCancel }) {
 // The annadanam register: stat tiles, filters, export and the paginated list with
 // view / print receipt. Remount it (change its key) to reload after a new record.
 export function AnnadanamRegister() {
+  const [showMobile] = usePrintMobile()   // "Show mobile number on print" — remembered on this computer
   const { lang } = useLang()
   const temple = useTemple()
   const { user } = useAuth()
@@ -564,7 +568,7 @@ export function AnnadanamRegister() {
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2">
                       <button onClick={() => setPrintDoc(a)} title={tr("View receipt on screen")} aria-label={tr("View receipt on screen")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-800 hover:text-maroon-700 hover:border-maroon-300"><Eye size={15} /></button>
-                      <button onClick={() => printAnnadanamReceipt(a, temple)} title={tr("Print receipt directly")} aria-label={tr("Print receipt directly")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-800 hover:text-maroon-700 hover:border-maroon-300"><Printer size={15} /></button>
+                      <button onClick={() => printAnnadanamReceipt(a, temple, showMobile)} title={tr("Print receipt directly")} aria-label={tr("Print receipt directly")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-800 hover:text-maroon-700 hover:border-maroon-300"><Printer size={15} /></button>
                       {isAdminRole(user) && <button onClick={() => voidOne(a)} title={tr("Void receipt")} aria-label={tr("Void receipt")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-800 hover:text-red-700 hover:border-red-300"><Ban size={15} /></button>}
                     </div>
                   </td>

@@ -20,6 +20,7 @@ import { confirmDialog, promptDialog, toast } from '../../components/common/Dial
 import { T, tr, clock12, personName, useLang, staffName, auditDetail } from '../../i18n/LanguageContext.jsx'
 import { sanitizeName } from '../../lib/validation.js'
 import { useFilterParams } from '../../hooks/useUrlState.js'
+import { MOBILE_OK } from '../../components/admin/BuyerField.jsx'
 
 const STATUS_TONE = { Scheduled: 'blue', 'In Progress': 'amber', Completed: 'green', Unsold: 'orange', Void: 'gray' }
 // "Completed" is stored for a sold auction (reports and daily closing count it); shown as "Sold".
@@ -344,7 +345,7 @@ export default function Auction() {
       toast(tr('Cannot record results for future auctions. Please wait until the auction date.'), 'error')
       return
     }
-    if (m.outcome === 'Completed' && !/^[6-9]\d{9}$/.test(m.mobile || '')) {
+    if (m.outcome === 'Completed' && !MOBILE_OK.test(m.mobile || '')) {   // a masked number left as it is passes
       toast(tr("Enter the winner's 10-digit mobile number."), 'error')
       return
     }
@@ -1013,7 +1014,7 @@ export default function Auction() {
                     <input required={m.outcome === 'Completed'} className="input" value={m.winner} onChange={(e) => set({ winner: sanitizeName(e.target.value) })} placeholder={tr("Enter Winner / Highest Bidder Name")} /></div>
                   {m.outcome === 'Completed' && (
                     <div><label className="label"><T>Winner's Mobile *</T></label>
-                      <input required inputMode="numeric" maxLength={10} pattern="\d{10}" className="input" value={m.mobile} onChange={(e) => set({ mobile: e.target.value.replace(/\D/g, '') })} placeholder={tr('10-digit mobile')} />
+                      <input required inputMode="numeric" maxLength={10} pattern="(\d{10}|•{6}\d{4})" className="input" value={m.mobile} onChange={(e) => set({ mobile: e.target.value.replace(/\D/g, '') })} placeholder={tr('10-digit mobile')} />
                       <div className="text-[0.6875rem] text-gray-500 mt-1"><T>To contact the winner for payment; the devotee is linked on this number.</T></div></div>
                   )}
                 </>)}

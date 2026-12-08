@@ -92,13 +92,95 @@ class StoresAlerts(unittest.TestCase):
         a = self.alerts("c2")
         self.assertEqual(len(a), 1)
         self.assertEqual((a[0]["params"]["stage"], a[0]["params"]["code"], a[0]["params"]["qty"], a[0]["link"]),
-                         ("count", out["code"], "2", "/admin/stores/consumables"))
+                         ("count", out["code"], "2", "/admin/stores/missing"))   # approved with the rest (2026-12-07)
         c.approve_shortage(out["id"], self.req, self.db, self.u["c2"])
         self.assertEqual((self.unread("c1"), self.unread("c2")), ([], []))
+
+    def test_rejected_count_sends_the_officer_back_to_consumables(self):
+        out = c.count_stock(2, c.CountIn(counted=Decimal("18")), self.req, self.db, self.u["store1"])
+        c.reject_shortage(out["id"], c.ReasonIn(reason="Recount the cans"), self.req, self.db, self.u["c2"])
+        for who in ("store1", "admin"):
+            a = self.alerts(who)
+            self.assertEqual((a[0]["params"]["stage"], a[0]["link"]), ("rejected", "/admin/stores/consumables"))
+        self.assertEqual(self.unread("c1"), [])
 
     def test_matching_count_and_extra_stock_alert_nobody_here(self):
         c.count_stock(2, c.CountIn(counted=Decimal("20")), self.req, self.db, self.u["store1"])
         self.assertEqual(self.alerts("c1"), [])
+
+
+class MoreStoresAlerts(unittest.TestCase):
+    """2026-12-08 (user: "do A, B, C alerts"): (A) a stock entry with no bill waits for the Committee,
+    (B) pieces put on Open Sale tell the Counter Staff, (C) fewer arrived at the store tells the
+    Committee + Administrator until the rest arrives or a member closes it."""
+    setUp, tearDown, alerts, unread = StoresAlerts.setUp, StoresAlerts.tearDown, StoresAlerts.alerts, StoresAlerts.unread
+
+    def manual(self, **kw):
+        body = dict(category_id=1, quantity=Decimal("2"), source="Old stock in store", reason="Found in the back room",
+                    location_id=1)
+        body.update(kw)
+        return r.create_manual(r.ManualIn(**body), self.req, self.db, self.u["store1"])
+
+    def test_a_stock_entry_without_a_bill_asks_the_committee(self):
+        m = self.manual()
+        for who in ("c1", "c2"):
+            a = self.alerts(who)
+            self.assertEqual((a[0]["params"]["stage"], a[0]["params"]["code"], a[0]["link"]), ("manual", m["code"], "/admin/stores/manual"))
+        self.assertEqual((self.alerts("store1"), self.alerts("counter1")), ([], []))
+        r.verify_manual(m["id"], self.req, self.db, self.u["c1"])
+        self.assertEqual((self.unread("c1"), self.unread("c2")), ([], []))       # one member's decision clears it
+
+    def test_a_rejected_stock_entry_goes_back_to_the_officer(self):
+        m = self.manual()
+        r.reject_manual(m["id"], r.ReasonIn(reason="No such stock in the room"), self.req, self.db, self.u["c2"])
+        for who in ("store1", "admin"):
+            a = self.alerts(who)[0]
+            self.assertEqual((a["params"]["stage"], a["params"]["reason"], a["link"]),
+                             ("rejected", "No such stock in the room", "/admin/stores/manual"))
+        self.assertEqual(self.unread("c1"), [])
+
+    def test_a_bought_entry_with_a_bill_alerts_nobody(self):
+        self.manual(source=r.BOUGHT_SOURCE, shop_name="Lakshmi Traders", bill_no="B-1", reason=None)
+        self.assertEqual([self.alerts(u) for u in ("c1", "admin", "store1")], [[], [], []])
+
+    def test_open_sale_tells_the_counter(self):
+        from app.routers import open_sale as osr
+        self.db.get(StockItem, 2).unsold_count = 1
+        self.db.commit()
+        osr.move_to_open_sale(osr.MoveIn(piece_ids=[2], price=Decimal("750")), self.req, self.db, self.u["c1"])
+        a = [x for x in sa.fetch(self.db, self.u["counter1"]) if x["event"] == "open_sale"]
+        self.assertEqual(len(a), 1)
+        self.assertEqual((a[0]["params"]["n"], a[0]["params"]["tags"], a[0]["params"]["price"], a[0]["link"]),
+                         (1, "SLV-00002", "750", "/admin/stores/open-sale"))
+        for who in ("store1", "c2", "acc"):
+            self.assertEqual([x for x in sa.fetch(self.db, self.u[who]) if x["event"] == "open_sale"], [])
+
+    def short_receipt(self):
+        from app.routers import stores_receive as srv
+        last = self.db.query(Donation).order_by(Donation.id.desc()).first().id
+        self.db.add(Setting(skey=r.CONSUMABLES_RECEIVE_KEY, svalue=str(last)))
+        d = Donation(receipt_no="R-2", donor_name="Ramesh", donation_type="Material", fund="Oil", amount=0, quantity=10,
+                     unit="Liters", mode="-", donated_on=date.today(), created_by="counter1")
+        self.db.add(d); self.db.commit()
+        rec = srv.receive(d.id, srv.ReceiveIn(quantity=Decimal("8"), location_id=1, reason="Not handed over yet by counter"),
+                          self.req, self.db, self.u["store1"])
+        return srv, d, rec
+
+    def test_fewer_arrived_tells_the_committee_and_admin_until_closed(self):
+        srv, d, rec = self.short_receipt()
+        for who in ("c1", "c2", "admin"):
+            a = self.alerts(who)
+            self.assertEqual((a[0]["params"]["stage"], a[0]["params"]["code"], a[0]["link"]),
+                             ("shortage", "SHT-0001", "/admin/stores/pending?tab=short"))
+            self.assertIn("R-2: 8 of 10", a[0]["params"]["what"])
+        self.assertEqual((self.alerts("store1"), self.alerts("counter1")), ([], []))
+        srv.close_receipt_shortage(rec["id"], srv.CloseIn(note="Counter confirmed only 8 L came"), self.req, self.db, self.u["c1"])
+        self.assertEqual([self.unread(u) for u in ("c1", "c2", "admin")], [[], [], []])
+
+    def test_the_rest_arriving_clears_it(self):
+        srv, d, rec = self.short_receipt()
+        srv.receive_rest(d.id, srv.RestIn(quantity=Decimal("2")), self.req, self.db, self.u["store1"])
+        self.assertEqual([self.unread(u) for u in ("c1", "c2", "admin")], [[], [], []])
 
 
 if __name__ == "__main__":

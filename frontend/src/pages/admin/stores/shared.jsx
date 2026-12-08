@@ -613,8 +613,7 @@ export function DonationItemsDialog({ donation, onClose }) {
 }
 
 // Tab bar for the Stores screens shown as one menu entry (lib/storesMenu.js → STORES_TABS):
-// Sales from Stock (Deity-Used · Unsold · Open Sale), Stock Check (Stock Check · Missing Items),
-// Stock Reports (Stock Report · Valuables Statement). Each tab is its own route, so links and
+// e.g. Sales from Stock (Unsold Items · On Sale · Sold). Each tab is its own route, so links and
 // access rules stay as they were; only the tabs this user may open are shown, and no bar when
 // there is just one.
 export function StoresTabs({ group }) {

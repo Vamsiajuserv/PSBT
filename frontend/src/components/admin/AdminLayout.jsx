@@ -56,7 +56,7 @@ function useStoresBadges(user, pathname) {
 const isRed = (to, counts) => RED_BADGES.has(to) || (to === PENDING_TO && counts.shortages > 0)
 const badgeTitle = (to, t, counts = {}) => (to === PENDING_TO && counts.shortages > 0 ? `${counts.shortages} ${t('shortage(s) open')}` : to === UNSOLD_TO ? t('Unsold pieces in store') : to === OPEN_SALE_TO ? t('Pieces on Open Sale')
   : to === REGISTER_TO ? t('Tagged pieces awaiting placement') : to === ISSUE_TO ? t('Issued pieces past their return date')
-  : to === MISSING_TO ? t('Missing pieces to follow up') : to === CONSUMABLES_TO ? t('Batches expiring within 7 days')
+  : to === MISSING_TO ? t('Waiting for the committee, or missing pieces to follow up') : to === CONSUMABLES_TO ? t('Batches expiring within 7 days')
   : t('Waiting to be tagged'))
 const Badge = ({ n, title, red }) => (n > 0
   ? <span title={title} className={`shrink-0 min-w-[1.25rem] h-5 px-1.5 rounded-full text-[0.6875rem] font-bold grid place-items-center ${red ? 'bg-red-500 text-white' : 'bg-gold-400 text-maroon-900'}`}>{n}</span>

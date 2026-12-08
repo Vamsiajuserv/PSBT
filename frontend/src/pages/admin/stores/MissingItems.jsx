@@ -8,20 +8,25 @@ import { TableStates } from '../../../components/common/states.jsx'
 import { Select, DateField } from '../../../components/common/Field.jsx'
 import { promptDialog, confirmDialog, toast } from '../../../components/common/Dialog.jsx'
 import { T, tr, personName, useLang, gramUnit } from '../../../i18n/LanguageContext.jsx'
+import ShortageApprovals from './ShortageApprovals.jsx'
 import { itemPath, canFollowMissing, canDecideLost, staffName, useStoresMeta, piecesText } from './shared.jsx'
 
 const qty = (n) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 })
 const errText = (ex, fallback) => tr(getErrorMessage(ex, fallback)).replace(/^Value error, /, '')
 const changed = () => window.dispatchEvent(new Event('stores:changed'))
 const SIZE = 25
-const NO_FILTER = { q: '', category_id: '', location_id: '', date_from: '', date_to: '' }
+const NO_FILTER = { q: '', kind: '', category_id: '', location_id: '', date_from: '', date_to: '' }
 const CASE_TONE = { Missing: 'red', 'Write-off requested': 'amber', 'Change requested': 'amber', Found: 'green', Lost: 'gray', Rejected: 'green', Approved: 'green' }
 // Damaged: a write-off asked for; Correction / Weight: a change to a gold / silver piece (2026-11-15)
 const KIND_LABEL = { Damaged: 'Damaged', Correction: 'Gold / silver correction', Weight: 'Weight changed on return' }
 const isChange = (c) => c.kind === 'Correction' || c.kind === 'Weight'
+const isMissing = (c) => !c.kind || c.kind === 'Missing'
+// An approved damaged write-off is stored as "Lost": shown as what it is (2026-12-07)
+const statusLabel = (c) => (c.status === 'Lost' ? (c.kind === 'Damaged' ? 'Written off (damaged)' : 'Written off (lost)') : c.status)
 
-// Missing Items: pieces a stock check did not find. Found → back In Store; or a lost
-// write-off asked for with a reason, which the Committee approves (never whoever asked).
+// Write-offs & Approvals (was Missing Items): every store decision the Committee makes — a damaged or lost
+// piece to write off, a gold / silver change, a consumable count shortage — approved by someone other than
+// whoever asked. Missing pieces are followed up here too: Found → back In Store, or Report lost.
 export default function MissingItems() {
   const { user } = useAuth()
   const { lang } = useLang()
@@ -45,7 +50,7 @@ export default function MissingItems() {
     const params = Object.fromEntries(Object.entries(applied).filter(([, v]) => v !== ''))
     Promise.all([StoresAPI.missing({ ...params, status: tab, page, size: SIZE }), StoresAPI.missingSummary()])
       .then(([d, s]) => { setRows(d.items || []); setTotal(d.total ?? (d.items || []).length); setSum(s) })
-      .catch((ex) => { setRows([]); setTotal(0); setLoadErr(errText(ex, 'Could not load missing items.')) })
+      .catch((ex) => { setRows([]); setTotal(0); setLoadErr(errText(ex, 'Could not load the write-offs and approvals.')) })
       .finally(() => setLoading(false))
   }, [tab, applied, page])
   useEffect(() => { load() }, [load])
@@ -69,7 +74,7 @@ export default function MissingItems() {
     catch (ex) { toast(errText(ex, 'Could not send the write-off.'), 'error') }
   }
   async function approve(c) {
-    const ok = await confirmDialog({ title: `${tr('Approve write-off')} — ${c.tag_id}`, tone: 'danger', confirmLabel: tr('Approve'),
+    const ok = await confirmDialog({ title: `${tr(isChange(c) ? 'Approve change' : 'Approve write-off')} — ${c.tag_id}`, tone: 'danger', confirmLabel: tr('Approve'),
       message: isChange(c) ? `${tr(c.item_name)} — ${tr(c.report_reason)}. ${tr('The new value is saved on the piece.')}`
         : `${tr(c.item_name)}${piecesText(c)}${c.weight_g != null ? ` · ${qty(c.weight_g)} ${gramUnit()}` : ''} · ${inr(c.est_value || 0)} — ${tr(c.report_reason)}. ${c.kind === 'Damaged' ? tr('The piece is written off as damaged.') : tr('The piece is written off as lost.')}` })
     if (!ok) return
@@ -77,11 +82,11 @@ export default function MissingItems() {
     catch (ex) { toast(errText(ex, 'Could not approve.'), 'error') }
   }
   async function reject(c) {
-    const res = await promptDialog({ title: `${tr('Reject write-off')} — ${c.tag_id}`, confirmLabel: tr('Reject'),
-      message: tr('The piece stays Missing and the search goes on.'),
+    const res = await promptDialog({ title: `${tr(isChange(c) ? 'Reject change' : 'Reject write-off')} — ${c.tag_id}`, confirmLabel: tr('Reject'),
+      message: isChange(c) ? tr('The piece keeps its present details.') : c.kind === 'Damaged' ? tr('The piece stays in the store.') : tr('The piece stays Missing and the search goes on.'),
       fields: [{ k: 'reason', label: tr('Reason'), required: true, placeholder: tr('e.g. Search the old shed first') }] })
     if (!res) return
-    try { await StoresAPI.rejectLost(c.id, res.reason.trim()); done(`${c.tag_id}: ${tr('write-off rejected — still missing.')}`) }
+    try { await StoresAPI.rejectLost(c.id, res.reason.trim()); done(`${c.tag_id}: ${isMissing(c) ? tr('write-off rejected — still missing.') : tr('rejected.')}`) }
     catch (ex) { toast(errText(ex, 'Could not reject.'), 'error') }
   }
 
@@ -94,24 +99,30 @@ export default function MissingItems() {
       <PageTitle title={tr('Write-offs & Approvals')} subtitle={tr('Items asked to be written off, and gold / silver weight changes — the Committee approves or rejects each one.')}
         help={<span>{tr('An item comes here when the Stores Officer asks to write it off (Stock Register), or when a gold / silver weight is changed.')} <b>{tr('Committee')}:</b> {tr('approves or rejects every write-off.')}</span>} />
       <KpiGrid>
-        <StatTile icon={SearchX} color="#dc2626" bg="bg-red-50" title={tr('Missing now')} value={sum ? num(sum.missing_now) : '—'} sub={tr('Open cases')} />
-        <StatTile icon={Hourglass} color="#b45309" bg="bg-amber-50" title={tr('Awaiting committee')} value={sum ? num(sum.awaiting_committee) : '—'} sub={tr('Lost write-off asked for')} />
+        <StatTile icon={Hourglass} color="#b45309" bg="bg-amber-50" title={tr('Awaiting committee')} value={sum ? num(sum.awaiting_committee + (sum.shortages_waiting || 0)) : '—'}
+          sub={tr('Write-offs, gold / silver changes, count shortages')} />
+        <StatTile icon={SearchX} color="#dc2626" bg="bg-red-50" title={tr('Missing now')} value={sum ? num(sum.missing_now) : '—'} sub={tr('Not found yet — keep looking')} />
         <StatTile icon={CheckCircle2} color="#059669" bg="bg-emerald-50" title={tr('Found this month')} value={sum ? num(sum.found_month) : '—'} sub={tr('Back in store')} />
-        <StatTile icon={XCircle} color="#6b7280" bg="bg-gray-100" title={tr('Lost this month')} value={sum ? num(sum.lost_month) : '—'} sub={tr('Written off')} />
+        <StatTile icon={XCircle} color="#6b7280" bg="bg-gray-100" title={tr('Written off this month')} value={sum ? num(sum.lost_month + (sum.damaged_month || 0)) : '—'}
+          sub={sum ? `${num(sum.lost_month)} ${tr('lost')} · ${num(sum.damaged_month || 0)} ${tr('damaged')}` : ''} />
       </KpiGrid>
 
+      {tab === 'open' && <ShortageApprovals />}
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
         <div className="px-5 py-4 flex gap-1 border-b border-gray-100">{tabBtn('open', 'Open')}{tabBtn('closed', 'Closed')}</div>
         <FilterPanel>
         <form onSubmit={(e) => { e.preventDefault(); apply(f) }} className="px-5 py-4 flex flex-wrap items-end gap-3 border-b border-gray-100">
-          <div className="flex-1 min-w-[12rem]"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Search ID, item or stock check</T></label>
+          <div className="flex-1 min-w-[12rem]"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Search ID, item or donor</T></label>
             <div className="relative"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-              <input className="input !pl-9" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} placeholder={tr('SLV-00003, CHK-0001, donor…')} /></div></div>
+              <input className="input !pl-9" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} placeholder={tr('SLV-00003, item, donor…')} /></div></div>
+          <div className="w-[11rem]"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Kind</T></label>
+            <Select className="input" value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}><option value="">{tr('All')}</option>
+              <option value="Damaged">{tr('Damaged')}</option><option value="Missing">{tr('Missing')}</option><option value="Change">{tr('Gold / silver change')}</option></Select></div>
           <div className="w-[10rem]"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Item type</T></label>
             <Select className="input" value={f.category_id} onChange={(e) => setF({ ...f, category_id: e.target.value })}><option value="">{tr('All')}</option>{tagged.map((x) => <option key={x.id} value={x.id}>{tr(x.name)}</option>)}</Select></div>
           <div className="w-[10rem]"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Last place</T></label>
             <Select className="input" value={f.location_id} onChange={(e) => setF({ ...f, location_id: e.target.value })}><option value="">{tr('All')}</option>{locations.map((l) => <option key={l.id} value={l.id}>{tr(l.name)}</option>)}</Select></div>
-          <div className="w-[9.5rem]"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Missing from</T></label>
+          <div className="w-[9.5rem]"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Asked from</T></label>
             <DateField value={f.date_from} max={f.date_to || undefined} onChange={(e) => setF({ ...f, date_from: e.target.value })} className="input" /></div>
           <div className="w-[9.5rem]"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>To</T></label>
             <DateField value={f.date_to} min={f.date_from || undefined} onChange={(e) => setF({ ...f, date_to: e.target.value })} className="input" /></div>
@@ -122,7 +133,7 @@ export default function MissingItems() {
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead><tr className="bg-gray-50/70 text-left text-[0.6875rem] uppercase tracking-wide text-gray-700">
-              {['ID', 'Item', 'Last place', 'Missing since', 'Days', 'Value', 'Status', 'Actions'].map((h) => <th key={h} className="px-3 py-3 font-semibold whitespace-nowrap">{tr(h)}</th>)}
+              {['ID', 'Item', 'Last place', 'Kind', 'Days', 'Value', 'Status', 'Actions'].map((h) => <th key={h} className="px-3 py-3 font-semibold whitespace-nowrap">{tr(h)}</th>)}
             </tr></thead>
             <tbody className="divide-y divide-gray-100">
               {rows.map((c) => (
@@ -131,10 +142,12 @@ export default function MissingItems() {
                   <td className="px-3 py-3"><div className="font-semibold text-gray-800">{tr(c.description || c.item_name)}{piecesText(c)}</div>
                     <div className="text-[0.6875rem] text-gray-500">{[tr(c.item_name), c.weight_g != null ? `${qty(c.weight_g)} ${gramUnit()}` : '', personName({ name: c.donor_name }, lang)].filter(Boolean).join(' · ')}</div></td>
                   <td className="px-3 py-3 text-gray-700">{tr(c.location || '—')}</td>
-                  <td className="px-3 py-3 whitespace-nowrap text-[0.8125rem]">{KIND_LABEL[c.kind] ? <Pill tone="orange">{tr(KIND_LABEL[c.kind])}</Pill> : <span className="font-mono">{c.check_code}</span>}{KIND_LABEL[c.kind] ? ' ' : ', '}{fmtDate(c.missing_since)}</td>
-                  <td className="px-3 py-3 tabular-nums">{c.days ?? '—'}</td>
+                  <td className="px-3 py-3 whitespace-nowrap text-[0.8125rem]"><Pill tone={isMissing(c) ? 'red' : 'orange'}>{tr(KIND_LABEL[c.kind] || 'Missing')}</Pill>
+                    <div className="text-[0.6875rem] text-gray-500 mt-0.5">{isMissing(c) && c.check_code ? `${c.check_code} · ` : ''}{fmtDate(c.missing_since)}</div></td>
+                  {/* days missing — only for a piece not found; a write-off or change shows its date only */}
+                  <td className="px-3 py-3 tabular-nums">{isMissing(c) && c.status === 'Missing' ? (c.days ?? '—') : '—'}</td>
                   <td className="px-3 py-3 tabular-nums">{c.est_value != null ? inr(c.est_value) : '—'}</td>
-                  <td className="px-3 py-3"><Pill tone={CASE_TONE[c.status] || 'gray'}>{tr(c.status)}</Pill>
+                  <td className="px-3 py-3"><Pill tone={CASE_TONE[c.status] || 'gray'}>{tr(statusLabel(c))}</Pill>
                     {['Write-off requested', 'Change requested'].includes(c.status) && <div className="text-[0.6875rem] text-gray-600 mt-1">{tr(c.report_reason)} — {staffName(c.reported_by)}</div>}
                     {c.status === 'Approved' && <div className="text-[0.6875rem] text-gray-600 mt-1">{tr(c.report_reason)} — {tr('Approved by')} {staffName(c.decided_by)}</div>}
                     {c.status === 'Missing' && c.decision_note && <div className="text-[0.6875rem] text-amber-700 mt-1">{tr('Write-off rejected')}: {tr(c.decision_note)} — {staffName(c.decided_by)}</div>}
@@ -153,7 +166,7 @@ export default function MissingItems() {
                   </div></td>
                 </tr>))}
               {rows.length === 0 && <TableStates colSpan={8} loading={loading} error={loadErr} onRetry={load}
-                empty={filtered ? tr('No pieces match these filters.') : tab === 'open' ? tr('No missing pieces.') : tr('No closed cases yet.')} />}
+                empty={filtered ? tr('No pieces match these filters.') : tab === 'open' ? tr('Nothing is waiting here.') : tr('No closed cases yet.')} />}
             </tbody>
           </table>
         </div>

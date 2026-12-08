@@ -57,12 +57,10 @@ export const ACCESS = {
   'stores/pending': { module: 'Stores', excludeRoles: ['Counter Staff'] },
   'stores/consumables': { module: 'Stores' },
   'stores/unsold': { module: 'Stores' },
-  'stores/deity-used': { module: 'Stores' },
   'stores/open-sale': { module: 'Stores' },
+  'stores/sold': { module: 'Stores' },   // Open Sale's sales (2026-12-07)
   'stores/report': { module: 'Stores', excludeRoles: ['Counter Staff'] },
-  'stores/check': { module: 'Stores', excludeRoles: ['Counter Staff'] },
   'stores/manual': { module: 'Stores', excludeRoles: ['Counter Staff'] },
-  'stores/bought': { module: 'Stores' },
   'stores/item': { module: 'Stores' },
   // Store Locations: Administrator + Stores Officer (backend: RequireRole(STORES_OFFICER))
   'stores/locations': { roles: ['Stores Officer'] },

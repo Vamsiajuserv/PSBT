@@ -20,6 +20,7 @@ import usePickList from '../../hooks/usePickList.js'
 import { Select, DateField, DateTimeField, NumberField, CountryCodeSelect, getCountryDigits, Combobox } from '../../components/common/Field.jsx'
 import { T, tr, trLocal, clock12, personName, useLang, getLang, staffName } from '../../i18n/LanguageContext.jsx'
 import { sanitizeName, sanitizePhone, validateName, validatePhone } from '../../lib/validation.js'
+import { PrintMobileToggle, usePrintMobile } from '../../components/admin/PrintMobile.jsx'
 import { useFilterParams } from '../../hooks/useUrlState.js'
 
 // Fallback only — the material list comes from the Waste Material Master.
@@ -47,6 +48,7 @@ const toWords = (n) => amountInWords(n, getLang() === 'te')
 const emptyForm = (mat) => ({ vendor_id: '', vendor_name: '', devotee_id: null, buyer_name: '', mobile: '', material: mat?.name || DEFAULT_MATERIALS[0], materialCustom: false, unit: mat?.unit || 'Kilogram (kg)', quantity: 1, rate: mat?.default_rate ? String(mat.default_rate) : '', mode: 'Cash', txn_ref: '', paid_at: nowLocal(), verified_by: '' })
 
 export default function WasteSales() {
+  const [showMobile] = usePrintMobile()   // "Show mobile number on print" — remembered on this computer
   const { lang } = useLang()
   const { user } = useAuth()
   const isAdmin = ['Admin', 'Administrator'].includes(user?.role)   // only the Administrator enters an earlier payment time
@@ -653,7 +655,7 @@ export default function WasteSales() {
               <Receipt title={tr("Other Material Sale Receipt")} titleTe="ఇతర పదార్థ విక్రయ రసీదు" no={printDoc.code} subNo={fmtDate(printDoc.paid_at || printDoc.created_at)} subNoLabel="Date" amount={printDoc.amount}
                 rows={[
                   { en: 'Buyer', value: printDoc.buyer_name, valueTe: buyerLabel(printDoc.buyer_name) },
-                  { en: 'Mobile', value: printDoc.mobile || '—' },
+                  ...(showMobile && printDoc.mobile ? [{ en: 'Mobile', value: printDoc.mobile }] : []),
                   { en: 'Material', value: printDoc.material, valueTe: findMaterial(printDoc.material)?.name_te || te(printDoc.material) },
                   { en: 'Quantity', value: `${money2(printDoc.weight_kg)} ${unitShort(printDoc.unit)}`, valueTe: `${money2(printDoc.weight_kg)} ${tr(unitShort(printDoc.unit))}` },
                   { en: 'Rate', value: `₹${money2(printDoc.rate)} / ${unitShort(printDoc.unit)}`, valueTe: `₹${money2(printDoc.rate)} / ${tr(unitShort(printDoc.unit))}` },
@@ -666,7 +668,8 @@ export default function WasteSales() {
                 showTerms={false}
                 footerNote={toWords(printDoc.amount)} />
             </div>
-            <div className="flex gap-2 justify-center mt-4 no-print">
+            <div className="flex flex-wrap items-center gap-2 justify-center mt-4 no-print">
+              {canPrintBill(printDoc) && <PrintMobileToggle className="mr-1" />}
               {canPrintBill(printDoc)
                 ? <button onClick={() => window.print()} className="btn-maroon"><Printer size={15} />{' '}<T>Print Bill</T></button>
                 : <span className="self-center text-[0.8125rem] text-amber-700">{printDoc.status === 'Void' || printDoc.verification_status === 'Rejected'

@@ -718,7 +718,9 @@ def pending_tagging(db: Session = Depends(get_db), user=Depends(read)):
              "quantity": None, "unit": None, "date": str(h.collected_on) if h.collected_on else None,
              "store_location": h.store_location, "custodian": h.valuables_custodian,
              "verified_by": h.verified_by, "stored_on": str(h.valuables_stored_on) if h.valuables_stored_on else None,
-             "progress": _hundi_progress(db, h, pieces_of, recs)}
+             "progress": _hundi_progress(db, h, pieces_of, recs),
+             # "Fewer arrived" can be recorded (2026-12-07) — only for custody under Receive at store
+             "can_receive": bool(h.store_receive_required)}
         rcv = s["progress"].get("receive") or {}
         if s["progress"]["lines"] and (not s["progress"]["complete"] or rcv.get("state") in (TO_RECEIVE, SHORT)):
             out.append(s)
@@ -974,6 +976,32 @@ def tag_items(body: TagIn, request: Request, db: Session = Depends(get_db), user
 
 
 # ── Stock register ───────────────────────────────────────────────────────────
+def _register_filters(query, *, q: str = "", category_id: int | None = None, location_id: int | None = None,
+                      deity_used: bool | None = None, origin: str = ""):
+    """The Stock Register filters — the list and its status chips use the same ones (2026-12-07)."""
+    if q and q.strip():
+        like = f"%{q.strip()}%"
+        query = query.filter(or_(StockItem.tag_id.ilike(like), StockItem.donor_name.ilike(like),
+                                 StockItem.source_ref.ilike(like), StockItem.description.ilike(like),
+                                 donation_code_match(like),
+                                 StockItem.manual_entry_id.in_(select(ManualStockEntry.id).where(or_(  # shop / bill no.
+                                     ManualStockEntry.bill_no.ilike(like), ManualStockEntry.shop_name.ilike(like))))))
+    if category_id:
+        query = query.filter(StockItem.category_id == category_id)
+    if location_id:
+        query = query.filter(StockItem.location_id == location_id)
+    if deity_used is not None:
+        query = query.filter(StockItem.deity_used.is_(deity_used))
+    bought = select(ManualStockEntry.id).where(ManualStockEntry.source == BOUGHT_SOURCE)
+    if origin == "Donated":
+        query = query.filter(StockItem.source_type.in_(("Donation", "Hundi")))
+    elif origin == "Bought":
+        query = query.filter(StockItem.manual_entry_id.in_(bought))
+    elif origin == "Other":
+        query = query.filter(StockItem.source_type == "Manual", StockItem.manual_entry_id.notin_(bought))
+    return query
+
+
 @router.get("/items")
 def list_items(q: str = "", category_id: int | None = None, status: str = "", location_id: int | None = None,
                source_ref: str = "", ids: str = "", page: int = 1, size: int = 50,
@@ -983,36 +1011,17 @@ def list_items(q: str = "", category_id: int | None = None, status: str = "", lo
     order=deity_first: by ID — the auction pick list."""
     page, size = validate_pagination(page, size)
     query = db.query(StockItem).filter(StockItem.status != MERGED)   # a part back in its bundle is only history
-    if q:
-        like = f"%{q.strip()}%"
-        query = query.filter(or_(StockItem.tag_id.ilike(like), StockItem.donor_name.ilike(like),
-                                 StockItem.source_ref.ilike(like), StockItem.description.ilike(like),
-                                 donation_code_match(like),
-                                 StockItem.manual_entry_id.in_(select(ManualStockEntry.id).where(or_(  # shop / bill no.
-                                     ManualStockEntry.bill_no.ilike(like), ManualStockEntry.shop_name.ilike(like))))))
-    if category_id:
-        query = query.filter(StockItem.category_id == category_id)
+    query = _register_filters(query, q=q, category_id=category_id, location_id=location_id, deity_used=deity_used, origin=origin)
     if status:
         query = query.filter(StockItem.status == status)
-    if location_id:
-        query = query.filter(StockItem.location_id == location_id)
     if source_ref:
         query = query.filter(StockItem.source_ref == source_ref)
     if ids:
         query = query.filter(StockItem.id.in_([int(x) for x in ids.split(",") if x.strip().isdigit()]))
-    if deity_used is not None:
-        query = query.filter(StockItem.deity_used.is_(deity_used))
     if held == "in":                    # In hand: still the temple's
         query = query.filter(StockItem.status.in_(IN_HAND))
     elif held == "out":                 # Gone out: sold, written off, kept by the poojari
         query = query.filter(StockItem.status.in_(GONE_OUT))
-    bought = select(ManualStockEntry.id).where(ManualStockEntry.source == BOUGHT_SOURCE)
-    if origin == "Donated":
-        query = query.filter(StockItem.source_type.in_(("Donation", "Hundi")))
-    elif origin == "Bought":
-        query = query.filter(StockItem.manual_entry_id.in_(bought))
-    elif origin == "Other":
-        query = query.filter(StockItem.source_type == "Manual", StockItem.manual_entry_id.notin_(bought))
     total = query.count()
     # order=deity_first (the auction pick list) now just lists by ID — Used pieces are not forced first
     by = (StockItem.tag_id,) if order == "deity_first" else (StockItem.id.desc(),)
@@ -1113,12 +1122,13 @@ def _attach_issue_and_missing(db: Session, rows: list[dict]) -> None:
 
 
 @router.get("/summary")
-def summary(category_id: int | None = None, db: Session = Depends(get_db), user=Depends(read)):
-    """Counts and values per status. Received must always equal the sum of the statuses."""
-    q = db.query(StockItem.status, func.coalesce(func.sum(StockItem.pieces), 0), func.coalesce(func.sum(StockItem.est_value), 0),
-                 func.coalesce(func.sum(StockItem.sold_amount), 0)).filter(StockItem.status != MERGED)
-    if category_id:
-        q = q.filter(StockItem.category_id == category_id)
+def summary(category_id: int | None = None, db: Session = Depends(get_db), user=Depends(read),
+            q: str = "", location_id: int | None = None, deity_used: bool | None = None, origin: str = ""):
+    """Counts and values per status. Received must always equal the sum of the statuses.
+    The Stock Register's filters narrow the counts too, so its chips match the list (2026-12-07)."""
+    flt = dict(q=q, category_id=category_id, location_id=location_id, deity_used=deity_used, origin=origin)
+    q = _register_filters(db.query(StockItem.status, func.coalesce(func.sum(StockItem.pieces), 0), func.coalesce(func.sum(StockItem.est_value), 0),
+                                   func.coalesce(func.sum(StockItem.sold_amount), 0)).filter(StockItem.status != MERGED), **flt)
     by = {s: {"count": 0, "est_value": 0.0, "sold_amount": 0.0} for s in STATUSES}
     for status, n, est, sold in q.group_by(StockItem.status).all():
         by.setdefault(status, {"count": 0, "est_value": 0.0, "sold_amount": 0.0})
@@ -1126,9 +1136,8 @@ def summary(category_id: int | None = None, db: Session = Depends(get_db), user=
     received = sum(v["count"] for v in by.values())
     pending_manual = db.query(func.count(ManualStockEntry.id)).filter(
         ManualStockEntry.status == "Pending Verification").scalar() or 0
-    deity = db.query(func.coalesce(func.sum(StockItem.pieces), 0)).filter(StockItem.deity_used.is_(True), StockItem.status == "In Store")
-    if category_id:
-        deity = deity.filter(StockItem.category_id == category_id)
+    deity = _register_filters(db.query(func.coalesce(func.sum(StockItem.pieces), 0)).filter(
+        StockItem.deity_used.is_(True), StockItem.status == "In Store"), **{**flt, "deity_used": None})
     return {"received": received, "by_status": by,
             "balanced": received == sum(by[s]["count"] for s in STATUSES),
             "pending_manual": pending_manual, "deity_used_in_store": deity.scalar() or 0}
@@ -1626,7 +1635,12 @@ def list_manual(status: str = "", db: Session = Depends(get_db), user=Depends(re
     total = qry.count()
     names = _loc_names(db)
     rows = qry.order_by(ManualStockEntry.id.desc()).offset((page - 1) * size).limit(size).all()
-    return {"items": [_manual_dict(m, names) for m in rows], "total": total, "sources": list(ALL_SOURCES)}
+    # a verified tagged entry says how far its tagging got — "Tag items" goes once every piece has an ID (2026-12-07)
+    tagged_cats = {c.id for c in db.query(DonationCategory).filter(
+        DonationCategory.id.in_({m.category_id for m in rows} or {0}), DonationCategory.tracking == "Tagged").all()}
+    return {"items": [{**_manual_dict(m, names),
+                       "tagging": _progress(db, "Manual", m) if m.status == "Verified" and m.category_id in tagged_cats else None}
+                      for m in rows], "total": total, "sources": list(ALL_SOURCES)}
 
 
 @router.post("/manual", status_code=201)
@@ -1672,7 +1686,16 @@ def create_manual(body: ManualIn, request: Request, db: Session = Depends(get_db
     log_action(db, username=user.username, action="CREATE", entity="ManualStockEntry",
                detail=(f"{m.code} bought {cat.name} {_qty(body.quantity)} — {body.shop_name or '—'}, bill {body.bill_no}" if with_bill
                        else f"{m.code} {cat.name} {_qty(body.quantity)} — {reason[:80]}"), ip=client_ip(request))
+    if not with_bill:
+        _manual_alert(db, "manual", m, user)        # the Committee verifies it (2026-12-08)
     return _manual_dict(m, _loc_names(db))
+
+
+def _manual_alert(db: Session, stage: str, m: ManualStockEntry, user, reason: str | None = None) -> None:
+    from ..staff_alerts import stores_alert
+    stores_alert(db, stage, entity="ManualStockEntry", entity_id=m.id, actor=user,
+                 params={"code": m.code, "item": m.item_name, "qty": _qty(m.quantity), "unit": m.unit,
+                         "what": "Stock entry" if stage == "rejected" else m.source, "reason": reason or m.reason})
 
 
 def _stock_category(db: Session, category_id: int, quantity: Decimal, location_id: int | None,
@@ -1713,6 +1736,7 @@ def verify_manual(mid: int, request: Request, db: Session = Depends(get_db), use
     db.commit()
     log_action(db, username=user.username, action="UPDATE", entity="ManualStockEntry", detail=f"Verified {m.code}",
                ip=client_ip(request))
+    _manual_alert(db, "decided", m, user)
     return _manual_dict(m, _loc_names(db))
 
 
@@ -1725,4 +1749,5 @@ def reject_manual(mid: int, body: ReasonIn, request: Request, db: Session = Depe
     db.commit()
     log_action(db, username=user.username, action="UPDATE", entity="ManualStockEntry",
                detail=f"Rejected {m.code}: {body.reason[:80]}", ip=client_ip(request))
+    _manual_alert(db, "rejected", m, user, reason=body.reason)
     return _manual_dict(m, _loc_names(db))

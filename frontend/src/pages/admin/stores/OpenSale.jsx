@@ -20,7 +20,10 @@ const NO_SOLD = { q: '', mode: '', date_from: '', date_to: '' }
 const onlySet = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== ''))
 const changed = () => window.dispatchEvent(new Event('stores:changed'))   // sidebar badges
 
-export default function OpenSale() {
+// Open Sale is two tabs (client, 2026-12-07): "On Sale" (pieces the counter can sell) and "Sold"
+// (the sales and their receipts) — next to Unsold Items in Sales from Stock.
+export default function OpenSale({ view = 'on' }) {
+  const sold = view === 'sold'
   const { user } = useAuth()
   const { lang } = useLang()
   const temple = useTemple()
@@ -52,9 +55,9 @@ export default function OpenSale() {
     return StoresAPI.openSaleSales({ ...onlySet(soldApplied), page: salePage, size: SALES_SIZE }).then(setSales)
       .catch((ex) => { setSalesErr(errText(ex, "Couldn't load the sales — check your connection and retry.")); setSales(null) })
   }, [soldApplied, salePage])
-  useEffect(() => { loadOn() }, [loadOn])
-  useEffect(() => { loadSales() }, [loadSales])
-  const load = () => { loadOn(); loadSales() }
+  useEffect(() => { if (!sold) loadOn() }, [loadOn, sold])
+  useEffect(() => { if (sold) loadSales() }, [loadSales, sold])
+  const load = () => (sold ? loadSales() : loadOn())
   const applyOn = (z) => { setFOn(z); setOnApplied(z) }
   const applySold = (z) => { setFSold(z); setSalePage(1); setSoldApplied(z) }
   const onFiltered = Object.values(onApplied).some((v) => v !== '')
@@ -95,9 +98,10 @@ export default function OpenSale() {
   return (
     <div>
       <StoresTabs group="sales" />
-      <PageTitle title={tr('Open Sale')} subtitle={tr('Pieces still unsold after auction, sold at the counter at the price the committee fixed. Unsold pieces stay in stock here.')}
-        help={<span><b>{tr('Committee')}:</b> {tr('moves unsold pieces here (Unsold Items), fixes the price, or takes a piece back to store.')} <b>{tr('Counter Staff / Admin')}:</b> {tr('sell at that price.')} <b>{tr('Stores Officer')}:</b> {tr('a damaged piece goes back to store first, then "Ask to write off" in the Stock Register.')}</span>} />
-      <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden mb-6">
+      {sold ? <PageTitle title={tr('Sold in Open Sale')} subtitle={tr('Pieces sold at the counter from Open Sale — reprint a receipt here.')} />
+      : <PageTitle title={tr('On Sale')} subtitle={tr('Pieces still unsold after auction, sold at the counter at the price the committee fixed. Unsold pieces stay in stock here.')}
+        help={<span><b>{tr('Committee')}:</b> {tr('moves unsold pieces here (Unsold Items), fixes the price, or takes a piece back to store.')} <b>{tr('Counter Staff / Admin')}:</b> {tr('sell at that price.')} <b>{tr('Stores Officer')}:</b> {tr('a damaged piece goes back to store first, then "Ask to write off" in the Stock Register.')}</span>} />}
+      {!sold && <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
         <div className="px-5 py-4 border-b border-gray-100 flex justify-between"><h3 className="font-serif text-lg font-bold text-maroon-800"><T>On sale now</T></h3>
           <span className="text-[0.8125rem] text-gray-600">{items.length} {tr('pieces')}</span></div>
         <FilterPanel>
@@ -142,10 +146,10 @@ export default function OpenSale() {
             </tbody>
           </table>
         </div>
-      </div>
+      </div>}
 
-      <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
-        <div className="px-5 py-4 border-b border-gray-100 flex justify-between"><h3 className="font-serif text-lg font-bold text-maroon-800"><T>Sold in Open Sale</T></h3>
+      {sold && <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
+        <div className="px-5 py-4 border-b border-gray-100 flex justify-between"><h3 className="font-serif text-lg font-bold text-maroon-800"><T>Sales</T></h3>
           {sales && <span className="text-[0.8125rem] text-gray-600">{sales.total} {tr('sold')} · <b>{inr(sales.amount)}</b></span>}</div>
         <FilterPanel>
         <form onSubmit={(e) => { e.preventDefault(); applySold(fSold) }} className="px-5 py-4 flex flex-wrap items-end gap-3 border-b border-gray-100">
@@ -190,7 +194,7 @@ export default function OpenSale() {
         <div className="px-5 py-3.5 border-t border-gray-100 flex items-center justify-between">
           <Pager page={salePage} size={SALES_SIZE} total={sales?.total || 0} onPage={setSalePage} unit={tr('sales')} />
         </div>
-      </div>
+      </div>}
 
       {selling && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">

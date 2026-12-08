@@ -108,7 +108,7 @@ export default function StockReport() {
                     <th colSpan={2} className="text-center border-l border-gray-200">{tr('Value')}</th>
                   </tr>
                   <tr className="bg-gray-50/70 text-left text-[0.6875rem] uppercase tracking-wide text-gray-700 [&>th]:px-1.5 [&>th]:py-2 [&>th]:font-semibold [&>th]:leading-tight [&>th]:align-bottom">
-                    {[[tr('Item type')], [tr('Opening'), 1, 1], [tr('Received'), 1], [tr('Sold'), 1], [tr('Written Off'), 1], [tr('Closing'), 1],
+                    {[[tr('Item type')], [tr('Opening'), 1, 1], [tr('Received'), 1], [tr('Sold'), 1], [tr('Used / Written Off'), 1], [tr('Closing'), 1],
                       [tr('Awaiting Placement'), 1, 1], [tr('In Store'), 1], [tr('Issued'), 1], [tr('Missing'), 1], [tr('In Auction'), 1], [tr('In Open Sale'), 1], [tr('Unsold (returned)'), 1],
                       [tr('Value in store (₹)'), 1, 1], [tr('Realised (₹)'), 1]].map(([l, right, edge], i) => (
                       <th key={i} className={`${right ? 'text-right' : ''} ${edge ? 'border-l border-gray-200' : ''}`}>{l}</th>))}

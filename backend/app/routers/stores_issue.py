@@ -142,19 +142,26 @@ def issue_count(db: Session = Depends(get_db), user=Depends(read)):
 
 
 @router.get("/issue")
-def list_slips(tab: str = "out", q: str = "", db: Session = Depends(get_db), user=Depends(read)):
-    """Out now: every slip with a piece still out (overdue first). History: all slips, newest first."""
+def list_slips(tab: str = "out", q: str = "", db: Session = Depends(get_db), user=Depends(read),
+               page: int = 1, size: int = 25):
+    """Out now: every slip with a piece still out (overdue first). Overdue: those past their return date.
+    History: all slips, newest first. Paged (2026-12-07) — History used to stop silently at 300."""
+    page, size = validate_pagination(page, size)
     query = db.query(IssueSlip)
     if q.strip():
         like = f"%{q.strip()}%"
         query = query.filter(or_(IssueSlip.code.ilike(like), IssueSlip.issued_to.ilike(like), IssueSlip.purpose.ilike(like),
                                  IssueSlip.id.in_(db.query(IssueLine.slip_id).filter(IssueLine.tag_id.ilike(like)))))
-    if tab == "out":
-        query = query.filter(IssueSlip.status != "Returned").order_by(IssueSlip.return_by, IssueSlip.id)
+    if tab in ("out", "overdue"):
+        query = query.filter(IssueSlip.status != "Returned")
+        if tab == "overdue":
+            query = query.filter(IssueSlip.return_by.isnot(None), IssueSlip.return_by < ist_today())
+        query = query.order_by(IssueSlip.return_by, IssueSlip.id)
     else:
         query = query.order_by(IssueSlip.id.desc())
+    total = query.count()
     names = _loc_names(db)
-    return {"items": [_slip_dict(db, s, names) for s in query.limit(300).all()]}
+    return {"items": [_slip_dict(db, s, names) for s in query.offset((page - 1) * size).limit(size).all()], "total": total}
 
 
 @router.get("/issue/{sid}")
@@ -353,9 +360,11 @@ def _day_bounds_utc(date_from: date | None, date_to: date | None) -> tuple[datet
 @router.get("/missing")
 def list_missing(status: str = "open", db: Session = Depends(get_db), user=Depends(read),
                  q: str = "", category_id: int | None = None, location_id: int | None = None,
-                 date_from: date | None = None, date_to: date | None = None, page: int = 1, size: int = 50):
-    """open: Missing + Write-off requested (oldest first). closed: Found + Lost (newest first).
-    q matches the piece ID, the stock check code, the item, or the donor; dates are 'missing since' (IST)."""
+                 date_from: date | None = None, date_to: date | None = None, page: int = 1, size: int = 50,
+                 kind: str = ""):
+    """open: Missing + Write-off requested + Change requested (oldest first). closed: Found + Lost + … (newest first).
+    q matches the piece ID, the item, or the donor; dates are when the case was opened (IST).
+    kind (2026-12-07): Damaged | Missing | Change (a gold / silver correction or weight change)."""
     page, size = validate_pagination(page, size)
     query = db.query(MissingCase)
     query = (query.filter(MissingCase.status.in_(OPEN_CASE)).order_by(MissingCase.missing_since, MissingCase.id) if status == "open"
@@ -366,6 +375,12 @@ def list_missing(status: str = "open", db: Session = Depends(get_db), user=Depen
                                                      StockItem.description.ilike(like), StockItem.donor_name.ilike(like)))
         query = query.filter(or_(MissingCase.tag_id.ilike(like), MissingCase.check_code.ilike(like),
                                  MissingCase.stock_item_id.in_(matching)))
+    if kind == "Change":
+        query = query.filter(MissingCase.kind.in_(("Correction", "Weight")))
+    elif kind == "Damaged":
+        query = query.filter(MissingCase.kind == "Damaged")
+    elif kind == "Missing":
+        query = query.filter(or_(MissingCase.kind.is_(None), MissingCase.kind == "Missing"))
     if category_id:
         query = query.filter(MissingCase.stock_item_id.in_(db.query(StockItem.id).filter(StockItem.category_id == category_id)))
     if location_id:
@@ -387,16 +402,33 @@ def missing_summary(db: Session = Depends(get_db), user=Depends(read)):
     month_start = ist_today().replace(day=1)
     start_utc = datetime.combine(month_start, datetime.min.time()) - IST
     count = lambda *f: db.query(func.count(MissingCase.id)).filter(*f).scalar() or 0
-    return {"missing_now": count(MissingCase.status.in_(OPEN_CASE)),
-            "awaiting_committee": count(MissingCase.status == "Write-off requested"),
+    damaged = MissingCase.kind == "Damaged"
+    # 2026-12-07: "Missing now" is only pieces not found; awaiting = every write-off and gold / silver change
+    # the Committee has to decide; a damaged write-off is not counted as lost
+    return {"missing_now": count(MissingCase.status == "Missing"),
+            "awaiting_committee": count(MissingCase.status.in_(("Write-off requested", "Change requested"))),
             "found_month": count(MissingCase.status == "Found", MissingCase.found_at >= start_utc),
-            "lost_month": count(MissingCase.status == "Lost", MissingCase.decided_at >= start_utc)}
+            "lost_month": count(MissingCase.status == "Lost", ~damaged | MissingCase.kind.is_(None), MissingCase.decided_at >= start_utc),
+            "damaged_month": count(MissingCase.status == "Lost", damaged, MissingCase.decided_at >= start_utc),
+            "shortages_waiting": _shortages_waiting(db)}
+
+
+def _shortages_waiting(db: Session) -> int:
+    """Consumable count shortages waiting for the Committee — decided on this screen too (2026-12-07)."""
+    from ..models import ConsumableUse
+    from .consumables import PENDING
+    return db.query(func.count(ConsumableUse.id)).filter(ConsumableUse.status == PENDING).scalar() or 0
 
 
 @router.get("/missing/count")
 def missing_count(db: Session = Depends(get_db), user=Depends(read)):
-    """Sidebar badge: open cases."""
-    return {"total": db.query(func.count(MissingCase.id)).filter(MissingCase.status.in_(OPEN_CASE)).scalar() or 0}
+    """Sidebar badge and Overview tile: everything open here — cases and consumable count shortages.
+    awaiting: what the Committee has to decide; missing: pieces still being looked for (2026-12-07)."""
+    count = lambda *f: db.query(func.count(MissingCase.id)).filter(*f).scalar() or 0
+    open_cases, shortages = count(MissingCase.status.in_(OPEN_CASE)), _shortages_waiting(db)
+    return {"total": open_cases + shortages,
+            "awaiting": count(MissingCase.status.in_(("Write-off requested", "Change requested"))) + shortages,
+            "missing": count(MissingCase.status == "Missing")}
 
 
 @router.post("/missing/{cid}/found")
@@ -464,7 +496,7 @@ def approve_lost(cid: int, request: Request, db: Session = Depends(get_db), user
     settle_bundle(db, item, user)                             # a bundle whose every piece is gone is Used Up
     db.commit()
     log_action(db, username=user.username, action="UPDATE", entity="MissingCase",
-               detail=f"{c.tag_id}: written off as lost (asked by {c.reported_by})", ip=client_ip(request))
+               detail=f"{c.tag_id}: written off as {'damaged' if damaged else 'lost'} (asked by {c.reported_by})", ip=client_ip(request))
     _alert(db, "decided", c, item, user)
     return _case_dict(c, item, _loc_names(db))
 

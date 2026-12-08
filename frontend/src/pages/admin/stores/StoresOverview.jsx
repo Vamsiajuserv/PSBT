@@ -25,7 +25,7 @@ export default function StoresOverview() {
         if (!summary && !pending && !consumables) { setFailed(true); return }
         setData({ summary, pending: pending?.total ?? null, toReceive: pending?.to_receive ?? null, shortages: pending?.shortages || 0, unsold: unsold?.total ?? null,
           low: (consumables?.items || []).filter((i) => i.low), activity: activity?.items || [],
-          out: issue?.total ?? null, overdue: issue?.overdue || 0, missing: missing?.total ?? null, expiry })
+          out: issue?.total ?? null, overdue: issue?.overdue || 0, awaiting: missing?.awaiting ?? null, missingNow: missing?.missing || 0, expiry })
       })
   }, [])
   useEffect(() => {
@@ -55,7 +55,7 @@ export default function StoresOverview() {
       {/* ── Needs attention ── */}
       <KpiGrid variant="cards" data-n={8}>
         <StatTile icon={Tag} color="#b45309" bg="bg-amber-50" title={tr('Receive & Tag')} value={v(data?.pending)}
-          sub={data?.shortages ? `${num(data.shortages)} ${tr('shortage(s) open')} ⚠` : tr('Receipts waiting for ID tags')} onClick={() => navigate('/admin/stores/pending')} />
+          sub={data?.shortages ? `${num(data.shortages)} ${tr('shortage(s) open')} ⚠` : tr('Receipts waiting for ID tags')} onClick={() => navigate(data?.shortages && !data?.pending ? '/admin/stores/pending?tab=short' : '/admin/stores/pending')} />
         {(by[AWAITING]?.count || 0) > 0 && (   // only pieces tagged before 2026-11-15 can still wait for a shelf
           <StatTile icon={MapPin} color="#c2410c" bg="bg-orange-50" title={tr('Awaiting Placement')} value={num(by[AWAITING].count)}
             sub={tr('Tagged, not yet on a shelf')} onClick={() => navigate(`/admin/stores/register?status=${encodeURIComponent(AWAITING)}`)} />)}
@@ -66,12 +66,13 @@ export default function StoresOverview() {
         <StatTile icon={Hourglass} color="#2563eb" bg="bg-blue-50" title={tr('Purchased Items')} value={v(data?.summary?.pending_manual)}
           sub={tr('Waiting for committee verification')} onClick={() => navigate('/admin/stores/manual')} />
         <StatTile icon={Send} color="#8a1c1c" bg="bg-maroon-50" title={tr('Out on issue')} value={v(data?.out)}
-          sub={data?.overdue ? `${num(data.overdue)} ${tr('overdue')} ⚠` : tr('Lent out, not yet back')} onClick={() => navigate('/admin/stores/issue')} />
-        <StatTile icon={SearchX} color="#dc2626" bg="bg-red-50" title={tr('Write-offs & Approvals')} value={v(data?.missing)}
-          sub={tr('Waiting for the committee')} onClick={() => navigate('/admin/stores/missing')} />
+          sub={data?.overdue ? `${num(data.overdue)} ${tr('overdue')} ⚠` : tr('Lent out, not yet back')} onClick={() => navigate(data?.overdue ? '/admin/stores/issue?tab=overdue' : '/admin/stores/issue')} />
+        {/* the number is what the Committee must decide; pieces still being looked for are the line below (2026-12-07) */}
+        <StatTile icon={SearchX} color="#dc2626" bg="bg-red-50" title={tr('Write-offs & Approvals')} value={v(data?.awaiting)}
+          sub={data?.missingNow ? `${tr('Waiting for the committee')} · ${num(data.missingNow)} ${tr('missing')} ⚠` : tr('Waiting for the committee')} onClick={() => navigate('/admin/stores/missing')} />
         <StatTile icon={CalendarClock} color="#dc2626" bg="bg-red-50" title={tr('Expiring soon')} value={v(data?.expiry?.total)}
           sub={data?.expiry?.first ? `${tr(data.expiry.first.name)} ${q3(data.expiry.first.left)} ${tr(data.expiry.first.unit || '')} · ${data.expiry.first.days_left < 0 ? tr('expired') : `${data.expiry.first.days_left} ${tr('days')}`}${data.expiry.expired ? ' ⚠' : ''}`
-            : tr('Batches expiring within 7 days')} onClick={() => navigate('/admin/stores/consumables')} />
+            : tr('Batches expiring within 7 days')} onClick={() => navigate('/admin/stores/consumables?tab=batches')} />
       </KpiGrid>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6">

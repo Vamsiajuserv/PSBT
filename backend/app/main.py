@@ -89,6 +89,10 @@ from .routers.almanac import ensure_upcoming_years, link_festival_master_on_star
 
 app = FastAPI(title=settings.APP_NAME, version="1.0.0")
 
+# Devotee mobiles masked for roles that may not see them (2026-12-07) — see app/privacy.py
+from .privacy import MobilePrivacyMiddleware   # noqa: E402
+app.add_middleware(MobilePrivacyMiddleware)
+
 # SEC-001: Add security headers middleware (must be added before CORS)
 app.add_middleware(SecurityHeadersMiddleware)
 

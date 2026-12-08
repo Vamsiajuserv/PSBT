@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { Plus, Pencil, X } from 'lucide-react'
 import { PageTitle, Pill, num } from '../../../components/admin/ui.jsx'
 import { StoresAPI, getErrorMessage } from '../../../api/client.js'
@@ -41,7 +42,7 @@ export default function StoreLocations() {
 
   return (
     <div>
-      <PageTitle title={tr('Store Locations')} subtitle={tr('Where tagged pieces are kept. Staff pick from this list when tagging or moving a piece.')}
+      <PageTitle title={tr('Store Locations')} subtitle={tr('Where tagged pieces and consumables are kept. Staff pick from this list when tagging, receiving or moving stock.')}
         actions={<button onClick={() => setDrawer({ name: '', loc_type: 'General', custodian: '', active: true })} className="btn-maroon !py-2.5"><Plus size={16} />{' '}<T>Add Location</T></button>} />
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-x-auto">
         <table className="w-full text-sm">
@@ -58,7 +59,8 @@ export default function StoreLocations() {
                 <td className="px-4 py-3 font-semibold text-gray-800">{tr(l.name)}</td>
                 <td className="px-4 py-3 text-gray-700">{tr(l.loc_type || '—')}</td>
                 <td className="px-4 py-3 text-gray-700">{staffName(l.custodian) || '—'}</td>
-                <td className="px-4 py-3 tabular-nums">{num(l.pieces)}</td>
+                <td className="px-4 py-3 tabular-nums">{l.pieces > 0
+                  ? <Link to={`/admin/stores/register?location_id=${l.id}`} className="text-maroon-700 font-semibold hover:underline">{num(l.pieces)}</Link> : num(l.pieces)}</td>
                 <td className="px-4 py-3"><Pill tone={l.active ? 'green' : 'gray'}>{tr(l.active ? 'Active' : 'Inactive')}</Pill></td>
                 <td className="px-4 py-3"><button onClick={() => setDrawer({ ...l, custodian: l.custodian || '', loc_type: l.loc_type || '' })} title={tr('Edit')} aria-label={tr('Edit')} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-700 hover:text-maroon-700"><Pencil size={15} /></button></td>
               </tr>

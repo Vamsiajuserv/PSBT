@@ -258,7 +258,7 @@ export default function StoresDayClosing() {
                 {data.live.attention.to_receive != null && <li className="flex items-center gap-2">{data.live.attention.to_receive ? <AlertTriangle size={15} className="text-amber-600" /> : <CheckCircle2 size={15} className="text-emerald-600" />}
                   <Link to="/admin/stores/pending" className="hover:underline">{num(data.live.attention.to_receive)} {tr('counter receipt(s) not yet received at the store')}</Link></li>}
                 {data.live.attention.shortages != null && <li className="flex items-center gap-2">{data.live.attention.shortages ? <AlertTriangle size={15} className="text-red-600" /> : <CheckCircle2 size={15} className="text-emerald-600" />}
-                  <Link to="/admin/stores/pending" className="hover:underline">{num(data.live.attention.shortages)} {tr('shortage(s) open')}</Link></li>}
+                  <Link to="/admin/stores/pending?tab=short" className="hover:underline">{num(data.live.attention.shortages)} {tr('shortage(s) open')}</Link></li>}
                 <li className="flex items-center gap-2">{data.live.attention.pending_tagging ? <AlertTriangle size={15} className="text-amber-600" /> : <CheckCircle2 size={15} className="text-emerald-600" />}
                   <Link to="/admin/stores/pending" className="hover:underline">{num(data.live.attention.pending_tagging)} {tr('receipt(s) waiting to be tagged')}</Link></li>
                 <li className="flex items-center gap-2">{data.live.attention.manual_pending ? <AlertTriangle size={15} className="text-amber-600" /> : <CheckCircle2 size={15} className="text-emerald-600" />}

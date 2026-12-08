@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Boxes, Store, Gavel, BadgeIndianRupee, Archive, Search, RotateCcw, PackageOpen, XCircle, Plus, Tags, CheckCircle2, AlertTriangle, MapPin, Send, SearchX, MoreHorizontal, List, LayoutGrid } from 'lucide-react'
 import { PageTitle, StatTile, KpiGrid, FilterPanel, Pill, Pager, inr, num, fmtDate } from '../../../components/admin/ui.jsx'
 import { StoresAPI, getErrorMessage } from '../../../api/client.js'
@@ -18,7 +18,8 @@ const IN_HAND = ['In Store', ISSUED, 'In Auction', 'In Open Sale', MISSING, WRIT
 const GONE_OUT = ['Sold', 'Written Off', KEPT, 'Used Up']
 const CHIP = { 'In Store': [Store, '#059669'], [ISSUED]: [Send, '#8a1c1c'], 'In Auction': [Gavel, '#d97706'], 'In Open Sale': [BadgeIndianRupee, '#7c3aed'],
   [MISSING]: [SearchX, '#dc2626'], [WRITEOFF_REQ]: [AlertTriangle, '#b45309'], [AWAITING]: [MapPin, '#c2410c'],
-  Sold: [BadgeIndianRupee, '#2563eb'], 'Written Off': [Archive, '#6b7280'], [KEPT]: [Send, '#6b7280'] }
+  Sold: [BadgeIndianRupee, '#2563eb'], 'Written Off': [Archive, '#6b7280'], [KEPT]: [Send, '#6b7280'],
+  'Used Up': [Archive, '#6b7280'] }   // a bundle used up — without it the chip row crashed the page (2026-12-07)
 const ALWAYS = ['In Store', ISSUED, MISSING, 'Sold', 'Written Off']
 
 // Where a piece came from, with its proof — two short lines
@@ -83,7 +84,8 @@ export default function StockRegister() {
   const NO_FILTER = { q: '', category_id: '', status: '', location_id: '', deity_used: '', origin: '', held: 'in' }
   // a link to a donation's pieces (?q=DON-…) shows them wherever they are now; ?status=Sold opens "Gone out"
   const initialHeld = GONE_OUT.includes(initialStatus) ? 'out' : params.get('q') ? '' : 'in'
-  const [f, setF] = useState({ ...NO_FILTER, q: params.get('q') || '', status: initialStatus, deity_used: initialDeity, origin: initialOrigin, held: initialHeld })
+  const initialLocation = /^\d+$/.test(params.get('location_id') || '') ? params.get('location_id') : ''   // from Store Locations (2026-12-07)
+  const [f, setF] = useState({ ...NO_FILTER, q: params.get('q') || '', status: initialStatus, deity_used: initialDeity, origin: initialOrigin, held: initialHeld, location_id: initialLocation })
   const [view, setView] = useState('pieces')     // pieces | byitem
   const [byItem, setByItem] = useState(null)
   const [applied, setApplied] = useState(f)
@@ -107,7 +109,8 @@ export default function StockRegister() {
     try {
       const [d, s] = await Promise.all([
         StoresAPI.items({ ...params, page, size: SIZE }),
-        StoresAPI.summary(applied.category_id ? { category_id: applied.category_id } : {}),
+        // the chips count what the filters show (all but the status and the In hand / Gone out tab) — 2026-12-07
+        StoresAPI.summary(Object.fromEntries(Object.entries(params).filter(([k]) => !['status', 'held'].includes(k)))),
       ])
       setRows(d.items); setTotal(d.total); setSum(s)
     } catch (ex) {
@@ -135,6 +138,17 @@ export default function StockRegister() {
   const tabStatuses = applied.held === 'out' ? GONE_OUT : applied.held === 'in' ? IN_HAND : [...IN_HAND, ...GONE_OUT]
   const tabTotal = (list) => list.reduce((n, st) => n + c(st), 0)
   const apply = () => { setPage(1); setApplied(f) }
+  // Track item (2026-12-07, Item Tracker left the menu): type / scan a sticker ID → that piece's history.
+  // A donation / receipt / hundi / manual-entry number covers many pieces: shows them here, wherever they are now.
+  const navigate = useNavigate()
+  const [track, setTrack] = useState('')
+  const goTrack = (e) => {
+    e.preventDefault()
+    const v = track.trim().toUpperCase()
+    if (!v) return
+    if (/^(DON|RCPT|HUN|MSE)-/.test(v)) { const z = { ...NO_FILTER, q: v, held: '' }; setF(z); setPage(1); setApplied(z); setView('pieces'); setTrack('') }
+    else navigate(itemPath(v))
+  }
   const clear = () => { const z = { ...NO_FILTER, held: applied.held || 'in' }; setF(z); setPage(1); setApplied(z) }
   const rowActions = (r) => [
     canIssue && issuable(r) && [tr('Issue'), Send, () => setIssueFor([r]), 'text-maroon-700'],
@@ -183,11 +197,15 @@ export default function StockRegister() {
     <div>
       <StoresTabs group="stock" />
       <PageTitle title={tr('Stock Register')} subtitle={tr('Every tagged piece the temple has received — where it is kept and where it went.')}
-        actions={<span className="inline-flex items-center gap-2">
+        actions={<span className="inline-flex flex-wrap items-center gap-2">
+          {canAccessKey(user, 'stores/item') && <form onSubmit={goTrack} className="relative" title={tr('Type or scan the ID on a sticker to see the full life of that piece.')}>
+            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+            <input className="input !py-2.5 !pl-9 w-44 font-mono uppercase" value={track} onChange={(e) => setTrack(e.target.value)}
+              placeholder={tr('Track item')} aria-label={tr('Track item')} /></form>}
           {canPlace && pickedAwaiting.length > 0 && <button onClick={() => setPlaceFor({ items: pickedAwaiting, location_id: '', note: '' })} className="btn-outline !py-2.5 !border-orange-300 !text-orange-700"><MapPin size={15} />{' '}{tr('Place selected')} ({pickedAwaiting.length})</button>}
           {canIssue && pickedInStore.length > 0 && <button onClick={() => setIssueFor(pickedInStore)} className="btn-outline !py-2.5"><Send size={15} />{' '}{tr('Issue selected')} ({pickedInStore.length})</button>}
           {canPrint && <button disabled={!pickedRows.length} onClick={() => setStickers(pickedRows)} title={pickedRows.length ? undefined : tr('Tick the pieces to print stickers for')} className="btn-outline !py-2.5 disabled:opacity-50 disabled:cursor-not-allowed"><Tags size={15} />{' '}{tr('Print stickers')}{pickedRows.length > 0 && ` (${pickedRows.length})`}</button>}
-          {canIssue && <Link to="/admin/stores/manual" className="btn-maroon !py-2.5"><Plus size={16} />{' '}<T>Manual Stock Entry</T></Link>}
+          {canIssue && <Link to="/admin/stores/manual?new=1" className="btn-maroon !py-2.5"><Plus size={16} />{' '}<T>Manual Stock Entry</T></Link>}
         </span>} />
 
       {/* In hand / Gone out (2026-11-16); the chips are that tab's statuses — click one to list just those pieces */}
@@ -207,7 +225,7 @@ export default function StockRegister() {
       {view === 'pieces' && <KpiGrid variant="chips" label={tr('Pieces by status')}>
         <StatTile icon={Boxes} color="#8a1c1c" title={tr('All')} value={sum ? num(tabTotal(tabStatuses)) : '—'} active={!applied.status} onClick={() => showStatus('')} />
         {tabStatuses.filter((st) => !sum || c(st) > 0 || ALWAYS.includes(st)).map((st) => (
-          <StatTile key={st} icon={CHIP[st][0]} color={CHIP[st][1]} title={tr(st)} value={sum ? num(c(st)) : '—'}
+          <StatTile key={st} icon={(CHIP[st] || [Boxes])[0]} color={(CHIP[st] || [, '#6b7280'])[1]} title={tr(st)} value={sum ? num(c(st)) : '—'}
             active={applied.status === st} onClick={() => showStatus(st)} />))}
       </KpiGrid>}
 

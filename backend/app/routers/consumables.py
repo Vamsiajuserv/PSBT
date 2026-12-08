@@ -207,6 +207,15 @@ def ledger(cid: int, db: Session = Depends(get_db), user=Depends(read)):
     cat = _quantity_category(db, cid)
     start = _start(db)
     names = _location_names(db)
+    out = _ledger_entries(db, cat, start, names)
+    rows_now = batches(db, cat, start)
+    return {**_balance_of(cat, rows_now, _used(db, cat.id)), "purchased_amount": purchase_amounts(db, [cat.id]).get(cat.id, 0.0),
+            "start_date": str(start), "entries": out, "locations": where_kept(rows_now, names)}
+
+
+def _ledger_entries(db: Session, cat: DonationCategory, start: date, names: dict) -> list[dict]:
+    """One item's ledger rows, oldest first, each with the balance after it (Ledger and History)."""
+    cid = cat.id
     at_ = lambda lid: names.get(lid) if lid else None
     rows = []
     for a in donation_arrivals(db, [cat], start):
@@ -249,9 +258,64 @@ def ledger(cid: int, db: Session = Depends(get_db), user=Depends(read)):
         out.append({**r, "date": str(r["date"]) if r["date"] else None, "at": r["at"].isoformat() if r["at"] else None,
                     "in": float(r["in"]) if r["in"] is not None else None,
                     "out": float(r["out"]) if r["out"] is not None else None, "balance": float(bal)})
-    rows_now = batches(db, cat, start)
-    return {**_balance_of(cat, rows_now, _used(db, cat.id)), "purchased_amount": purchase_amounts(db, [cat.id]).get(cat.id, 0.0),
-            "start_date": str(start), "entries": out, "locations": where_kept(rows_now, names)}
+    return out
+
+
+# History tab (client, design 1 picked 2026-12-08): every item's ledger in one list, newest first, with filters.
+# what: Donated | Purchased | Opening & other (came in) · Used · Moved · Waiting (donation not received yet)
+HISTORY_WHAT = (SRC_DONATED, SRC_PURCHASED, SRC_OTHER, "Used", "Moved", "Waiting")
+
+
+def _what(e: dict) -> str:
+    if e["kind"] == "Use":
+        return "Used"
+    if e["kind"] == "Move":
+        return "Moved"
+    return "Waiting" if e["status"] == "Waiting" else e["source"]
+
+
+@router.get("/history")
+def history(category_id: int | None = None, what: str = "", location_id: int | None = None,
+            date_from: date | None = None, date_to: date | None = None, q: str = "",
+            page: int = 1, size: int = 50, db: Session = Depends(get_db), user=Depends(read)):
+    """What came in, went out, moved or is waiting, for every consumable — newest first. Each row keeps its
+    item's balance after it. "totals" sums the whole filtered view per item (in · used · waiting); a
+    cancelled or rejected use, or a shortage still waiting for the committee, is listed but not counted."""
+    from ..helpers import validate_pagination
+    page, size = validate_pagination(page, size, max_size=5000)
+    if what and what not in HISTORY_WHAT:
+        raise HTTPException(422, "Choose what happened from the list.")
+    cats = _quantity_categories(db) if not category_id else [_quantity_category(db, category_id)]
+    start, names = _start(db), _location_names(db)
+    place = names.get(location_id) if location_id else None
+    if location_id and place is None:
+        raise HTTPException(404, "Location not found")
+    needle = q.strip().lower()
+    rows = []
+    for c in cats:
+        for e in _ledger_entries(db, c, start, names):
+            w = _what(e)
+            day = date.fromisoformat(e["date"]) if e["date"] else None
+            if what and w != what:
+                continue
+            if place and place not in (e.get("location"), e.get("from"), e.get("to")):
+                continue
+            if (date_from and (not day or day < date_from)) or (date_to and (not day or day > date_to)):
+                continue
+            if needle and needle not in " ".join(str(e.get(k) or "") for k in ("ref", "donation_code", "detail", "by")).lower():
+                continue
+            rows.append({**e, "what": w, "category_id": c.id, "item": c.name, "unit": c.unit})
+    rows.sort(key=lambda r: (r["date"] or "", r["at"] or ""), reverse=True)
+    totals = {}
+    for r in rows:
+        t = totals.setdefault(r["category_id"], {"category_id": r["category_id"], "item": r["item"], "unit": r["unit"],
+                                                 "in": 0.0, "used": 0.0, "waiting": 0.0})
+        if r["status"] == "Active":
+            t["in"] += r["in"] or 0
+            t["used"] += r["out"] or 0
+        t["waiting"] += r.get("waiting") or 0
+    return {"items": rows[(page - 1) * size: page * size], "total": len(rows),
+            "totals": sorted(totals.values(), key=lambda t: t["item"]), "what": list(HISTORY_WHAT), "start_date": str(start)}
 
 
 def _now() -> datetime:

@@ -117,3 +117,16 @@ tests in `tests/test_stores_alerts.py`.
   Payments need no alerts (routine, no approval step).
 - Next, with the Stores Officer review: Open Sale (Counter Staff to hear about new pieces and their price) and manual
   stock entries waiting for Committee verification.
+
+## More Stores alerts — user decision 2026-12-08 ("do A, B, C alerts")
+| Event | Who | Link | Cleared |
+|---|---|---|---|
+| (A) Manual stock entry with no bill, waiting for verification | Committee ("Stock entry waiting for verification") | Manual Entries | Verified or rejected by one member clears it for all |
+| (A) Manual stock entry rejected | Stores Officer + Administrator, with the reason | Manual Entries | — |
+| (B) Pieces put on Open Sale by the Committee | Counter Staff ("Pieces put on Open Sale": count, tags, price) | Open Sale | — |
+| (C) Fewer arrived at the store than billed / counted (SHT-…), counter receipt or Hundi custody | Committee + Administrator ("Fewer items arrived at the store") | Receive & Tag → Shortages | Rest received, or a member closes the shortage |
+A bought entry with a bill counts at once and alerts nobody. Category: A and C under "Stores approvals"; B is its own
+"Open Sale" category. Code: `stores_alert()` stages `manual` / `shortage` / `settled` and `open_sale_alert()` in
+`staff_alerts.py`, called from `routers/stores.py`, `stores_receive.py`, `open_sale.py`; tests `MoreStoresAlerts` in
+`tests/test_stores_alerts.py`. Not built (asked, not chosen): Items Lent Out overdue, consumable low stock / expiring.
+

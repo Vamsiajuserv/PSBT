@@ -263,7 +263,7 @@ export default function DonationMaster() {
                   {(drawer.data.tracking || 'Quantity') === 'Quantity' && (
                     <div><label className="label"><T>Low-stock warning at</T></label>
                       <NumberField min="0" step="0.001" value={drawer.data.low_stock_level ?? ''} onChange={(e) => setDrawer({ ...drawer, data: { ...drawer.data, low_stock_level: e.target.value } })} placeholder={tr('e.g. 10')} />
-                      <div className="text-[0.6875rem] text-gray-500 mt-1"><T>Consumables Stock shows "Low" when the balance falls to this level.</T></div>
+                      <div className="text-[0.6875rem] text-gray-500 mt-1"><T>Consumables shows "Low" when the balance falls to this level.</T></div>
                       <label className="mt-3 flex items-start gap-2 text-sm text-gray-700"><input type="checkbox" className="accent-maroon-700 mt-0.5" checked={!!drawer.data.track_expiry} onChange={(e) => setDrawer({ ...drawer, data: { ...drawer.data, track_expiry: e.target.checked } })} />
                         <span><T>Track expiry</T><span className="block text-[0.6875rem] text-gray-500"><T>Ask an expiry date at the counter and in Purchased Items (ghee, oil, rice). Use takes the batch that expires first.</T></span></span></label></div>
                   )}

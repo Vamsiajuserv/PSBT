@@ -370,3 +370,72 @@ class OpenSaleLists(Base_):
         self.assertEqual([s["tag_id"] for s in sold(q="9000000001")["items"]], ["SLV-00003"])
         self.assertEqual(sold(mode="UPI/QR Code")["amount"], 700.0)
         self.assertEqual([s["tag_id"] for s in sold(date_from=ist_today(), date_to=ist_today())["items"]], ["SLV-00004"])
+
+
+class ApprovalCounts(Base_):
+    """2026-12-07: Write-offs & Approvals — Missing now is only pieces not found, Awaiting committee is every
+    write-off and gold / silver change plus consumable count shortages, a damaged write-off is not 'lost'."""
+    def setUp(self):
+        super().setUp()
+        sr.record_check(sr.CheckIn(location_id=1, listed_ids=[1, 2, 3, 4], found_ids=[1, 2, 3]), self.req, self.db, self.officer)
+        r.write_off(1, r.ReasonIn(reason="Cracked at the base"), self.req, self.db, self.officer)       # Damaged
+        slip = self.issue([2])
+        si.return_items(slip["id"], si.ReturnIn(lines=[{"line_id": slip["lines"][0]["id"], "weight_g": 24.2}]),
+                        self.req, self.db, self.officer)                                                # Weight change
+
+    def shortage(self):
+        from app.models import ConsumableUse
+        from app.routers.consumables import PENDING
+        self.db.add(ConsumableUse(code="USE-0001", category_id=1, quantity=Decimal("2"), purpose="Count shortage",
+                                  used_on=ist_today(), status=PENDING))
+        self.db.commit()
+
+    def test_summary_and_badge(self):
+        s = si.missing_summary(self.db, self.officer)
+        self.assertEqual((s["missing_now"], s["awaiting_committee"], s["shortages_waiting"]), (1, 2, 0))
+        self.assertEqual(si.missing_count(self.db, self.officer), {"total": 3, "awaiting": 2, "missing": 1})
+        self.shortage()
+        self.assertEqual(si.missing_summary(self.db, self.officer)["shortages_waiting"], 1)
+        self.assertEqual(si.missing_count(self.db, self.officer), {"total": 4, "awaiting": 3, "missing": 1})
+
+    def test_damaged_write_off_is_not_counted_as_lost(self):
+        damaged = si.list_missing("open", self.db, self.officer, kind="Damaged")["items"][0]
+        si.approve_lost(damaged["id"], self.req, self.db, self.committee)
+        s = si.missing_summary(self.db, self.officer)
+        self.assertEqual((s["damaged_month"], s["lost_month"], s["awaiting_committee"]), (1, 0, 1))
+        missing = si.list_missing("open", self.db, self.officer, kind="Missing")["items"][0]
+        si.report_lost(missing["id"], si.ReasonIn(reason="Not found after 2 checks"), self.req, self.db, self.officer)
+        si.approve_lost(missing["id"], self.req, self.db, self.committee)
+        s = si.missing_summary(self.db, self.officer)
+        self.assertEqual((s["damaged_month"], s["lost_month"], s["missing_now"]), (1, 1, 0))
+
+    def test_kind_filter(self):
+        ls = lambda k: [(c["tag_id"], c["kind"]) for c in si.list_missing("open", self.db, self.officer, kind=k)["items"]]
+        self.assertEqual(ls("Damaged"), [("SLV-00001", "Damaged")])
+        self.assertEqual(ls("Change"), [("SLV-00002", "Weight")])
+        self.assertEqual(ls("Missing"), [("SLV-00004", "Missing")])
+        self.assertEqual(len(ls("")), 3)
+
+
+class SlipTabs(Base_):
+    def test_overdue_tab_and_paging(self):
+        today = ist_today()
+        for n in (1, 2, 3):
+            self.issue([n], return_by=today + timedelta(n))
+        with mock.patch.object(si, "ist_today", return_value=today + timedelta(2)):
+            # on day +2: slip 1 (due +1) is overdue; slip 2 (due +2) is due today, not overdue
+            od = si.list_slips("overdue", "", self.db, self.officer)
+            self.assertEqual((od["total"], [s["code"] for s in od["items"]]), (1, ["ISS-0001"]))
+        self.assertEqual(si.list_slips("overdue", "", self.db, self.officer)["total"], 0)
+        out = si.list_slips("out", "", self.db, self.officer, page=2, size=2)
+        self.assertEqual((out["total"], [s["code"] for s in out["items"]]), (3, ["ISS-0003"]))
+        hist = si.list_slips("history", "", self.db, self.officer, page=1, size=2)
+        self.assertEqual((hist["total"], [s["code"] for s in hist["items"]]), (3, ["ISS-0003", "ISS-0002"]))
+        # a returned slip leaves Out now and Overdue but stays in History
+        slip = si.list_slips("out", "ISS-0001", self.db, self.officer)["items"][0]
+        si.return_items(slip["id"], si.ReturnIn(lines=[{"line_id": slip["lines"][0]["id"], "weight_g": 25.5}]),
+                        self.req, self.db, self.officer)
+        with mock.patch.object(si, "ist_today", return_value=today + timedelta(2)):
+            self.assertEqual(si.list_slips("overdue", "", self.db, self.officer)["total"], 0)
+        self.assertEqual(si.list_slips("out", "", self.db, self.officer)["total"], 2)
+        self.assertEqual(si.list_slips("history", "", self.db, self.officer)["total"], 3)

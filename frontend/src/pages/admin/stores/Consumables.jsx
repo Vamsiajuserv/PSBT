@@ -10,6 +10,8 @@ import { promptDialog, confirmDialog, toast } from '../../../components/common/D
 import { T, tr, personName, useLang, getLang } from '../../../i18n/LanguageContext.jsx'
 import { canWriteStores, canManageStores, isAdminUser, staffName, storeDetail, sourceRef, sourceSplit, useStoresMeta, StoresTabs } from './shared.jsx'
 import { useTemple } from '../../../lib/SiteContext.jsx'
+import ShortageApprovals from './ShortageApprovals.jsx'
+import ConsumableHistory from './ConsumableHistory.jsx'
 import { guardExport } from '../../../lib/exportGuard.js'
 
 const PURPOSES = ['Nithya Pooja – Deepam', 'Abhishekam', 'Annadanam', 'Prasadam', 'Festival', 'Homam', 'Other']
@@ -47,7 +49,9 @@ export default function Consumables() {
   const [lf, setLf] = useState(NO_LEDGER_FILTER)    // ledger filters (the whole ledger is loaded; filtered here)
   const [startEdit, setStartEdit] = useState(null)
   const [slip, setSlip] = useState(null)
-  const [tab, setTab] = useState('balance')
+  // ?tab=batches opens Batches & Expiry (the Overview's "Expiring soon" — 2026-12-07)
+  // ?tab=history opens History (client picked design 1, 2026-12-08)
+  const [tab, setTab] = useState(() => { const t = new URLSearchParams(window.location.search).get('tab'); return ['batches', 'history'].includes(t) ? t : 'balance' })
   const [moveFor, setMoveFor] = useState(null)   // { item, from, to, quantity, note }
   const { activeLocations } = useStoresMeta()
   // ▸ Quick look (2026-11-27): an item's row opens in place — who gave it (last 5) beside what it was used for
@@ -69,12 +73,9 @@ export default function Consumables() {
   }
   const navigate = useNavigate()
 
-  // Physical count: shortages waiting for a committee member (never the one who counted)
-  const [pending, setPending] = useState([])
-  const canDecideCount = user?.role === 'Committee' || isAdminUser(user)
+  // Physical count: shortages waiting for a committee member — ShortageApprovals (also on Write-offs & Approvals)
   const load = useCallback(() => {
     setLoading(true); setLoadErr('')
-    StoresAPI.countPending().then((r) => setPending(r.items || [])).catch(() => setPending([]))
     return StoresAPI.consumables().then((d) => { setData(d); setQuick((q) => { Object.keys(q).forEach((cid) => fetchQuick(Number(cid))); return q }) })
       .catch((ex) => { setLoadErr(errText(ex, "Couldn't load — check your connection and retry.")); setData(null) })
       .finally(() => setLoading(false))
@@ -141,19 +142,6 @@ export default function Consumables() {
       load(); changed()
     } catch (ex) { toast(errText(ex, 'Could not save the count.'), 'error') }
   }
-  async function decideShortage(p, ok) {
-    if (ok) {
-      if (!(await confirmDialog({ title: `${tr('Approve shortage')} — ${p.code}`, confirmLabel: tr('Approve'),
-        message: `${tr(p.item)}: ${q3(p.quantity)} ${tr(p.unit || '')} ${tr('comes off the balance.')} ${tr(p.notes || '')}` }))) return
-      try { await StoresAPI.approveShortage(p.id); toast(tr('Approved.')); load() } catch (ex) { toast(errText(ex, 'Could not approve.'), 'error') }
-    } else {
-      const res = await promptDialog({ title: `${tr('Reject shortage')} — ${p.code}`, tone: 'danger', confirmLabel: tr('Reject'),
-        fields: [{ k: 'reason', label: tr('Reason'), required: true, placeholder: tr('e.g. Recount tomorrow') }] })
-      if (!res) return
-      try { await StoresAPI.rejectShortage(p.id, res.reason.trim()); toast(tr('Rejected.')); load() } catch (ex) { toast(errText(ex, 'Could not reject.'), 'error') }
-    }
-  }
-
   async function writeOff(i) {
     const res = await promptDialog({ title: `${tr('Write off expired')} — ${tr(i.name)}`, tone: 'danger', confirmLabel: tr('Write off'),
       message: `${q3(i.expired_left)} ${tr(i.unit || '')} ${tr('is past its expiry date. It is taken out of stock and shown in the ledger as "Expired — written off".')}`,
@@ -185,12 +173,12 @@ export default function Consumables() {
   return (
     <div>
       <StoresTabs group="stock" />
-      <PageTitle title={tr('Consumable Stock Management')} subtitle={tr('Oil, ghee, rice and other items used in the temple — received, used and what is left.')}
+      <PageTitle title={tr('Consumables')} subtitle={tr('Oil, ghee, rice and other items used in the temple — received, used and what is left.')}
         help={tr('Stock already in the store is entered once as an opening balance (Purchased Items), verified by the committee.')}
         actions={canWrite && <Link to="/admin/stores/manual" className="btn-outline !py-2.5"><Plus size={16} />{' '}<T>Add Stock</T></Link>} />
 
       <div className="flex flex-wrap items-center gap-1 mb-3">
-        {[['balance', 'Balance'], ['batches', 'Batches & Expiry']].map(([k, l]) => (
+        {[['balance', 'Balance'], ['history', 'History'], ['batches', 'Batches & Expiry']].map(([k, l]) => (
           <button key={k} onClick={() => setTab(k)} className={`px-4 py-2 rounded-lg text-[0.8125rem] font-semibold ${tab === k ? 'bg-maroon-700 text-cream' : 'text-gray-600 hover:bg-gray-100'}`}>{tr(l)}</button>))}
         {data && (
         <div className="ml-auto flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.75rem] text-gray-500">
@@ -208,22 +196,8 @@ export default function Consumables() {
         )}
       </div>
 
-      {pending.length > 0 && (
-        <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50/70 px-4 py-3 text-[0.8125rem]">
-          <div className="font-semibold text-amber-900 mb-1.5"><AlertTriangle size={14} className="inline mr-1" />{tr('Stock count shortages waiting for the committee')}</div>
-          {pending.map((p) => (
-            <div key={p.id} className="flex flex-wrap items-center gap-2 py-1 border-t border-amber-100 first:border-0">
-              <span className="font-mono text-[0.75rem]">{p.code}</span><b>{tr(p.item)}</b>
-              <span>{tr('short')} {q3(p.quantity)} {tr(p.unit || '')}</span>
-              <span className="text-gray-600 text-[0.75rem]">{tr(p.notes || '')} — {staffName(p.created_by)}</span>
-              {canDecideCount && p.created_by !== user?.username && (
-                <span className="ml-auto flex gap-1.5">
-                  <button onClick={() => decideShortage(p, true)} className="h-7 px-2.5 rounded-lg border border-emerald-300 text-emerald-700 hover:bg-emerald-50 text-[0.75rem] font-semibold">{tr('Approve')}</button>
-                  <button onClick={() => decideShortage(p, false)} className="h-7 px-2.5 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 text-[0.75rem] font-semibold">{tr('Reject')}</button>
-                </span>)}
-            </div>))}
-        </div>)}
-      {tab === 'batches' ? <Batches canEdit={isAdmin} /> : (
+      <ShortageApprovals onDone={load} />
+      {tab === 'history' ? <ConsumableHistory items={data?.items || []} /> : tab === 'batches' ? <Batches canEdit={isAdmin} /> : (
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-x-auto">
         <table className="w-full text-sm">
           <thead><tr className="bg-gray-50/70 text-left text-[0.6875rem] uppercase tracking-wide text-gray-700">

@@ -20,6 +20,7 @@ import { addDaysISO, planValidUntil, planSpan } from '../../lib/planTerms.js'
 import { festDaysLeftMsg, festTicketNote } from '../../lib/festivalPlan.js'
 import { useActivePlans, activeTag } from '../../lib/activePlans.js'
 import { planSlots, slotIsOver, slotPeriod, isRange, isTempleHours, NOTE_VEHICLE, closedSlotMsg } from '../../lib/slots.js'
+import { PrintMobileToggle, usePrintMobile } from '../../components/admin/PrintMobile.jsx'
 import { halfLabel, halfRange, halfPeriod, PERIODS } from '../../lib/halfSlots.js'
 
 // ── Advance Booking (redesigned 2026-11-15 — docs/plans/ADVANCE-BOOKING-FINDINGS.md) ──
@@ -59,6 +60,7 @@ function ticketValidity(t) {
 }
 
 export default function NewBooking() {
+  const [showMobile] = usePrintMobile()   // "Show mobile number on print" — remembered on this computer
   const langCtx = useLang()
   const lang = langCtx?.lang || 'en'
   const nav = useNavigate()
@@ -495,7 +497,8 @@ export default function NewBooking() {
           <div className="w-12 h-12 rounded-full bg-emerald-600 text-white grid place-items-center shrink-0"><Check size={26} /></div>
           <div className="flex-1 min-w-[14rem]"><h2 className="font-serif text-xl font-bold text-emerald-700"><T>Booking Successful!</T></h2>
             <p className="text-[0.8125rem] text-gray-600">{personName(devotee, lang)} · {result.tickets.length} {tr(result.tickets.length === 1 ? 'pooja' : 'poojas')} · <b>₹{money2(result.total)}</b> {tr('paid by')} {modeLabel(result.method)}{result.utr ? ` (UTR ${result.utr})` : ''} · {result.paidAt}</p></div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <PrintMobileToggle className="mr-1" />
             <button onClick={() => window.print()} className="btn-outline"><Printer size={15} />{' '}{tr('Print Ticket / Receipt')}</button>
             <button onClick={startNew} className="btn-outline"><Plus size={15} />{' '}<T>New Booking</T></button>
             <button onClick={() => nav('/admin/bookings')} className="btn-maroon"><ArrowLeft size={15} />{' '}<T>Back to Bookings</T></button>
@@ -521,7 +524,8 @@ export default function NewBooking() {
                 }>
                   <TField k={tr('Bill No')} v={first.bill_no || first.receipt_no} mono />
                   <TField k={tr('Poojas')} v={`${result.tickets.length} ${tr('poojas')} · ${tr('one QR for all')}`} />
-                  <TField k={tr('Devotee')} v={<>{personName(devotee, lang)}<span className="block text-[0.6875rem] text-gray-500 font-normal">{devotee.mobile}</span></>} />
+                  {/* the mobile only when "Show mobile number on print" is ticked (client, 2026-12-07) */}
+                  <TField k={tr('Devotee')} v={<>{personName(devotee, lang)}{showMobile && devotee.mobile && <span className="block text-[0.6875rem] text-gray-500 font-normal">{devotee.mobile}</span>}</>} />
                   {(first.gothram || first.nakshatram || first.rasi) && <TField k={tr('Sankalpam')} v={[first.gothram, first.nakshatram, first.rasi].filter(Boolean).join(' · ')} />}
                   {first.beneficiary_name && <TField k={tr('In the name of')} v={first.beneficiary_name} />}
                   {participants.length > 0 && <TField k={tr('Participants')} v={participants.map((p) => personName({ name: p.name }, lang)).join(', ')} />}
@@ -575,7 +579,8 @@ export default function NewBooking() {
                 }>
                   <TField k={tr('Receipt No')} v={t.receipt_no} mono />
                   <TField k={tr('Ticket Number')} v={t.ticket_no} mono />
-                  <TField k={tr('Devotee')} v={<>{personName(devotee, lang)}<span className="block text-[0.6875rem] text-gray-500 font-normal">{devotee.mobile}</span></>} />
+                  {/* the mobile only when "Show mobile number on print" is ticked (client, 2026-12-07) */}
+                  <TField k={tr('Devotee')} v={<>{personName(devotee, lang)}{showMobile && devotee.mobile && <span className="block text-[0.6875rem] text-gray-500 font-normal">{devotee.mobile}</span>}</>} />
                   {(t.gothram || t.nakshatram || t.rasi) && <TField k={tr('Sankalpam')} v={[t.gothram, t.nakshatram, t.rasi].filter(Boolean).join(' · ')} />}
                   {t.beneficiary_name && <TField k={tr('In the name of')} v={t.beneficiary_name} />}
                   {participants.length > 0 && <TField k={tr('Participants')} v={participants.map((p) => personName({ name: p.name }, lang)).join(', ')} />}

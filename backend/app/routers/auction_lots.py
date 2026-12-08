@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from .devotees import buyer_devotee
 from ..helpers import assert_txn_date_open, assert_utr, ist_today, next_code_seq
-from ..models import Auction, AuctionPiece, AuctionSale, DonationCategory, StockItem, StockMovement, StoreLocation
+from ..models import Auction, AuctionPiece, AuctionSale, Devotee, DonationCategory, StockItem, StockMovement, StoreLocation
 from ..schemas import AuctionOut, AuctionPaymentIn, AuctionStockCreate, DonationVoidIn, LotResultIn
 from ..security import RequireModule, RequireRole, log_action, client_ip
 from ..helpers import is_indian_mobile  # mobile / email format (2026-11-26)
@@ -129,6 +129,14 @@ def record_lot_result(aid: int, body: LotResultIn, request: Request, db: Session
     if au.auction_date and au.auction_date > ist_today():
         raise HTTPException(422, "Cannot record result for a future-dated auction. The auction must have occurred first.")
     pieces = {p.id: p for p in au.pieces}
+    # A Committee member sees buyers' numbers masked (app/privacy.py): a masked number sent back stands
+    # for this auction's earlier buyer, or the picked devotee's — never stored masked (2026-12-07)
+    from ..privacy import unmask
+    earlier = [s_.buyer_mobile for s_ in au.sales]
+    for line in body.lines:
+        picked = db.get(Devotee, line.devotee_id) if line.devotee_id else None
+        line.buyer_mobile = unmask(line.buyer_mobile, *earlier, picked.mobile if picked else None,
+                                   who=line.buyer_name)
     # Each buyer's 10-digit mobile — to contact them for payment (2026-11-15)
     for line in body.lines:
         m = (line.buyer_mobile or "").strip()

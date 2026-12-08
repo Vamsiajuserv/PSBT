@@ -21,6 +21,7 @@ import { festDaysLeftMsg, festTicketNote } from '../../lib/festivalPlan.js'
 import { useActivePlans, activeTag } from '../../lib/activePlans.js'
 import ParticipantsInput from '../../components/common/ParticipantsInput.jsx'
 import { slotIsOver, slotPeriod, isRange, isTempleHours, NOTE_VEHICLE, closedSlotMsg } from '../../lib/slots.js'
+import { PrintMobileToggle, usePrintMobile } from '../../components/admin/PrintMobile.jsx'
 import { halfLabel, halfRange, halfPeriod, PERIODS } from '../../lib/halfSlots.js'
 
 // ── Constants ──
@@ -1432,6 +1433,7 @@ function BookingItemDetails({ item, updateMeta, pournamiDates, festivalFor, lang
 }
 
 function BillReceiptModal({ bill, onClose, lang }) {
+  const [showMobile] = usePrintMobile()   // "Show mobile number on print" — remembered on this computer
   const line = bill.lines?.[0] || {}
   const booking = line?.booking || {}
   const isMultiItem = (bill.lines?.length || 0) > 1
@@ -1460,7 +1462,8 @@ function BillReceiptModal({ bill, onClose, lang }) {
             {isMultiItem && bill.billNo
               ? <TF label={tr("Poojas")} value={`${bill.lines.length} ${tr('poojas')} · ${tr('one QR for all')}`} />
               : <TF label={tr("Ticket No")} value={booking?.ticket_no || booking?.booking_code} mono />}
-            <TF label={tr("Devotee")} value={<>{personName({ name: bill.name }, lang)}<span className="block text-[0.6875rem] text-gray-700 font-normal">{bill.mobile}</span></>} />
+            {/* the mobile only when "Show mobile number on print" is ticked (client, 2026-12-07) */}
+            <TF label={tr("Devotee")} value={<>{personName({ name: bill.name }, lang)}{showMobile && bill.mobile && <span className="block text-[0.6875rem] text-gray-700 font-normal">{bill.mobile}</span>}</>} />
 
             {(bill._gothram || bill._nakshatram || bill._rasi) && (
               <TF label={tr("Sankalpam")} value={[bill._gothram, bill._nakshatram, bill._rasi].filter(Boolean).join(' · ')} wide />
@@ -1573,6 +1576,7 @@ function BillReceiptModal({ bill, onClose, lang }) {
           </TicketShell>
         </div>
 
+        <div className="px-5 pt-3 print:hidden"><PrintMobileToggle /></div>
         <div className="flex gap-2 px-5 py-4 border-t border-gray-100 print:hidden">
           <button onClick={() => window.print()} className="btn-outline flex-1 justify-center"><Printer size={15} /> <T>Print Ticket</T></button>
           <button onClick={onClose} className="btn-maroon flex-1 justify-center"><Plus size={15} /> <T>New Booking</T></button>

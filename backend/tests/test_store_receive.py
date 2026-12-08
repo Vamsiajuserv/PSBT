@@ -297,6 +297,16 @@ class HundiReceive(unittest.TestCase):
         self.assertEqual(r.pending_count(self.db, self.officer)["shortages"], 1)
         self.assertEqual([x["receipt_no"] for x in sr.list_shortages("open", self.db, self.officer)["items"]], ["HUN-2026-00001"])
 
+    def test_fewer_arrived_after_tagging_is_never_below_what_is_tagged(self):
+        rows = {x["source_ref"]: x for x in r.pending_tagging(self.db, self.officer)["items"]}
+        self.assertTrue(rows["HUN-2026-00001"]["can_receive"])                 # under Receive at store
+        self.assertFalse(rows["HUN-2026-00002"]["can_receive"])                # old custody: tagged directly
+        self.tag(1, 12, 2, 20)                                                 # 20 g of silver already has an ID
+        self.assertIn("20 g already tagged", self.status(422, lambda: self.receive(silver="19", jewel=True,
+                                                                                    reason="Not handed over yet by counter")))
+        out = self.receive(silver="20", reason="Not handed over yet by counter")
+        self.assertEqual({l["item_name"]: l["short"] for l in out["lines"]}, {"Gold": 0, "Silver": 5, "Jewellery": 0})
+
     def test_rest_received_settles_it(self):
         self.receive(silver="23", jewel=False, reason="Counted wrong at counter")
         rest = lambda lines: sr.receive_hundi_rest(1, sr.HundiRestIn(lines=lines), self.req, self.db, self.officer)

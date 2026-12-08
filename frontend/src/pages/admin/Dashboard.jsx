@@ -32,7 +32,7 @@ const OVERVIEW_ICONS = {
 const OVERVIEW_ROUTE = {
   'Pooja Bookings': '/admin/bookings', 'Donations Received': '/admin/donations',
   'Annadanam Sponsors': '/admin/donations?view=annadanam', 'Hundi Collection': '/admin/hundi',
-  'Auction Sales': '/admin/auction', 'Other Material Sales': '/admin/waste-sales', 'Open Sale (Stores)': '/admin/stores/open-sale',
+  'Auction Sales': '/admin/auction', 'Other Material Sales': '/admin/waste-sales', 'Open Sale (Stores)': '/admin/stores/sold',
 }
 // Alerts arrive as a key plus values, so the sentence is built in the reader's
 // language instead of being assembled as English on the server. `text` is the

@@ -238,6 +238,9 @@ def receive(did: int, body: ReceiveIn, request: Request, db: Session = Depends(g
                detail=f"{d.receipt_no} received {_qty(body.quantity)} of {_qty(billed)} {unit}" + (f" → {loc.name}" if loc else "")
                       + (f" — {rec.short_code} short {_qty(billed - body.quantity)}" if short else ""),
                ip=client_ip(request))
+    if short:
+        _short_alert(db, "shortage", rec, user, item=d.fund,
+                     what=f"{d.receipt_no}: {_qty(body.quantity)} of {_qty(billed)} {unit}".strip())
     return _rec_dict(rec, d, _staff_names(db, [d.created_by]))
 
 
@@ -270,6 +273,8 @@ def receive_rest(did: int, body: RestIn, request: Request, db: Session = Depends
     log_action(db, username=user.username, action="UPDATE", entity="StoreReceipt",
                detail=f"{d.receipt_no} {rec.short_code}: received {_qty(body.quantity)} more"
                       + (" — shortage settled" if rec.status == RECEIVED else ""), ip=client_ip(request))
+    if rec.status == RECEIVED:
+        _short_alert(db, "settled", rec, user)
     return _rec_dict(rec, d, _staff_names(db, [d.created_by]))
 
 
@@ -303,6 +308,7 @@ def close_receipt_shortage(rid: int, body: CloseIn, request: Request, db: Sessio
                          if _line_short(l) > 0) if rec.hundi_id else f"{_qty(rec.received)} of {_qty(rec.billed)}")
     log_action(db, username=user.username, action="UPDATE", entity="StoreReceipt",
                detail=f"{rec.receipt_no} {rec.short_code} closed at {settled} — {body.note[:120]}", ip=client_ip(request))
+    _short_alert(db, "settled", rec, user)
     src = h or d
     return _rec_dict(rec, d, _staff_names(db, [src.created_by] if src else []), h)
 
@@ -352,6 +358,14 @@ def _unit(mode: str) -> str:
     return "g" if mode == "weight" else "piece(s)"
 
 
+def _short_alert(db: Session, stage: str, rec: StoreReceipt, user, item: str | None = None, what: str | None = None) -> None:
+    """Fewer arrived than billed / counted (2026-12-08): the Committee + Administrator hear of it; it clears for
+    them once the rest arrives or a member closes the shortage."""
+    from ..staff_alerts import stores_alert
+    stores_alert(db, stage, entity="StoreReceipt", entity_id=rec.id, actor=user,
+                 params={"code": rec.short_code, "item": item, "what": what, "reason": rec.short_reason} if stage == "shortage" else {})
+
+
 @router.post("/hundi/{hid}", status_code=201)
 def receive_hundi(hid: int, body: HundiReceiveIn, request: Request, db: Session = Depends(get_db), user=Depends(receiver)):
     """Count hundi valuables in at the store, line by line, against the Committee-verified count."""
@@ -365,6 +379,8 @@ def receive_hundi(hid: int, body: HundiReceiveIn, request: Request, db: Session 
     if set(given) != {li.id for li in hl}:
         raise HTTPException(409, f"Enter what was received for every counted line of {h.code} — reload the list.")
     lines, shorts = [], []
+    from .stores import _hundi_progress
+    done = {l["line_id"]: Decimal(str(l["done"])) for l in _hundi_progress(db, h)["lines"]}
     for li in hl:
         mode, counted = _line_need(li)
         got = _line_amount(li, mode, given[li.id])
@@ -372,6 +388,10 @@ def receive_hundi(hid: int, body: HundiReceiveIn, request: Request, db: Session 
         if got > counted + tol:
             raise HTTPException(422, f"{li.item_name}: more than the committee counted ({_qty(counted)} {_unit(mode)}). "
                                      "Check the count with the committee first.")
+        # "Fewer arrived" after some pieces were tagged: never below what already has an ID (2026-12-07)
+        if got + tol < done.get(li.id, Decimal("0")):
+            raise HTTPException(422, f"{li.item_name}: {_qty(done[li.id])} {_unit(mode)} already tagged — "
+                                     "enter at least that much.")
         line = {"line_id": li.id, "item_name": li.item_name, "item_type": li.item_type, "mode": mode,
                 "counted": float(counted), "received": float(got), "value": float(li.value or 0)}
         lines.append(line)
@@ -399,6 +419,10 @@ def receive_hundi(hid: int, body: HundiReceiveIn, request: Request, db: Session 
                detail=f"{h.code} valuables received" + (f" — {rec.short_code} short: " + ", ".join(
                    f"{l['item_name']} {_qty(_line_short(l))} {_unit(l['mode']) if l['mode'] != 'value' else 'not received'}"
                    for l in shorts) if shorts else ""), ip=client_ip(request))
+    if shorts:
+        _short_alert(db, "shortage", rec, user, item="Hundi valuables", what=f"{h.code}: " + ", ".join(
+            f"{l['item_name']} {_qty(_line_short(l))} {_unit(l['mode'])} short" if l["mode"] != "value" else f"{l['item_name']} not received"
+            for l in shorts))
     return _rec_dict(rec, None, _staff_names(db, [h.created_by]), h)
 
 
@@ -443,6 +467,8 @@ def receive_hundi_rest(hid: int, body: HundiRestIn, request: Request, db: Sessio
     log_action(db, username=user.username, action="UPDATE", entity="StoreReceipt",
                detail=f"{h.code} {rec.short_code}: received more valuables" + (" — shortage settled" if not left else ""),
                ip=client_ip(request))
+    if not left:
+        _short_alert(db, "settled", rec, user)
     return _rec_dict(rec, None, _staff_names(db, [h.created_by]), h)
 
 

@@ -235,6 +235,42 @@ class Bought(Store):
                          (2, 2, 1, 30.0, True))
         self.assertEqual(r.items_by_type(origin="Donated", db=self.db, user=self.officer)["items"], [])
 
+    def test_manual_list_shows_tagging_progress(self):
+        """Manual Entries (2026-12-07): a counted entry of a tagged item says how far its tagging got, so
+        "Tag items" goes once every piece has an ID; quantity items and entries still waiting show none."""
+        m = self.buy(cid=2, qty="40", location_id=1, shop="Venkatesa Stores", bill="VS-1")
+        ghee = self.buy(cid=1, qty="5", location_id=1, bill="B-7")
+        wait = r.create_manual(r.ManualIn(category_id=3, quantity=Decimal("4"), source="Old stock in store", reason="Found",
+                                          location_id=1), self.req, self.db, self.officer)
+        row = lambda e: next(x for x in r.list_manual("", self.db, self.officer)["items"] if x["id"] == e["id"])
+        self.assertEqual((row(ghee)["tagging"], row(wait)["tagging"]), (None, None))
+        self.assertFalse(row(m)["tagging"]["complete"])
+        r.tag_items(r.TagIn(source_type="Manual", source_id=m["id"], rows=[r.TagRow(location_id=1, weight_g=Decimal("25"))]),
+                    self.req, self.db, self.officer)
+        self.assertFalse(row(m)["tagging"]["complete"])
+        r.tag_items(r.TagIn(source_type="Manual", source_id=m["id"], rows=[r.TagRow(location_id=1, weight_g=Decimal("15"))]),
+                    self.req, self.db, self.officer)
+        self.assertTrue(row(m)["tagging"]["complete"])
+
+    def test_register_counts_follow_the_list_filters(self):
+        """Stock Register (2026-12-07): the status chips are counted with the same filters as the list."""
+        self.db.add(r.StoreLocation(id=2, code="LOC-0002", name="Rack 2", active=True)); self.db.commit()
+        m = self.buy(cid=2, qty="40", location_id=1, shop="Venkatesa Stores", bill="VS-1")
+        r.tag_items(r.TagIn(source_type="Manual", source_id=m["id"], rows=[r.TagRow(location_id=1, weight_g=Decimal("25")),
+                                                                            r.TagRow(location_id=2, weight_g=Decimal("15"))]),
+                    self.req, self.db, self.officer)
+        a, b = sorted(self.db.query(r.StockItem).all(), key=lambda i: i.id)
+        b.status = "Sold"; self.db.commit()
+        S = lambda **kw: {k: v["count"] for k, v in r.summary(db=self.db, user=self.officer, **kw)["by_status"].items() if v["count"]}
+        self.assertEqual(S(), {"In Store": 1, "Sold": 1})
+        self.assertEqual(S(location_id=2), {"Sold": 1})
+        self.assertEqual(S(q=a.tag_id), {"In Store": 1})
+        self.assertEqual(S(q="venkatesa"), {"In Store": 1, "Sold": 1})        # shop name, as in the list
+        self.assertEqual(S(origin="Donated"), {})
+        self.assertEqual(S(origin="Bought"), {"In Store": 1, "Sold": 1})
+        self.assertEqual(S(deity_used=True), {})
+        self.assertTrue(r.summary(db=self.db, user=self.officer, location_id=2)["balanced"])
+
     def test_unknown_source_is_refused(self):
         with self.assertRaises(ValidationError):
             r.ManualIn(category_id=1, quantity=Decimal("2"), source="Found on the road", reason="Something")

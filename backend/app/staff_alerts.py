@@ -62,7 +62,7 @@ BIG_DEFAULT = Decimal(10000)
 KEEP_DAYS = 90            # alerts older than this are hidden and then deleted (client 2026-11-13)
 
 # Alert pages group alerts by category (= the event), in this order.
-CATEGORIES = ["hundi", "auction", "other_sale", "stores_approval", "valuable", "material", "medical", "sponsorship",
+CATEGORIES = ["hundi", "auction", "other_sale", "stores_approval", "open_sale", "valuable", "material", "medical", "sponsorship",
               "annadanam", "donation_big"]
 COMMITTEE = "Committee"
 COUNTER = "Counter Staff"
@@ -476,20 +476,34 @@ STORES_TITLES = {
     "change": "Gold / silver change waiting for approval",
     "count": "Stock count shortage waiting for approval",
     "rejected": "Stores request rejected by the committee",
+    "manual": "Stock entry waiting for verification",          # 2026-12-08
+    "shortage": "Fewer items arrived at the store",            # 2026-12-08
 }
+# Where each alert opens (2026-12-08): the screen the request is decided on
+STORES_LINKS = {"ManualStockEntry": "/admin/stores/manual", "StoreReceipt": "/admin/stores/pending?tab=short"}
 
 
 def stores_alert(db: Session, stage: str, *, entity: str, entity_id: int, params: dict, actor=None) -> None:
-    """stage: write_off | change | count (→ Committee) | decided (clears it) | rejected (→ Stores Officer +
-    Administrator). params: tag / code, item, what, qty, unit, reason. Best effort."""
+    """stage: write_off | change | count | manual (→ Committee) · shortage (→ Committee + Administrator) ·
+    decided (clears it for the Committee) · settled (clears a shortage for the Committee + Administrator) ·
+    rejected (→ Stores Officer + Administrator). params: tag / code, item, what, qty, unit, reason. Best effort."""
     try:
         by = (getattr(actor, "name", None) or getattr(actor, "username", None)) if actor else None
         p = {"stage": stage, **{k: v for k, v in params.items() if v is not None}, "by": by}
-        common = dict(params=p, link="/admin/stores/consumables" if entity == "ConsumableUse" else "/admin/stores/missing",
+        # a count shortage is approved in Write-offs & Approvals with the rest (2026-12-07); its rejection
+        # goes back to the Stores Officer, who recounts in Consumables
+        link = ("/admin/stores/consumables" if entity == "ConsumableUse" and stage == "rejected"
+                else STORES_LINKS.get(entity, "/admin/stores/missing"))
+        common = dict(params=p, link=link,
                       entity=entity, entity_id=entity_id, created_by=getattr(actor, "username", None))
         line = " · ".join(str(x) for x in (p.get("tag") or p.get("code"), p.get("item"), p.get("what"), p.get("reason")) if x)
-        if stage in ("write_off", "change", "count"):
+        if stage in ("write_off", "change", "count", "manual"):
             push_alert(db, "stores_approval", STORES_TITLES[stage], [COMMITTEE], body=line, **common)
+        elif stage == "shortage":
+            push_alert(db, "stores_approval", STORES_TITLES[stage], [COMMITTEE, ADMIN], body=line, **common)
+        elif stage == "settled":
+            mark_entity_read_for_role(db, COMMITTEE, entity, entity_id)
+            mark_entity_read_for_role(db, ADMIN, entity, entity_id)
         elif stage in ("decided", "rejected"):
             mark_entity_read_for_role(db, COMMITTEE, entity, entity_id)
             if stage == "rejected":
@@ -498,3 +512,19 @@ def stores_alert(db: Session, stage: str, *, entity: str, entity_id: int, params
         log.exception("stores alert %s for %s %s failed", stage, entity, entity_id)
         db.rollback()
 
+
+# ── Open Sale (client decision 2026-12-08, category "open_sale") ─────────────────────────────────
+# The Committee puts unsold pieces on Open Sale at a price → Counter Staff, who sell them.
+def open_sale_alert(db: Session, items: list, price, *, actor=None) -> None:
+    try:
+        tags = sorted(i.tag_id for i in items)
+        names = sorted({i.item_name for i in items if i.item_name})
+        p = {"n": len(items), "price": _num(price), "tags": ", ".join(tags[:5]) + (" …" if len(tags) > 5 else ""),
+             "item": names[0] if len(names) == 1 else None,
+             "by": (getattr(actor, "name", None) or getattr(actor, "username", None)) if actor else None}
+        push_alert(db, "open_sale", "Pieces put on Open Sale", [COUNTER], params=p, link="/admin/stores/open-sale",
+                   body=" · ".join(x for x in (p["tags"], f"₹{p['price']}") if x),
+                   entity="StockItem", entity_id=items[0].id if items else None, created_by=getattr(actor, "username", None))
+    except Exception:
+        log.exception("open sale alert failed")
+        db.rollback()

@@ -43,13 +43,15 @@ export default function PendingTagging() {
   const [loadErr, setLoadErr] = useState('')
   // Receive at store merged into tagging (2026-11-15): receipts are tagged straight away; when fewer
   // pieces arrived, "Fewer arrived" on the row records it (a shortage the Committee closes)
-  const [tab, setTab] = useState('tag')
+  // ?tab=short opens Shortages (the Overview's and Day Closing's "shortage(s) open" — 2026-12-07)
+  const [tab, setTab] = useState(() => (new URLSearchParams(window.location.search).get('tab') === 'short' ? 'short' : 'tag'))
   const [closedShorts, setClosedShorts] = useState(false)
   const [type, setType] = useState('')
+  const [find, setFind] = useState('')   // To tag: receipt / hundi / entry no., donor or item (2026-12-07)
   const [tagging, setTagging] = useState(null)
   const [receiving, setReceiving] = useState(null)   // { row, rest } — rest: the short part arrived later
   const [page, setPage] = useState(1)
-  useEffect(() => { setPage(1) }, [tab, type, closedShorts])
+  useEffect(() => { setPage(1) }, [tab, type, closedShorts, find])
 
   const load = useCallback(() => {
     setLoading(true); setLoadErr('')
@@ -63,8 +65,10 @@ export default function PendingTagging() {
 
   const state = (r) => r.progress?.receive?.state
   const toTag = rows.filter((r) => !r.progress.complete)
-  const tagShown = type === 'Consumable' ? toTag.filter(isConsumable)
+  const byType = type === 'Consumable' ? toTag.filter(isConsumable)
     : type ? toTag.filter((r) => r.source_type === type && !isConsumable(r)) : toTag
+  const needle = find.trim().toLowerCase()
+  const tagShown = needle ? byType.filter((r) => [sourceRef(r), r.source_ref, r.donor_name, r.item_name].some((v) => String(v || '').toLowerCase().includes(needle))) : byType
   // 20 rows a page on every tab; the page stays the same height while switching tabs
   const listed = tab === 'tag' ? tagShown : shorts
   const pages = Math.max(1, Math.ceil(listed.length / PAGE))
@@ -101,7 +105,9 @@ export default function PendingTagging() {
             {tabBtn('tag', 'To tag', toTag.length)}{tabBtn('short', 'Shortages', openShorts, true)}
           </div>
           {tab === 'tag' && (
-            <div className="flex items-center gap-2"><span className="text-[0.75rem] text-gray-500"><T>Source</T></span>
+            <div className="flex flex-wrap items-center gap-2">
+              <input className="input !py-1.5 w-56" value={find} onChange={(e) => setFind(e.target.value)} placeholder={tr('Receipt no., donor or item…')} aria-label={tr('Search')} />
+              <span className="text-[0.75rem] text-gray-500"><T>Source</T></span>
               <div className="w-[11rem]"><Select className="input !py-1.5" value={type} onChange={(e) => setType(e.target.value)}>
                 <option value="">{tr('All')}</option><option value="Donation">{tr('Donation')}</option><option value="Hundi">{tr('Hundi')}</option><option value="Manual">{tr('Purchased item')}</option><option value="Consumable">{tr('Consumables')}</option>
               </Select></div></div>)}
@@ -143,11 +149,11 @@ export default function PendingTagging() {
                         : canWrite
                         ? <button onClick={() => setTagging({ type: r.source_type, id: r.source_id })} className="btn-maroon !py-1.5 !px-3 text-[0.78rem]"><Tag size={14} />{' '}<T>Tag now</T></button>
                         : <span className="text-[0.75rem] text-gray-400"><T>The Stores Officer tags</T></span>}
-                        {canReceive && r.source_type === 'Donation' && !rc && !isConsumable(r) && (
+                        {canReceive && (r.source_type === 'Donation' || (isHundi(r) && r.can_receive)) && !rc && !isConsumable(r) && (   // hundi too (2026-12-07)
                           <button onClick={() => setReceiving({ row: r, fewer: true })} className="h-8 px-2.5 inline-flex items-center gap-1 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 text-[0.75rem] font-semibold whitespace-nowrap"><AlertTriangle size={14} />{tr('Fewer arrived')}</button>)}</div></td>
                     </tr>)
                 })}
-                {tagShown.length === 0 && <TableStates colSpan={7} loading={loading} error={loadErr} onRetry={load} empty={tr('Everything is tagged.')} />}
+                {tagShown.length === 0 && <TableStates colSpan={7} loading={loading} error={loadErr} onRetry={load} empty={needle || type ? tr('Nothing matches this search.') : tr('Everything is tagged.')} />}
               </tbody>
             </table>
           </div>
@@ -239,7 +245,7 @@ function ReceiveDialog({ row, rest, fewer, onClose, onDone }) {
         const r = await StoresAPI.receive(row.source_id, { quantity: got, reason: short ? reason : null, note: note.trim() || null,
           ...(cons ? { location_id: Number(loc), expiry_date: expiry || null } : {}) })
         onDone(r.short_code ? `${ref}: ${tr('received')} ${amt(got)} — ${r.short_code} ${tr('opened for the rest.')}`
-          : cons ? `${ref}: ${tr('received')} ${amt(got)} — ${tr('now in Consumable Stock Management.')}` : `${ref}: ${tr('received — ready to tag.')}`)
+          : cons ? `${ref}: ${tr('received')} ${amt(got)} — ${tr('now in Consumables.')}` : `${ref}: ${tr('received — ready to tag.')}`)
       }
     } catch (ex) { toast(errText(ex, 'Could not record the receipt.'), 'error') } finally { setSaving(false) }
   }

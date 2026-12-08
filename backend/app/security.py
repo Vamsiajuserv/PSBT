@@ -146,6 +146,8 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
         if iat < pw_changed:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED,
                                 "Session expired due to password change. Please login again.")
+    # the role decides whether devotee mobiles in the answer are masked (app/privacy.py)
+    request.state.staff_role = user.role
     return user
 
 

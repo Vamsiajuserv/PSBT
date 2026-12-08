@@ -5,7 +5,9 @@ import { T, tr, personName, useLang } from '../../i18n/LanguageContext.jsx'
 import { Pill } from './ui.jsx'
 
 // A mobile number: 10 digits, starting 6–9 (same rule as the server)
-export const MOBILE_OK = /^[6-9]\d{9}$/
+// A masked number ("••••••4321" — roles other than Counter Staff / Administrator see devotee mobiles
+// masked, 2026-12-07) left as it is passes: the server puts the real number back (app/privacy.py).
+export const MOBILE_OK = /^([6-9]\d{9}|•{6}\d{4})$/
 // A name needs letters — digits only means a mobile was typed into the name box
 export const NAME_OK = (s) => /\p{L}/u.test(s || '')
 
