@@ -13,6 +13,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.models import Base, User, WasteSale
 from app.routers import waste as w
+from tests.committee_fixture import approver
 
 
 class OtherSaleForm(unittest.TestCase):
@@ -33,7 +34,8 @@ class OtherSaleForm(unittest.TestCase):
         self.db.close()
 
     def sell(self, **kw):
-        body = {"material": "Old Paper", "weight_kg": 10, "rate": 20, "buyer_name": "Raju Scrap", "mode": "Cash", **kw}
+        body = {"material": "Old Paper", "weight_kg": 10, "rate": 20, "buyer_name": "Raju Scrap", "mode": "Cash",
+                "committee_member_id": approver(self.db), **kw}
         return w.create_sale(body, self.req, self.db, self.counter)
 
     def refused(self, code, fn):

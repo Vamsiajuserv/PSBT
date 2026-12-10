@@ -22,8 +22,9 @@ from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
+from ..committee import member_out
 from ..database import get_db
 from ..helpers import ist_today, next_code_seq
 from ..models import Donation, HundiCollection, StockItem, StoreLocation, StoreReceipt, User
@@ -103,6 +104,7 @@ def _rec_dict(rec: StoreReceipt, d: Donation | None, names: dict, h: HundiCollec
             "received_by": rec.received_by, "received_by_user": rec.received_by_user, "received_at": _iso(rec.received_at),
             "short_code": rec.short_code, "short_reason": rec.short_reason, "short_note": rec.short_note,
             "closed_by": rec.closed_by, "closed_at": _iso(rec.closed_at), "close_note": rec.close_note,
+            **member_out(object_session(rec), rec.committee_member_id),    # who closes a shortage (2026-12-10)
             "events": _events(rec)}
 
 
@@ -162,6 +164,7 @@ class ReceiveIn(BaseModel):
     note: str | None = Field(default=None, max_length=300)
     location_id: int | None = None          # consumables: where it is kept (required for them)
     expiry_date: date | None = None         # consumables: best before (optional)
+    committee_member_id: int | None = None  # fewer arrived: the ONE member who closes the shortage (2026-12-10)
 
 
 class RestIn(BaseModel):
@@ -220,6 +223,7 @@ def receive(did: int, body: ReceiveIn, request: Request, db: Session = Depends(g
     done = sum((Decimal(str(i.weight_g or 0)) for i in tagged), Decimal("0")) if weight else Decimal(len(tagged))
     if body.quantity < done - tol:
         raise HTTPException(422, f"{_qty(done)} {unit} are already tagged from {d.receipt_no} — enter at least that.")
+    member = _short_member(db, body.committee_member_id) if short else None
     now = _utcnow()
     rec = StoreReceipt(donation_id=d.id, receipt_no=d.receipt_no, item_name=d.fund, unit=cat.unit or d.unit,
                        mode="quantity" if consumable else "weight" if weight else "count", billed=billed, received=body.quantity,
@@ -229,6 +233,7 @@ def receive(did: int, body: ReceiveIn, request: Request, db: Session = Depends(g
     if short:
         seq = next_code_seq(db, "store_shortage", db.query(func.count(StoreReceipt.short_code)).scalar() or 0)
         rec.short_code, rec.short_reason, rec.short_note = f"SHT-{seq:04d}", body.reason, note
+        rec.committee_member_id = member.id
     _add_event(rec, user, "Received", body.quantity, note if not short else f"{body.reason}" + (f" · {note}" if note else ""), now)
     if consumable and body.expiry_date is not None:
         d.expiry_date = body.expiry_date
@@ -297,17 +302,22 @@ def close_receipt_shortage(rid: int, body: CloseIn, request: Request, db: Sessio
     h = db.get(HundiCollection, rec.hundi_id) if rec.hundi_id else None
     if rec.status != SHORT:
         raise HTTPException(409, "This shortage is already closed — reload the list.")
-    if rec.received_by_user == user.username:
-        raise HTTPException(403, "You counted this receipt in — another committee member (or the Administrator) must close the shortage.")
+    # never the person who counted it in; only the member chosen (or the Administrator on their behalf,
+    # 2026-12-10); a shortage opened before then (no member): any Committee member or the Administrator
+    from ..committee import check_approver
+    on_behalf = check_approver(db, user, rec.committee_member_id, recorded_by=rec.received_by_user,
+                               self_msg="You counted this receipt in — another committee member (or the Administrator) must close the shortage.")
+    who = f"{_who(user)} on behalf of {on_behalf}"[:120] if on_behalf else _who(user)
     now = _utcnow()
     rec.status, rec.closed_by, rec.closed_by_user, rec.closed_at, rec.close_note = (
-        SHORT_CLOSED, _who(user), user.username, now, body.note)
-    _add_event(rec, user, "Shortage closed", None, body.note, now)
+        SHORT_CLOSED, who, user.username, now, body.note)
+    _add_event(rec, user, "Shortage closed", None, body.note + (f" (on behalf of {on_behalf})" if on_behalf else ""), now)
     db.commit(); db.refresh(rec)
     settled = (", ".join(f"{l['item_name']} {_qty(l['received'])} of {_qty(l['counted'])}" for l in receipt_lines(rec).values()
                          if _line_short(l) > 0) if rec.hundi_id else f"{_qty(rec.received)} of {_qty(rec.billed)}")
     log_action(db, username=user.username, action="UPDATE", entity="StoreReceipt",
-               detail=f"{rec.receipt_no} {rec.short_code} closed at {settled} — {body.note[:120]}", ip=client_ip(request))
+               detail=f"{rec.receipt_no} {rec.short_code} closed at {settled} — {body.note[:120]}"
+                      + (f" (on behalf of {on_behalf})" if on_behalf else ""), ip=client_ip(request))
     _short_alert(db, "settled", rec, user)
     src = h or d
     return _rec_dict(rec, d, _staff_names(db, [src.created_by] if src else []), h)
@@ -324,6 +334,12 @@ class HundiReceiveIn(BaseModel):
     lines: list[HundiLineIn] = Field(..., min_length=1, max_length=100)
     reason: str | None = Field(default=None, max_length=60)
     note: str | None = Field(default=None, max_length=300)
+    committee_member_id: int | None = None  # less arrived: the ONE member who closes the shortage (2026-12-10)
+
+
+def _short_member(db: Session, member_id):
+    from ..committee import pick_member
+    return pick_member(db, member_id, "Fewer arrived — choose the committee member who will close the shortage.")
 
 
 class HundiRestIn(BaseModel):
@@ -403,6 +419,7 @@ def receive_hundi(hid: int, body: HundiReceiveIn, request: Request, db: Session 
             raise HTTPException(422, "Choose why less arrived than the committee counted.")
         if body.reason == "Other" and not note:
             raise HTTPException(422, "Write what happened (reason: Other).")
+        member = _short_member(db, body.committee_member_id)
     now = _utcnow()
     rec = StoreReceipt(hundi_id=h.id, receipt_no=h.code, item_name="Hundi valuables", unit=None, mode="lines",
                        billed=len(lines), received=len(lines) - len(shorts), lines=json.dumps(lines),
@@ -411,6 +428,7 @@ def receive_hundi(hid: int, body: HundiReceiveIn, request: Request, db: Session 
     if shorts:
         seq = next_code_seq(db, "store_shortage", db.query(func.count(StoreReceipt.short_code)).scalar() or 0)
         rec.short_code, rec.short_reason, rec.short_note = f"SHT-{seq:04d}", body.reason, note
+        rec.committee_member_id = member.id
     _add_event(rec, user, "Received", None, (f"{body.reason}" + (f" · {note}" if note else "")) if shorts else note, now,
                lines={l["line_id"]: l["received"] for l in lines})
     db.add(rec)

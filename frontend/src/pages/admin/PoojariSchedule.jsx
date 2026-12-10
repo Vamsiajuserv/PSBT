@@ -11,6 +11,7 @@ import { Select, DateField, MultiSelect } from '../../components/common/Field.js
 import { T, tr, clock12, personName, useLang } from '../../i18n/LanguageContext.jsx'
 import { useFilterParams } from '../../hooks/useUrlState.js'
 import ResetButton from '../../components/common/ResetButton.jsx'
+import { slotIsOver } from '../../lib/slots.js'
 
 const RECURRING = 'Recurring'
 const ONE_TIME = 'One-Time'
@@ -41,7 +42,7 @@ function SortTh({ col, sorts, getSortIndex, getSortDirection, onSort }) {
   return (
     <th onClick={(e) => onSort(col.key, e)}
       className={`group px-5 py-3 font-semibold whitespace-nowrap cursor-pointer select-none hover:bg-gray-100/80 transition-colors ${sorted ? 'text-maroon-700 bg-maroon-50/50' : ''}`}
-      title={tr('Click to sort (↓→↑→clear). Shift+Click for multi-column sort.')}>
+      title={tr('Sort')}>
       <span className="inline-flex items-center gap-0.5">
         {tr(col.label)}
         {sorted ? (
@@ -69,8 +70,9 @@ export default function PoojariSchedule() {
   // Filters persist in the URL so they survive navigation
   const {
     q, setQ, type, setType, pooja, setPooja, poojari, setPoojari,
-    status, setStatus, start, setStart, end, setEnd, page, setPage, setFilters,
-  } = useFilterParams({ q: '', type: '', pooja: '', poojari: '', status: '', start: '', end: '', page: 1 })
+    status, setStatus, start, setStart, end, setEnd, page, setPage, setFilters, applied: A, appliedKey, apply,
+  } = useFilterParams({ q: '', type: '', pooja: '', poojari: '', status: '', start: '', end: '', page: 1 },
+    { draft: ['q', 'type', 'pooja', 'poojari', 'status', 'start', 'end'] })   // fields wait for Apply; the list uses A (2026-12-10)
   const [drawer, setDrawer] = useState(null)
   const [reloadTrigger, setReloadTrigger] = useState(0)
 
@@ -88,14 +90,14 @@ export default function PoojariSchedule() {
   const loadList = useCallback(async () => {
     try {
       const d = await SchedulesAPI.list({
-        q, schedule_type: type, pooja, poojari, status, start, end, page, size: SIZE,
+        q: A.q, schedule_type: A.type, pooja: A.pooja, poojari: A.poojari, status: A.status, start: A.start, end: A.end, page, size: SIZE,
         sort_by: sorts[0]?.key || '', sort_dir: sorts[0]?.direction || 'desc',
       })
       setRows(d.items); setTotal(d.total)
     } catch (ex) {
       toast(getErrorMessage(ex, tr('Failed to load schedules')), 'error')
     }
-  }, [q, type, pooja, poojari, status, start, end, page, sorts])
+  }, [A.q, A.type, A.pooja, A.poojari, A.status, A.start, A.end, page, sorts])
   const reload = () => { loadList(); loadStats() }
 
   useEffect(() => {
@@ -104,9 +106,9 @@ export default function PoojariSchedule() {
     PoojarisAPI.list().then(setPoojaris).catch(() => toast(tr('Failed to load poojaris'), 'error'))
     SettingsAPI.config().then((c) => setSlots(c.time_slots || [])).catch(() => {})
   }, [loadStats])
-  useEffect(() => { loadList() }, [page, reloadTrigger]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { loadList() }, [page, appliedKey, reloadTrigger]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const search = () => { if (page !== 1) setPage(1); else setReloadTrigger((t) => t + 1) }
+  const search = () => apply({ page: 1 })
   const applyFilters = (f) => { setFilters({ q: '', type: '', pooja: '', poojari: '', status: '', start: '', end: '', ...f, page: 1 }); setReloadTrigger((t) => t + 1) }
   const clear = () => applyFilters({})
 
@@ -147,10 +149,15 @@ export default function PoojariSchedule() {
     e.preventDefault()
     if (saving || savingRef.current) return
     // Every field is checked before sending (FORM-RULES 2026-12-09); the server checks the same
+    const whenChanged = !drawer.id || d.schedule_date !== drawer.row?.schedule_date || (d.time_slot || '') !== (drawer.row?.time_slot || '')
     const err = !d.poojari_id ? tr('Select Poojari')
       : !d.pooja_ids.length ? tr('Select Pooja(s)')
       : d.schedule_type === ONE_TIME && !d.schedule_date ? tr('Select the date for this one-time assignment.')
-      : d.schedule_type === ONE_TIME && !drawer.id && d.schedule_date < todayISO() ? tr('The date cannot be in the past.')
+      // A new date / time is checked against the clock, like the server: not a past day, nor a time
+      // already over today (2026-12-10)
+      : d.schedule_type === ONE_TIME && whenChanged && d.schedule_date < todayISO() ? tr('The date cannot be in the past.')
+      : d.schedule_type === ONE_TIME && whenChanged && d.time_slot && slotIsOver(d.time_slot, d.schedule_date)
+        ? tr('This time slot is already over for today. Choose a later slot or leave the time blank.')
       : ''
     setDrawer((x) => ({ ...x, err }))
     if (err) return
@@ -227,7 +234,7 @@ export default function PoojariSchedule() {
 
   return (
     <div>
-      <PageTitle title={tr('Poojari Schedule')} subtitle={tr('Assign poojas to poojaris. New bookings are given the scheduled poojari automatically.')}
+      <PageTitle title={tr('Poojari Schedule')} subtitle={tr('Assign poojas to poojaris.')}
         actions={<button onClick={() => openNew()} className="btn-maroon !py-2.5"><Plus size={16} />{' '}<T>Assign Schedule</T></button>} />
 
       <KpiGrid>

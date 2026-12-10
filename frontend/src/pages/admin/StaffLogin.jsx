@@ -3,6 +3,7 @@ import { useNavigate, useLocation, Link } from 'react-router-dom'
 import { UserRound, Lock, LogIn, Eye, EyeOff, ShieldCheck, ScrollText, KeyRound } from 'lucide-react'
 import { Flourish } from '../../components/common/UI.jsx'
 import { useTemple, useSite } from '../../lib/SiteContext.jsx'
+import { useTempleName } from '../../lib/templeName.js'
 import { useAuth } from '../../auth/AuthContext.jsx'
 import { AuthAPI, ApiError, getErrorMessage } from '../../api/client.js'
 import { T, tr } from '../../i18n/LanguageContext.jsx'
@@ -22,6 +23,7 @@ export default function StaffLogin() {
   const dest = typeof from === 'string' && (from === '/admin' || from.startsWith('/admin/')) ? from : '/admin'
   const { completeLogin } = useAuth()
   const temple = useTemple()
+  const brand = useTempleName()
   const images = useSite()?.images
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -74,9 +76,9 @@ export default function StaffLogin() {
           {images?.about && <img src={images.about} alt={tr("Temple")} className="absolute inset-0 w-full h-full object-cover opacity-30" />}
           <div className="absolute inset-0 bg-gradient-to-t from-maroon-900 via-maroon-900/70 to-maroon-900/40" />
           <div className="relative text-cream">
-            <img src="/images/temple-logo.png" alt={tr("Shri Shirdi Sai Baba Temple")} className="w-24 h-24 mx-auto drop-shadow-lg" />
-            <h1 className="font-serif text-3xl font-bold text-gold-200 mt-5 tracking-wide">{tr(temple?.name || 'Shri Shirdi Sai Baba Temple')}</h1>
-            <p className="text-cream/70 text-sm mt-2">{tr(temple?.place || temple?.address || '')}</p>
+            <img src="/images/temple-logo.png" alt={brand.title} className="w-24 h-24 mx-auto drop-shadow-lg" />
+            <h1 className="font-serif text-3xl font-bold text-gold-200 mt-5 tracking-wide">{brand.title}</h1>
+            <p className="text-cream/70 text-sm mt-2">{brand.place}</p>
             <Flourish className="mt-4" width="w-14" />
             <h2 className="font-serif text-xl font-bold text-gold-300 mt-4"><T>Temple Staff Portal</T></h2>
             <p className="text-cream/70 text-sm mt-2 max-w-xs mx-auto"><T>Secure access for authorized temple staff to manage temple operations</T></p>

@@ -1,5 +1,4 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react'
-import { useLocation, useNavigationType } from 'react-router-dom'
 import {
   Plus, X, Eye, Search, RotateCcw, Calendar, Info, ChevronDown, Trash2, Upload,
   HandCoins, IndianRupee, Landmark, CalendarClock, FileText, Calculator, Users, ShieldCheck, Building2,
@@ -15,13 +14,16 @@ import { TableStates } from '../../components/common/states.jsx'
 import ExportButtons from '../../components/common/ExportButtons.jsx'
 import { colFilters } from '../../lib/exportGuard.js'
 import { monthStartISO, todayISO as periodToday } from '../../lib/period.js'
+import { nowLocalIST } from '../../lib/slots.js'
 import { Select, DateField, DateTimeField, Checkbox, NumberField, Combobox } from '../../components/common/Field.jsx'
 import { promptDialog, confirmDialog, toast } from '../../components/common/Dialog.jsx'
 import { T, tr, personName, useLang, auditDetail } from '../../i18n/LanguageContext.jsx'
 import { sanitizeItemName } from '../../lib/validation.js'
 import { useFilterParams } from '../../hooks/useUrlState.js'
+import { useFocusRow } from '../../hooks/useFocusRow.js'
 import { metalOf, isGrams } from '../../lib/metal.js'
 import ResetButton from '../../components/common/ResetButton.jsx'
+import CommitteeMemberSelect from '../../components/admin/CommitteeMemberSelect.jsx'
 
 const DENOMINATIONS = ['Mixed', 'Notes', 'Coins', 'Foreign Currency', 'Jewellery']
 // Stored values stay as above; 'Notes' is shown as 'Currency Notes' because plain
@@ -38,7 +40,8 @@ const StoreReceive = ({ r }) => (!r ? null : r.state === 'Received'
     : r.state === 'Short'
       ? <div className="text-[0.6875rem] text-red-600 mt-1 whitespace-nowrap">⚠ {tr('Short at store')}{r.short_code ? ` · ${r.short_code}` : ''}</div>
       : <div className="text-[0.6875rem] text-gray-500 mt-1 whitespace-nowrap">{tr('Shortage closed')}{r.short_code ? ` · ${r.short_code}` : ''}</div>)
-const nowLocal = () => { const d = new Date(); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}` }
+// The temple's clock (IST), whatever time zone the browser is set to (2026-12-10)
+const nowLocal = () => nowLocalIST()
 const today = () => nowLocal().slice(0, 10)
 // Counting Completed On must fall between the collection date and now. Same rules
 // (and wording) as the server, which checks again on save.
@@ -87,12 +90,13 @@ const emptyLine = () => ({ hundi_item_id: '', item_name: '', item_type: '', quan
 
 const emptyForm = () => ({
   collected_on: today(), counting_completed_on: nowLocal(),
-  denomination: 'Mixed', officer: '', lines: [emptyLine()],
+  denomination: 'Mixed', officer: '', officer_id: '', lines: [emptyLine()],
   members: [], verified_by: '', verified_on: nowLocal(),
   deposit_status: 'Deposited', deposited_on: today(), bank_name: '', bank_ref: '', attachment: '',
 })
 
 export default function Hundi() {
+  useFocusRow()                    // an alert's ?focus=<hundi code> highlights its row (2026-12-10)
   const { user } = useAuth()
   const { lang } = useLang()
   const canWrite = user?.role !== 'Accountant'
@@ -135,10 +139,11 @@ export default function Hundi() {
   // filters - persisted in URL for state preservation across navigation
   const {
     q, setQ, verification, setVerification, deposit, setDeposit,
-    start, setStart, end, setEnd, page, setPage, setFilters,
+    start, setStart, end, setEnd, page, setPage, setFilters, applied: A, appliedKey, apply,
   } = useFilterParams({
     q: '', verification: '', deposit: '', start: monthStartISO(), end: periodToday(), page: 1,   // opens on this month (2026-11-26)
-  }, { blankable: ['start', 'end'] })
+  }, { blankable: ['start', 'end'], draft: ['q', 'verification', 'deposit', 'start', 'end'] })
+  // The fields are a draft until Apply; the list and Download use only the APPLIED filters (A) (2026-12-10)
   const [saving, setSaving] = useState(false)
   const savingRef = useRef(false)          // one click saves once (FORM-RULES 2026-12-09)
   const [formErr, setFormErr] = useState('') // the drawer's problem, one line above its buttons
@@ -184,33 +189,11 @@ export default function Hundi() {
   }, [sorts, filters]) // eslint-disable-line react-hooks/exhaustive-deps
   const displayRows = filteredSortedRows
 
-  // Fetch ALL filtered records for export when date filter is applied
-  const fetchAllFiltered = useCallback(async () => {
-    if (!start && !end) {
-      setAllFilteredData([])
-      return
-    }
-    setLoadingExport(true)
-    try {
-      const d = await HundiAPI.list({ q, verification, deposit, start, end, page: 1, size: 10000, col_filters: filtersToParam(filters) })
-      const items = d.items || []
-      // Sort by date ascending (oldest first)
-      items.sort((a, b) => (a.collected_on || '').localeCompare(b.collected_on || ''))
-      setAllFilteredData(items)
-    } catch (err) {
-      toast(tr('Failed to fetch all records'), 'error')
-      setAllFilteredData([])
-    } finally {
-      setLoadingExport(false)
-    }
-  }, [q, verification, deposit, start, end])
-
-  // Fetch all data for export ONLY when Apply button is clicked (reloadTrigger changes)
-  // User must click Apply to filter - no auto-fetch on date change
+  // Fetch all data for export when the filters are applied (Apply / Clear / a link) or a column filter changes
   useEffect(() => {
-    if (start || end) {
+    if (A.start || A.end) {
       setLoadingExport(true)
-      HundiAPI.list({ q, verification, deposit, start, end, page: 1, size: 10000, col_filters: filtersToParam(filters) })
+      HundiAPI.list({ q: A.q, verification: A.verification, deposit: A.deposit, start: A.start, end: A.end, page: 1, size: 10000, col_filters: filtersToParam(filters) })
         .then((d) => {
           const items = d.items || []
           items.sort((a, b) => (a.collected_on || '').localeCompare(b.collected_on || ''))
@@ -224,13 +207,13 @@ export default function Hundi() {
     } else {
       setAllFilteredData([])
     }
-  }, [reloadTrigger]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [appliedKey, reloadTrigger]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const load = useCallback(async () => {
     setLoading(true); setLoadErr('')
     try {
       const [d, s] = await Promise.all([
-        HundiAPI.list({ q, verification, deposit, start, end, page, size: SIZE, sort_by: sorts[0]?.key || 'collected_on', sort_dir: sorts[0]?.direction || 'desc', col_filters: filtersToParam(filters) }),
+        HundiAPI.list({ q: A.q, verification: A.verification, deposit: A.deposit, start: A.start, end: A.end, page, size: SIZE, sort_by: sorts[0]?.key || 'collected_on', sort_dir: sorts[0]?.direction || 'desc', col_filters: filtersToParam(filters) }),
         HundiAPI.stats().catch(() => null),
       ])
       setRows(d.items); setTotal(d.total); if (s) setStats(s)
@@ -240,18 +223,10 @@ export default function Hundi() {
     } finally {
       setLoading(false)
     }
-  }, [q, verification, deposit, start, end, page, sorts, filters])
-  // Load on initial mount, page changes, or reload trigger
-  useEffect(() => { load() }, [page, reloadTrigger, listTrigger]) // eslint-disable-line react-hooks/exhaustive-deps
-  // A link opened while already here (an alert, the sidebar) loads its filters at once; the
-  // filter fields themselves only replace the URL and still wait for Apply (2026-12-08)
-  const location = useLocation()
-  const navType = useNavigationType()
-  const firstNav = useRef(true)
-  useEffect(() => {
-    if (firstNav.current) { firstNav.current = false; return }
-    if (navType === 'PUSH') setReloadTrigger((t) => t + 1)
-  }, [location.key]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [A.q, A.verification, A.deposit, A.start, A.end, page, sorts, filters])
+  // Load on initial mount, page changes, applied filters, or reload trigger. A link opened while
+  // already here (an alert, the sidebar) changes appliedKey too, so it loads at once (useFilterParams).
+  useEffect(() => { load() }, [page, appliedKey, reloadTrigger, listTrigger]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     CommitteeAPI.list()
@@ -314,7 +289,8 @@ export default function Hundi() {
       fields: [
         ...(acct.configured ? [] : [{ k: 'bank_name', label: tr('Bank name'), required: true, defaultValue: h.bank_name || '', placeholder: tr('e.g. SBI Punjagutta') }]),
         { k: 'bank_ref', label: tr('Bank reference / challan no.'), required: true, placeholder: tr('e.g. challan or UTR number') },
-        { k: 'deposited_on', label: tr('Deposit Date'), type: 'date', required: true, defaultValue: today() },
+        { k: 'deposited_on', label: tr('Deposit Date'), type: 'date', required: true, defaultValue: today(),
+          min: h.collected_on ? String(h.collected_on).slice(0, 10) : undefined, max: today() },
       ],
     })
     if (!res) return
@@ -414,6 +390,12 @@ export default function Hundi() {
       return
     }
 
+    // The officer present: picked from the Committee Member Master, required (2026-12-10) — only recorded
+    if (!m.resubmit && !m.officer_id) {
+      document.getElementById('hundi-officer')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      fail(tr('Choose the officer present at the count.'))
+      return
+    }
     // At least two committee members must be selected — they approve this count.
     // (A resubmitted count keeps its original members.)
     const chosen = committee.filter((c) => m.members.includes(c.id))
@@ -493,7 +475,7 @@ export default function Hundi() {
         counted_amount: formTotal(m.lines),   // server recomputes from items; sent for the no-items fallback path
         counting_completed_on: m.counting_completed_on || null,
         denomination: m.denomination || null,
-        officer: m.officer || null,
+        officer_id: Number(m.officer_id), officer: null,   // the server stores the member's name
         items: sendItems,
         committee_member_ids: chosen.map((c) => c.id),
         committee_members: chosen.map((c) => c.name),
@@ -525,7 +507,7 @@ export default function Hundi() {
   // Hide money columns for non-finance roles
   const EXPORT_COLS = canSeeAmounts ? ALL_EXPORT_COLS : ALL_EXPORT_COLS.filter(c => c.type !== 'money')
   // Use allFilteredData when date filter applied (ALL records), otherwise use current page
-  const dataForExport = (start || end) ? allFilteredData : displayRows
+  const dataForExport = (A.start || A.end) ? allFilteredData : displayRows
   const exportRows = canSeeAmounts ? dataForExport : dataForExport.map(r => ({ ...r, cash_amount: null, valuables_amount: null }))
   const exportTotal = canSeeAmounts ? {
     code: 'Total',
@@ -534,9 +516,9 @@ export default function Hundi() {
   } : null
   return (
     <div>
-      <PageTitle title={tr("Hundi Management")} subtitle={tr("Manage physical hundi collections from the temple, counting, verification and bank deposits.")}
+      <PageTitle title={tr("Hundi Management")} subtitle={tr("Hundi collections, counting and bank deposits.")}
         actions={<span className="inline-flex items-center gap-2"><ExportButtons title={tr("Hundi Collection Register")} columns={EXPORT_COLS} rows={exportRows} total={exportTotal}
-          screen="Hundi Collection Register" start={start} end={end} available={total} filters={[['Search', q], ['Verification', verification], ['Deposit', deposit], ...colFilters(filters, sortColumns)]} />{canRecord ? <button onClick={openCreate} className="btn-maroon !py-2.5"><Plus size={16} />{' '}<T>Record New Collection</T></button> : <span className="px-2.5 py-1 rounded-full text-[0.6875rem] font-semibold bg-blue-50 text-blue-700"><T>View only</T></span>}</span>} />
+          screen="Hundi Collection Register" start={A.start} end={A.end} available={total} filters={[['Search', A.q], ['Verification', A.verification], ['Deposit', A.deposit], ...colFilters(filters, sortColumns)]} />{canRecord ? <button onClick={openCreate} className="btn-maroon !py-2.5"><Plus size={16} />{' '}<T>Record New Collection</T></button> : <span className="px-2.5 py-1 rounded-full text-[0.6875rem] font-semibold bg-blue-50 text-blue-700"><T>View only</T></span>}</span>} />
 
       {isAdmin && setup && (setup.linked_members < setup.required_approvals || setup.store_locations < 1) && (
         <div role="alert" className="mb-4 bg-amber-50 border border-amber-300 rounded-xl px-4 py-3 text-[0.8125rem] text-amber-900 flex items-start gap-2">
@@ -585,8 +567,8 @@ export default function Hundi() {
             <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Deposit Status</T></label>
             <Select value={deposit} onChange={(e) => setDeposit(e.target.value)} className="input"><option value="">{tr("All")}</option><option value="Deposited">{tr("Deposited")}</option><option value="Pending Deposit">{tr("Pending Deposit")}</option></Select>
           </div>
-          <button onClick={() => { setPage(1); setReloadTrigger(t => t + 1) }} className="btn-maroon !py-2.5 shrink-0"><Search size={14} />{' '}<T>Apply</T></button>
-          <button onClick={() => { setFilters({ q: '', verification: '', deposit: '', start: '', end: '', page: 1 }); setReloadTrigger(t => t + 1) }} className="btn-outline !py-2.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>
+          <button onClick={() => apply({ page: 1 })} className="btn-maroon !py-2.5 shrink-0"><Search size={14} />{' '}<T>Apply</T></button>
+          <button onClick={() => setFilters({ q: '', verification: '', deposit: '', start: '', end: '', page: 1 })} className="btn-outline !py-2.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>
         </div>
         </FilterPanel>
 
@@ -628,7 +610,7 @@ export default function Hundi() {
             </tr></thead>
             <tbody className="divide-y divide-gray-100">
               {displayRows.map((h) => (
-                <tr key={h.id} className="hover:bg-gray-50/60">
+                <tr key={h.id} data-focus-id={h.code} className="hover:bg-gray-50/60">
                   <td className="px-3 py-3 whitespace-nowrap"><div className="font-mono text-[0.75rem] text-gray-500">{h.code}</div>
                     <div className="text-gray-600 text-[0.8125rem]">{fmtDate(h.collected_on)}</div>
                     {h.challan_shared_with?.length > 0 && <div className="text-[0.6875rem] text-blue-700" title={tr('One bank deposit for these counts')}>{tr('Challan also for')} {h.challan_shared_with.join(', ')}</div>}</td>
@@ -736,7 +718,7 @@ export default function Hundi() {
                               <NumberField min="0" max="999999" step="0.01" className="!py-1.5 text-[0.78125rem]" placeholder={tr("Grams *")} value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} />
                               <div className="col-span-2"><NumberField min="0" max="99999999" step="0.01" prefix="₹" className="!py-1.5 text-[0.78125rem]" placeholder={tr("Amount (optional)")} value={l.value} onChange={(e) => setLine(i, { value: e.target.value })} /></div>
                             </div>
-                            <div className="text-[0.6875rem] text-gray-500">{tr('Kept by weight. The amount is optional — as estimated by the counting team, not cash.')}</div>
+                            <div className="text-[0.6875rem] text-gray-500">{tr('Amount is optional — an estimate, not cash.')}</div>
                           </>) : (
                         <>
                         <div className="grid grid-cols-3 gap-2">
@@ -765,15 +747,13 @@ export default function Hundi() {
                 </div>
                 <div><label className="label"><T>Denomination *</T></label>
                   <Select className="input" value={drawer.denomination} onChange={(e) => setM({ denomination: e.target.value })}>{DENOMINATIONS.map((d) => <option key={d} value={d}>{tr(DENOM_LABEL[d] || d)}</option>)}</Select></div>
-                <div className="col-span-2"><label className="label"><T>Officer</T></label>
-                  <Combobox
-                    disabled={!!drawer.resubmit}
-                    value={drawer.officer || ''}
-                    onChange={(e) => setM({ officer: e.target.value })}
-                    options={committeeNames}
-                    placeholder={tr("Select or type name")}
-                    className="input"
-                  /></div>
+                {/* picked from the Committee Member Master, never typed (2026-12-10); a resubmit keeps it */}
+                {drawer.resubmit
+                  ? <div className="col-span-2"><label className="label"><T>Officer</T></label>
+                      <input disabled className="input" value={drawer.officer || '—'} /></div>
+                  : <div id="hundi-officer" className="col-span-2">
+                      <CommitteeMemberSelect label="Officer *" showLogin={false} hint={false} placeholder="— Choose the officer —"
+                        value={drawer.officer_id || ''} onChange={(v) => setM({ officer_id: v })} /></div>}
                 {drawer.resubmit && (
                   <div id="hundi-reason" className="col-span-2"><label className="label"><T>Reason for Correction *</T></label>
                     <textarea required minLength={5} maxLength={500} rows={2} className="input" value={drawer.note || ''} onChange={(e) => setM({ note: e.target.value })} placeholder={tr('e.g. Recounted notes — short by ₹500')} />
@@ -789,7 +769,7 @@ export default function Hundi() {
                 {drawer.resubmit ? (
                   <div className="border border-gray-200 rounded-lg px-3 py-2.5 text-[0.8125rem] text-gray-700 bg-gray-50">
                     {(drawer.resubmit.committee_members || '').split(',').map((n) => personName({ name: n.trim() }, lang)).join(', ') || '—'}
-                    <div className="text-[0.6875rem] text-gray-500 mt-1"><T>The same members approve the corrected count again (earlier approvals are cleared).</T></div>
+                    <div className="text-[0.6875rem] text-gray-500 mt-1"><T>The same members approve it again.</T></div>
                   </div>
                 ) : (<>
                 <div className="border border-gray-200 rounded-lg divide-y divide-gray-100 max-h-52 overflow-y-auto">
@@ -802,7 +782,7 @@ export default function Hundi() {
                     </label>
                   ))}
                 </div>
-                <div className="bg-blue-50/70 border border-blue-100 rounded-lg px-3 py-2.5 text-[0.75rem] text-gray-600 flex items-start gap-2 mt-3"><Info size={15} className="text-blue-500 shrink-0 mt-0.5" />{' '}<T>Select at least 2 committee members who were present during counting. Any 2 of them must approve this count.</T>{' '}{drawer.members.length} {tr('selected.')}</div>
+                <div className="bg-blue-50/70 border border-blue-100 rounded-lg px-3 py-2.5 text-[0.75rem] text-gray-600 flex items-start gap-2 mt-3"><Info size={15} className="text-blue-500 shrink-0 mt-0.5" />{' '}<T>Pick at least 2 members present. Any 2 approve.</T>{' '}{drawer.members.length} {tr('selected.')}</div>
                 </>)}
               </div>
 
@@ -810,15 +790,6 @@ export default function Hundi() {
                   every new collection as Pending Verification; a different committee member
                   verifies it from the list, and the bank deposit is recorded after
                   verification via the Deposit action. */}
-              {!drawer.resubmit && (
-              <div className="bg-amber-50/70 border border-amber-100 rounded-lg px-3 py-2.5 text-[0.75rem] text-gray-600 flex items-start gap-2">
-                <Info size={15} className="text-amber-600 shrink-0 mt-0.5" />
-                <span>
-                  <T>New collections are recorded as</T>{' '}<b>&nbsp;{tr('Pending Verification')}&nbsp;</b>.{' '}
-                  <T>Two of the selected committee members approve it from the list; the bank deposit and store custody are recorded after it is verified.</T>
-                </span>
-              </div>
-              )}
             </div>
             {/* Reset · main (FORM-RULES 2026-12-09); no Cancel — the X / a click outside closes the drawer */}
             <div className="px-6 py-4 border-t border-gray-100 sticky bottom-0 bg-white">

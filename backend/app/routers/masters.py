@@ -1,6 +1,5 @@
-"""Configurable masters — Auction Item, Hundi Item, Waste Material, Committee Member, Festival."""
+"""Configurable masters — Auction Item, Hundi Item, Waste Material, Committee Member; festival seasons (read)."""
 import json
-from datetime import date
 from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import or_, func
@@ -8,10 +7,7 @@ from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..models import AuctionItem, HundiItem, CommitteeMember, Festival, Pooja, WasteMaterial, WasteSale, WasteVendor
-from ..security import RequireModule, RequireModuleOrRole, require_admin, log_action, client_ip
-from ..helpers import ist_today
-from ..almanac import DEFAULT_FESTIVALS
-from .almanac import festival_almanac_day
+from ..security import RequireModule, RequireModuleOrRole, require_admin, log_action, client_ip, get_current_user
 from ..helpers import clean_mobile, clean_email  # mobile / email format (2026-11-26)
 
 
@@ -241,6 +237,15 @@ def _cm(x: CommitteeMember):
             "phone": x.phone, "email": x.email, "active": x.active}
 
 
+@committee_router.get("/approvers")
+def cm_approvers(db: Session = Depends(get_db), user=Depends(get_current_user)):
+    """Active members for the "committee member to approve" picker on every form that waits for the
+    Committee (2026-12-10, app/committee.py), with whether each has a login (no login: the
+    Administrator approves on the member's behalf). Any staff login records such forms."""
+    from ..committee import active_members
+    return {"items": active_members(db)}
+
+
 @committee_router.get("/stats")
 def cm_stats(db: Session = Depends(get_db), user=Depends(cm_read)):
     return _base_stats(db, CommitteeMember)
@@ -443,9 +448,11 @@ def wm_delete(iid: int, request: Request, db: Session = Depends(get_db), user=De
     db.delete(x); db.commit()
 
 
-# ── Festival Master ──────────────────────────────────────────────────────────
+# ── Festival poojas' seasons (read-only) ─────────────────────────────────────
+# Festival Master was removed (2026-12-10): a Festival pooja's season is set in Pooja Master
+# (app/pooja_seasons.py). This list stays for Counter / Advance Booking (the booking window),
+# the Calendar and Annadanam.
 festivals_router = APIRouter(prefix="/api/festivals", tags=["festivals"])
-# Allow Counter module for read (needed for Counter billing page - festival pricing)
 fe_read = RequireModule("Bookings", "Counter")
 
 
@@ -457,36 +464,7 @@ def _pooja_names(db, ids_csv):
     return [{"id": p.id, "name": p.name} for p in rows]
 
 
-def _almanac_code(body: dict):
-    """Validated festival link from a create/update body ('' / None clears it)."""
-    code = (body.get("almanac_code") or "").strip() or None
-    if code and code not in {r.code for r in DEFAULT_FESTIVALS}:
-        raise HTTPException(400, "Unknown almanac festival")
-    return code
-
-
-def _fe_date(v):
-    """A festival date from the body ('' / None = no date)."""
-    if v in (None, ""):
-        return None
-    if isinstance(v, date):
-        return v
-    try:
-        return date.fromisoformat(str(v).strip()[:10])
-    except ValueError:
-        raise HTTPException(422, "Invalid date format. Use YYYY-MM-DD")
-
-
-def _fe_check_dates(start, end):
-    if start and end and end < start:
-        raise HTTPException(422, "Start date cannot be after end date.")
-
-
 def _fe(db, x: Festival):
-    # Linked festivals carry their almanac day; almanac_ok is False when the
-    # entry's dates do not contain it (e.g. dates copied from last year).
-    day = festival_almanac_day(db, x.almanac_code, x.start_date or ist_today())
-    in_window = bool(day and x.start_date and x.start_date <= day.event_date <= (x.end_date or x.start_date))
     return {"id": x.id, "code": x.code, "name": x.name,
             "start_date": str(x.start_date) if x.start_date else None,
             "end_date": str(x.end_date) if x.end_date else None,
@@ -494,20 +472,7 @@ def _fe(db, x: Festival):
             "poojas": _pooja_names(db, x.pooja_ids),
             "status": x.status, "description": x.description,
             "plan_fees": (json.loads(x.plan_fees) if x.plan_fees else {}),
-            "almanac_code": x.almanac_code,
-            "almanac_date": str(day.event_date) if day else None,
-            "almanac_name": day.name if day else None,
-            "almanac_provisional": bool(day and day.status != "PUBLISHED"),
-            "almanac_ok": (in_window if x.almanac_code else None)}
-
-
-@festivals_router.get("/stats")
-def fe_stats(db: Session = Depends(get_db), user=Depends(fe_read)):
-    today = date.today()
-    total = db.query(func.count(Festival.id)).scalar() or 0
-    active = db.query(func.count(Festival.id)).filter(Festival.status == "Active").scalar() or 0
-    upcoming = db.query(func.count(Festival.id)).filter(Festival.start_date >= today).scalar() or 0
-    return {"total": total, "active": active, "inactive": total - active, "upcoming": upcoming}
+            "almanac_code": x.almanac_code}
 
 
 @festivals_router.get("")
@@ -518,71 +483,3 @@ def fe_list(q: str = "", status: str = "", db: Session = Depends(get_db), user=D
     if status:
         query = query.filter(Festival.status == status)
     return {"items": [_fe(db, x) for x in query.order_by(Festival.start_date.desc(), Festival.id.desc()).all()]}
-
-
-@festivals_router.post("")
-def fe_create(body: dict, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
-    # Validate required name field
-    name = str(body.get("name") or "").strip()
-    if not name:
-        raise HTTPException(422, "Festival name is required")
-    if len(name) > 160:
-        raise HTTPException(422, "'name' cannot exceed 160 characters")
-    start_date, end_date = _fe_date(body.get("start_date")), _fe_date(body.get("end_date"))
-    if not start_date:
-        raise HTTPException(422, "Select the start date.")   # required on the form too (FORM-RULES 2026-12-09)
-    _fe_check_dates(start_date, end_date)
-    # Safely convert pooja_ids to integers
-    try:
-        ids = ",".join(str(int(i)) for i in body.get("pooja_ids", []))
-    except (ValueError, TypeError):
-        raise HTTPException(400, "Invalid pooja_ids - must be integers")
-    x = Festival(code=_next_code(db, Festival, "FEST-"), name=name, almanac_code=_almanac_code(body),
-                 start_date=start_date, end_date=end_date,
-                 pooja_ids=ids, status=body.get("status", "Active"), description=body.get("description"),
-                 plan_fees=(json.dumps(body["plan_fees"]) if body.get("plan_fees") else None))
-    db.add(x); db.commit(); db.refresh(x)
-    log_action(db, username=user.username, action="CREATE", entity="Festival", detail=x.name, ip=client_ip(request))
-    return _fe(db, x)
-
-
-@festivals_router.put("/{iid}")
-def fe_update(iid: int, body: dict, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
-    x = db.get(Festival, iid)
-    if not x:
-        raise HTTPException(404, "Festival not found")
-    if "name" in body:
-        name = str(body.get("name") or "").strip()
-        if not name:
-            raise HTTPException(422, "Festival name is required")
-        if len(name) > 160:
-            raise HTTPException(422, "'name' cannot exceed 160 characters")
-        x.name = name
-    for k in ("status", "description"):
-        if k in body:
-            setattr(x, k, body[k])
-    start_date = _fe_date(body["start_date"]) if "start_date" in body else x.start_date
-    end_date = _fe_date(body["end_date"]) if "end_date" in body else x.end_date
-    _fe_check_dates(start_date, end_date)
-    x.start_date, x.end_date = start_date, end_date
-    if "pooja_ids" in body:
-        try:
-            x.pooja_ids = ",".join(str(int(i)) for i in body["pooja_ids"])
-        except (ValueError, TypeError):
-            raise HTTPException(400, "Invalid pooja_ids - must be integers")
-    if "plan_fees" in body:
-        x.plan_fees = json.dumps(body["plan_fees"]) if body["plan_fees"] else None
-    if "almanac_code" in body:
-        x.almanac_code = _almanac_code(body)
-    db.commit(); db.refresh(x)
-    log_action(db, username=user.username, action="UPDATE", entity="Festival", detail=x.name, ip=client_ip(request))
-    return _fe(db, x)
-
-
-@festivals_router.delete("/{iid}", status_code=204)
-def fe_delete(iid: int, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
-    x = db.get(Festival, iid)
-    if not x:
-        raise HTTPException(404, "Festival not found")
-    log_action(db, username=user.username, action="DELETE", entity="Festival", detail=x.name, ip=client_ip(request))
-    db.delete(x); db.commit()

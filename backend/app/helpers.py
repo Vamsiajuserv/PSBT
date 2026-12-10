@@ -112,6 +112,23 @@ def ist_today() -> _date:
     return ist_now().date()
 
 
+# A few minutes' slack for a "not later than now" time typed at a counter PC whose clock runs slightly
+# ahead of the server (the same slack Hundi "Counting Completed On" has always had).
+CLOCK_SLACK = timedelta(minutes=5)
+
+
+def assert_not_after_now(dt, msg: str = "The payment time cannot be later than now."):
+    """Something that already happened (a payment, a count) cannot be timed later than now (IST).
+    A timezone-aware value is moved to IST first; returns it as naive IST (2026-12-10)."""
+    if dt is None:
+        return None
+    if isinstance(dt, datetime) and dt.tzinfo is not None:
+        dt = dt.astimezone(IST_OFFSET).replace(tzinfo=None)
+    if isinstance(dt, datetime) and dt > ist_now() + CLOCK_SLACK:
+        raise HTTPException(422, msg)
+    return dt
+
+
 _SLOT_RE = re.compile(r"^\s*(\d{1,2}):(\d{2})\s*([AaPp][Mm])\s*-\s*(\d{1,2}):(\d{2})\s*([AaPp][Mm])\s*$")
 _TIME_RE = re.compile(r"^\s*(\d{1,2}):(\d{2})\s*([AaPp][Mm])\s*$")
 
@@ -362,12 +379,12 @@ def gen_code(prefix: str, seq: int, width: int = 4) -> str:
 
 
 def booking_code(seq: int) -> str:
-    return f"BK{datetime.now():%y%m%d}{str(seq).zfill(4)}"
+    return f"BK{ist_now():%y%m%d}{str(seq).zfill(4)}"
 
 
 def ticket_no(booking_id: int) -> str:
     """Auto ticket number: TKT-YYYY-NNNNNN (per doc §Pooja Management)."""
-    return f"TKT-{datetime.now():%Y}-{str(booking_id).zfill(6)}"
+    return f"TKT-{ist_now():%Y}-{str(booking_id).zfill(6)}"
 
 
 # ── PAN Masking (Phase 1 Security: PRIV-001) ─────────────────────────────────

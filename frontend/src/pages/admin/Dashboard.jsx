@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   CalendarDays, HeartHandshake, HandHeart, HandCoins, Gavel, Flame, Recycle,
-  Calendar, Filter, RotateCcw, TrendingUp, Clock, ChevronRight, BarChart3, Loader2, Moon,
+  Calendar, Filter, RotateCcw, TrendingUp, Clock, ChevronRight, BarChart3, Loader2,
 } from 'lucide-react'
 import { Donut } from '../../components/common/UI.jsx'
 import { useAuth, useHasModule } from '../../auth/AuthContext.jsx'
@@ -43,9 +43,6 @@ const ALERT_TEXT = {
   hundi_pending_verification: '{count} hundi collection(s) awaiting committee verification',
   hundi_pending_deposit: '{count} verified collection(s) pending bank deposit',
   auction_open: '{count} auction(s) open — record the result when concluded',
-  festival_upcoming: '{festival} begins {date} — confirm committee prices in the Festival Master',
-  almanac_review: '{count} almanac date(s) to confirm against the TTD calendar',
-  almanac_next_year: 'Review the {year} almanac: {count} date(s) to check against the TTD calendar',
 }
 
 function alertText(a) {
@@ -58,7 +55,7 @@ function alertText(a) {
   })
 }
 
-const ALERT_ROUTE = { hundi: '/admin/hundi', auction: '/admin/auction', donation: '/admin/donations', festival: '/admin/festivals', waste: '/admin/waste-sales', almanac: '/admin/almanac' }
+const ALERT_ROUTE = { hundi: '/admin/hundi', auction: '/admin/auction', donation: '/admin/donations', waste: '/admin/waste-sales' }
 
 function Kpi({ icon: Icon, iconBg, iconColor, title, sub, value, footLabel, footValue, to }) {
   const inner = (
@@ -341,7 +338,7 @@ export default function Dashboard() {
           <h3 className="font-serif text-lg font-bold text-maroon-800"><T>Important Alerts</T></h3>
           <div className="mt-4 space-y-3">
             {(d?.alerts || []).map((a, i) => {
-              const map = { hundi: { icon: Calendar, c: '#d97706', bg: 'bg-amber-50' }, auction: { icon: Gavel, c: '#7c3aed', bg: 'bg-violet-50' }, donation: { icon: HeartHandshake, c: '#e11d48', bg: 'bg-rose-50' }, festival: { icon: HeartHandshake, c: '#e11d48', bg: 'bg-rose-50' }, waste: { icon: Recycle, c: '#059669', bg: 'bg-emerald-50' }, almanac: { icon: Moon, c: '#b45309', bg: 'bg-amber-50' } }
+              const map = { hundi: { icon: Calendar, c: '#d97706', bg: 'bg-amber-50' }, auction: { icon: Gavel, c: '#7c3aed', bg: 'bg-violet-50' }, donation: { icon: HeartHandshake, c: '#e11d48', bg: 'bg-rose-50' }, waste: { icon: Recycle, c: '#059669', bg: 'bg-emerald-50' } }
               const m = map[a.type] || map.hundi
               const Icon = m.icon
               const to = a.link || ALERT_ROUTE[a.type] || '/admin/hundi'

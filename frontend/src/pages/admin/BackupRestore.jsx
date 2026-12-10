@@ -97,7 +97,7 @@ export default function BackupRestore() {
 
   return (
     <div>
-      <PageTitle title={tr("Backup & Restore")} subtitle={tr("Back up the whole database — settings and every record — and restore it through a validated, controlled workflow.")}
+      <PageTitle title={tr("Backup & Restore")} subtitle={tr("Back up the whole database and restore it safely.")}
         actions={<button onClick={createBackup} disabled={busy} className="btn-maroon !py-2.5 disabled:opacity-50">{busy ? <Loader2 size={16} className="animate-spin" /> : <HardDriveDownload size={16} />} {tr('Create Backup')}</button>} />
 
       <KpiGrid variant="note">
@@ -132,7 +132,7 @@ export default function BackupRestore() {
                 return (
                   <th key={col.key} onClick={(e) => handleColumnClick(col.key, e)}
                     className={`group px-4 py-3 font-semibold whitespace-nowrap cursor-pointer select-none hover:bg-gray-100/80 transition-colors ${isSorted ? 'text-maroon-700 bg-maroon-50/50' : ''}`}
-                    title={tr("Click to sort (↓→↑→clear). Shift+Click for multi-column sort.")}>
+                    title={tr("Sort")}>
                     <span className="inline-flex items-center gap-0.5">
                       {tr(col.label)}
                       {isSorted ? (
@@ -158,7 +158,7 @@ export default function BackupRestore() {
                 return (
                   <th key={col.key} onClick={(e) => handleColumnClick(col.key, e)}
                     className={`group px-4 py-3 font-semibold whitespace-nowrap cursor-pointer select-none hover:bg-gray-100/80 transition-colors ${isSorted ? 'text-maroon-700 bg-maroon-50/50' : ''}`}
-                    title={tr("Click to sort (↓→↑→clear). Shift+Click for multi-column sort.")}>
+                    title={tr("Sort")}>
                     <span className="inline-flex items-center gap-0.5">
                       {tr(col.label)}
                       {isSorted ? (
@@ -225,7 +225,7 @@ export default function BackupRestore() {
                     <div className="mt-3 bg-amber-50/70 border border-amber-100 rounded-lg px-3 py-2.5 text-[0.78125rem] text-amber-700 flex items-start gap-2"><AlertTriangle size={15} className="shrink-0 mt-0.5" /><div>{restore.validation.warnings.join(' ')}</div></div>
                   )}
                   {restore.validation.unknown_tables?.length > 0 && <div className="mt-2 text-[0.75rem] text-gray-400">{tr('Ignored unknown tables:')} {restore.validation.unknown_tables.join(', ')}</div>}
-                  <div className="bg-blue-50/60 border border-blue-100 rounded-lg px-3 py-2.5 text-[0.78125rem] text-gray-600 mt-3"><T>Restore inserts new records and updates existing ones by their code/key. It will not delete any data.</T></div>
+                  <div className="bg-blue-50/60 border border-blue-100 rounded-lg px-3 py-2.5 text-[0.78125rem] text-gray-600 mt-3"><T>Restore adds and updates records; it never deletes.</T></div>
                 </div>
                 <div className="px-6 py-4 border-t border-gray-100 flex justify-end gap-3">
                   <button onClick={() => setRestore(null)} className="btn-outline"><T>Cancel</T></button>

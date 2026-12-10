@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react'
 import { FilterPanel } from '../../components/admin/ui.jsx'
+import TabBar from '../../components/common/TabBar.jsx'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   Search, Ban, ChevronLeft, ChevronRight, CalendarClock, CalendarPlus, Users, X,
@@ -13,7 +14,7 @@ import { Select, DateField, Checkbox } from '../../components/common/Field.jsx'
 import { promptDialog, toast } from '../../components/common/Dialog.jsx'
 import { T, tr, clock12, personName, useLang, stamp, teTerm } from '../../i18n/LanguageContext.jsx'
 import { useFilterParams } from '../../hooks/useUrlState.js'
-import { HourlySlotsView } from '../../components/admin/HourlySlots.jsx'
+import SankalpamSheet from '../../components/admin/SankalpamSheet.jsx'
 import { halfLabel, todayIST } from '../../lib/halfSlots.js'
 import { isTempleHours } from '../../lib/slots.js'
 import { statusChip } from '../../lib/bookingStatus.js'
@@ -68,6 +69,31 @@ function validity(b) {
 }
 
 const STATUS_TABS = [['', 'All'], ['Confirmed', 'Confirmed'], ['Completed', 'Completed'], ['Cancelled', 'Cancelled'], ['Pending', 'Pending']]
+
+/** Bookings → "Slot-wise" (2026-12-10): the same day sheet as the Poojari's My Poojas (counter staff
+ *  found it clearer than the old half-hour board), for every poojari, with a date and pooja picker.
+ *  Today's sheet reloads every minute so new bookings and performed ticks show up. */
+function SlotWiseView({ poojas }) {
+  const [day, setDay] = useState(todayIST())
+  const [poojaId, setPoojaId] = useState('')
+  const [tick, setTick] = useState(0)
+  const isToday = day === todayIST()
+  useEffect(() => {
+    if (!isToday) return undefined
+    const t = setInterval(() => setTick((n) => n + 1), 60000)
+    return () => clearInterval(t)
+  }, [isToday])
+  const toolbar = (
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="w-[9.5rem]"><DateField className="input !py-1.5" aria-label={tr('Date')} value={day}
+        onChange={(e) => setDay(e.target.value || todayIST())} /></div>
+      <div className="w-[12rem] max-w-full"><Select className="input !py-1.5" aria-label={tr('Pooja')} value={poojaId} onChange={(e) => setPoojaId(e.target.value)}>
+        <option value="">{tr('All poojas')}</option>{(poojas || []).map((p) => <option key={p.id} value={p.id}>{tr(p.name)}</option>)}</Select></div>
+      {!isToday && <button type="button" onClick={() => setDay(todayIST())} className="text-[0.8125rem] font-semibold text-maroon-700 hover:underline"><T>Today</T></button>}
+    </div>)
+  return <SankalpamSheet day={day} mine={false} poojariName={null} refreshKey={tick} poojaId={poojaId}
+    title="Slot-wise" toolbar={toolbar} showPoojaris listNoTime />
+}
 
 export default function Bookings() {
   const { lang } = useLang()
@@ -267,19 +293,16 @@ export default function Bookings() {
 
   return (
     <div>
-      {/* Header: title · view tabs · Advance Booking on one row (wraps on a phone) */}
+      {/* Header: title · Advance Booking; the view tabs in their own centred row below (shared TabBar, 2026-12-10) */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3 mb-4">
         {/* Same name as the sidebar; the one-line subtitle dropped (2026-12-08) */}
         <h1 className="mr-auto font-serif text-2xl font-bold text-maroon-700"><T>Bookings</T></h1>
-        <div role="tablist" className="order-last sm:order-none inline-flex rounded-lg border border-gray-200 bg-white p-1 text-[0.8125rem] font-semibold">
-          {[['list', 'All bookings'], ['hourly', 'Half-hour slots']].map(([k, l]) => (
-            <button key={k} role="tab" aria-selected={(k === 'hourly') === hourly} onClick={() => setView(k)}
-              className={`px-3.5 py-1.5 rounded-md whitespace-nowrap ${(k === 'hourly') === hourly ? 'bg-maroon-700 text-white' : 'text-gray-600 hover:text-maroon-700'}`}>{tr(l)}</button>))}
-        </div>
         {canBook && <Link to="/admin/bookings/new" className="btn-maroon !py-2.5"><CalendarPlus size={16} />{' '}<T>Advance Booking</T></Link>}
       </div>
+      <TabBar label={tr('View')} value={hourly ? 'hourly' : 'list'} onChange={setView}
+        items={[['list', 'All bookings'], ['hourly', 'Slot-wise']].map(([k, l]) => ({ value: k, label: tr(l) }))} />
 
-      {hourly ? <HourlySlotsView controls poojas={poojas} /> : <>
+      {hourly ? <SlotWiseView poojas={poojas} /> : <>
 
       {/* Toolbar: date · search · pooja · more filters */}
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm px-4 py-3 mb-3 space-y-3">
@@ -338,17 +361,9 @@ export default function Bookings() {
             <button type="button" onClick={() => set({ by: '' })} aria-label={tr('Clear')} className="rounded-full p-0.5 hover:bg-blue-100"><X size={13} /></button></div>)}
         {/* Status tabs with counts · amount collected */}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-gray-100 pt-2.5">
-          <div className="flex flex-wrap gap-1" role="tablist" aria-label={tr('Status')}>
-            {STATUS_TABS.filter(([k]) => !k || k === 'Confirmed' || k === 'Completed' || counts[k] > 0 || f.status === k).map(([k, l]) => {
-              const n = k ? (counts[k] || 0) : (summary?.all ?? 0)
-              const on = f.status === k
-              return (
-                <button key={k || 'all'} type="button" role="tab" aria-selected={on} onClick={() => set({ status: k })}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[0.75rem] font-semibold border transition-colors
-                    ${on ? 'bg-maroon-700 border-maroon-700 text-cream' : k ? `${statusChip(k)} hover:brightness-95` : 'bg-white border-gray-200 text-gray-700 hover:border-maroon-300'}`}>
-                  {tr(l)} <span className="tabular-nums">{n}</span></button>)
-            })}
-          </div>
+          <TabBar size="sm" align="start" label={tr('Status')} value={f.status} onChange={(k) => set({ status: k })}
+            items={STATUS_TABS.filter(([k]) => !k || k === 'Confirmed' || k === 'Completed' || counts[k] > 0 || f.status === k)
+              .map(([k, l]) => ({ value: k, label: tr(l), count: k ? (counts[k] || 0) : (summary?.all ?? 0) }))} />
           <span className="sm:ml-auto text-[0.8125rem] text-gray-600">{tr('Collected')} <b className="tabular-nums text-gray-900">{inr(summary?.collected)}</b>
             <span className="text-gray-400"> · {allDates ? tr('All dates') : oneDay ? fmtDay(start)
               : !end ? `${tr('From')} ${fmtDay(start)}` : !start ? `${tr('To')} ${fmtDay(end)}` : `${fmtDay(start)} – ${fmtDay(end)}`}</span></span>

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { useFocusRow, usePushKey } from '../../../hooks/useFocusRow.js'
 import { Banknote, Pencil, Undo2, XCircle, Printer, X, Receipt as ReceiptIcon, Info, Search, RotateCcw } from 'lucide-react'
 import { PageTitle, Pill, Pager, inr, fmtDate, fmtStamp, FilterPanel, parseAsUTC } from '../../../components/admin/ui.jsx'
 import { StoresAPI, getErrorMessage } from '../../../api/client.js'
@@ -10,6 +11,7 @@ import { confirmDialog, promptDialog, toast } from '../../../components/common/D
 import { T, tr, personName, useLang } from '../../../i18n/LanguageContext.jsx'
 import { itemPath, isCommitteeUser, canSellOrDamage, isStoresOfficer, staffName, useStoresMeta, sourceRef, DeityBadge, BundleBadge, StoresTabs } from './shared.jsx'
 import { useTemple } from '../../../lib/SiteContext.jsx'
+import TempleHeading from '../../../components/common/TempleHeading.jsx'
 import BuyerField, { MOBILE_OK, NAME_OK } from '../../../components/admin/BuyerField.jsx'
 
 const errText = (ex, fallback) => tr(getErrorMessage(ex, fallback)).replace(/^Value error, /, '')
@@ -24,6 +26,10 @@ const changed = () => window.dispatchEvent(new Event('stores:changed'))   // sid
 // (the sales and their receipts) — next to Unsold Items in Sales from Stock.
 export default function OpenSale({ view = 'on' }) {
   const sold = view === 'sold'
+  // the "Pieces put on Open Sale" alert opens with ?focus=<piece ID>: the list reloads (all pieces) and
+  // the piece is highlighted (2026-12-10)
+  useFocusRow()
+  const pushKey = usePushKey()
   const { user } = useAuth()
   const { lang } = useLang()
   const temple = useTemple()
@@ -59,7 +65,10 @@ export default function OpenSale({ view = 'on' }) {
     return StoresAPI.openSaleSales({ ...onlySet(soldApplied), page: salePage, size: SALES_SIZE }).then(setSales)
       .catch((ex) => { setSalesErr(errText(ex, "Couldn't load the sales — check your connection and retry.")); setSales(null) })
   }, [soldApplied, salePage])
-  useEffect(() => { if (!sold) loadOn() }, [loadOn, sold])
+  useEffect(() => { if (!sold) loadOn() }, [loadOn, sold, pushKey])
+  useEffect(() => {   // a filter must not hide the alert's piece
+    if (pushKey && new URLSearchParams(window.location.search).get('focus')) { setFOn(NO_ON); setOnApplied(NO_ON) }
+  }, [pushKey])
   useEffect(() => { if (sold) loadSales() }, [loadSales, sold])
   const load = () => (sold ? loadSales() : loadOn())
   const applyOn = (z) => { setFOn(z); setOnApplied(z) }
@@ -108,9 +117,10 @@ export default function OpenSale({ view = 'on' }) {
   const sellCount = (f) => (f?.item?.pieces > 1 ? Number(f.pieces) || 0 : 1)   // not rounded: 2.5 is refused, not sold as 3
   return (
     <div>
-      {sold ? <PageTitle middle={<StoresTabs group="sales" />} title={tr('Sold in Open Sale')} subtitle={tr('Pieces sold at the counter from Open Sale — reprint a receipt here.')} />
-      : <PageTitle middle={<StoresTabs group="sales" />} title={tr('On Sale')} subtitle={tr('Pieces still unsold after auction, sold at the counter at the price the committee fixed. Unsold pieces stay in stock here.')}
-        help={<span><b>{tr('Committee')}:</b> {tr('moves unsold pieces here (Unsold Items), fixes the price, or takes a piece back to store.')} <b>{tr('Counter Staff / Admin')}:</b> {tr('sell at that price.')} <b>{tr('Stores Officer')}:</b> {tr('a damaged piece: ask the Committee to take it back to store, then "Ask to write off" in the Stock Register.')}</span>} />}
+      {sold ? <PageTitle title={tr('Sold in Open Sale')} subtitle={tr('Pieces sold from Open Sale — reprint receipts.')} />
+      : <PageTitle title={tr('On Sale')} subtitle={tr("Unsold auction pieces, sold at the committee's price.")}
+        help={tr('Committee sets the price; Counter Staff sell. A damaged piece: Committee takes it back, then write it off.')} />}
+      <StoresTabs group="sales" />
       {!sold && <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
         {/* no "On sale now" heading — the page title says it; the count sits in the filter row (2026-12-08) */}
         <FilterPanel>
@@ -137,7 +147,7 @@ export default function OpenSale({ view = 'on' }) {
             </tr></thead>
             <tbody className="divide-y divide-gray-100">
               {items.map((i) => (
-                <tr key={i.id} className="hover:bg-gray-50/60">
+                <tr key={i.id} data-focus-id={i.tag_id} className="hover:bg-gray-50/60">
                   <td className="pl-5 pr-4 py-3 font-mono text-[0.78rem] whitespace-nowrap"><Link className="text-maroon-700 font-semibold hover:underline" to={itemPath(i.tag_id)}>{i.tag_id}</Link>{i.pieces > 1 && <div className="mt-1"><BundleBadge item={i} /></div>}{i.deity_used && <div className="mt-1"><DeityBadge item={i} /></div>}</td>
                   <td className="px-4 py-3"><div className="font-semibold text-gray-800">{tr(i.description || i.item_name)}</div><div className="text-[0.6875rem] text-gray-500">{[tr(i.item_name), tr(i.details)].filter(Boolean).join(' · ')}</div></td>
                   <td className="px-4 py-3 text-right tabular-nums font-bold text-maroon-800 whitespace-nowrap">{inr(i.open_sale_price)}{i.pieces > 1 && <div className="text-[0.6875rem] font-normal text-gray-500">{tr('per piece')}</div>}</td>
@@ -248,8 +258,7 @@ export default function OpenSale({ view = 'on' }) {
           <div className="relative bg-white rounded-xl shadow-2xl w-full max-w-md">
             <div id="print-area" className="px-6 py-5">
               <div className="text-center border-b border-dashed border-gray-300 pb-3 mb-3">
-                <div className="font-serif text-lg font-bold text-maroon-800">{lang === 'te' ? (temple?.nameTelugu || 'శ్రీ షిర్డీ సాయిబాబా దేవస్థానం') : (temple?.name || 'Shri Shirdi Sai Baba Temple')}</div>
-                {lang !== 'te' && <div className="text-sm text-gray-600">{temple?.nameTelugu || 'శ్రీ షిర్డీ సాయిబాబా దేవస్థానం'}</div>}
+                <TempleHeading nameClass="font-serif text-lg font-bold text-maroon-800" placeClass="text-sm text-gray-600" />
                 <div className="font-semibold text-gray-800 mt-2"><T>Open Sale Receipt</T></div>
                 <div className="text-[0.75rem] text-gray-500">{fmtDate(parseAsUTC(receipt.sold_at))}</div>
               </div>

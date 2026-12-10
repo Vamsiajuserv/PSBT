@@ -149,9 +149,12 @@ def _linked_committee(db: Session, role: str | None, member_id: int | None,
                       user_id: int | None = None) -> int | None:
     """Only a Committee login is linked to a Committee Member Master record. The link is
     what lets that login approve the hundi counts the member was assigned to; an
-    unlinked Committee login can view hundi collections but never approve one."""
-    if role != "Committee" or not member_id:
+    unlinked Committee login can view hundi collections but never approve one. Required for a
+    Committee login (client rule 2026-12-10): approvals are addressed to one member's login."""
+    if role != "Committee":
         return None
+    if not member_id:
+        raise HTTPException(422, "Select the committee member this login belongs to (Linked Committee Member).")
     m = db.get(CommitteeMember, member_id)
     if not m:
         raise HTTPException(404, "Linked committee member not found")

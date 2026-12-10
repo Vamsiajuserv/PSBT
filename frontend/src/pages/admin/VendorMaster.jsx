@@ -44,7 +44,7 @@ export default function VendorMaster() {
   ], [materials, legacy, lang]) // eslint-disable-line react-hooks/exhaustive-deps
 
   return <MasterScreen key={materials.length} config={{
-    title: tr('Vendor Master'), subtitle: tr('Maintain other-material buyers / vendors and the materials they handle.'),
+    title: tr('Vendor Master'), subtitle: tr('Vendors who buy other materials.'),
     api, entity: 'vendor', addLabel: tr('Add New Vendor'), searchPlaceholder: tr('Search by name, vendor ID or phone…'),
     statCards: [
       { key: 'total', icon: Truck, color: '#8a1c1c', bg: 'bg-maroon-50', title: tr('Total Vendors'), sub: tr('All vendors') },

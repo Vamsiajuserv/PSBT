@@ -2,17 +2,16 @@
 
 Lifecycle of a row:
   - The engine generates each year automatically (this year + the next two are kept
-    ready; see ensure_years). Days it is sure about are PUBLISHED straight away;
-    flagged days (close calls, vridhi/kshaya, near-tie month names) stay DRAFT.
-  - Every screen reads GET /api/almanac. A DRAFT day is still shown and bookable,
-    marked provisional — the calendar never has gaps.
-  - An Administrator confirms a flagged day (POST /{id}/publish) or moves it with a
-    reason (PUT /{id}/date) after checking it against the TTD calendar.
-  - Which festivals are shown is chosen in Almanac Review (setting
-    `almanac_festivals_off`); the festival rules themselves live, tested, in
-    app/almanac.py.
-Re-generating replaces only the engine's own, untouched rows; anything a person
-confirmed, published, moved or entered by hand is never changed.
+    ready; see ensure_years) and PUBLISHES every day it computes — close calls
+    (vridhi/kshaya, near-tie month names) too; they keep needs_review / review_notes
+    only as a note. The Administrator's yearly review screen ("Pournami & Festivals")
+    was removed on 2026-12-10: staff use outside calendars, and Pournami bookings and
+    auto-perform use the engine's days as they are.
+  - Every screen reads GET /api/almanac.
+  - Which festivals are computed is the setting `almanac_festivals_off`; the festival
+    rules themselves live, tested, in app/almanac.py.
+Re-generating replaces only the engine's own rows; a row a person confirmed, moved or
+entered by hand earlier is never changed.
 """
 import logging
 from datetime import date, datetime, timedelta
@@ -47,11 +46,6 @@ FESTIVALS_OFF_KEY = "almanac_festivals_off"   # CSV of festival rule codes switc
 
 class GenerateIn(BaseModel):
     year: int = Field(ge=2000, le=2100)
-
-
-class MoveIn(BaseModel):
-    event_date: date
-    reason: str = Field(min_length=5, max_length=500)
 
 
 class RuleToggleIn(BaseModel):
@@ -98,10 +92,9 @@ def _engine_owned(r: AlmanacEvent) -> bool:
             and r.published_by in (None, ENGINE_USER) and not r.override_reason)
 
 
-def _publish_fields(sure: bool) -> dict:
-    return {"status": "PUBLISHED" if sure else "DRAFT",
-            "published_by": ENGINE_USER if sure else None,
-            "published_at": ist_now() if sure else None}
+def _publish_fields() -> dict:
+    """Every computed day is published by the engine (2026-12-10: no review step)."""
+    return {"status": "PUBLISHED", "published_by": ENGINE_USER, "published_at": ist_now()}
 
 
 def _new_row(p: PournamiDay, loc: Location, username: str, kind: str = POURNAMI) -> AlmanacEvent:
@@ -112,7 +105,7 @@ def _new_row(p: PournamiDay, loc: Location, username: str, kind: str = POURNAMI)
         sunrise=ist_naive(p.sunrise), tithi_case=p.case, margin_minutes=p.margin_minutes,
         needs_review=p.needs_review, review_notes="; ".join(p.review_reasons) or None,
         rule=PANCHANG_RULE, location=loc.name, source="engine", created_by=username,
-        **_publish_fields(not p.needs_review))
+        **_publish_fields())
 
 
 def _new_festival_row(f: FestivalDay, loc: Location, username: str) -> AlmanacEvent:
@@ -128,7 +121,7 @@ def _new_festival_row(f: FestivalDay, loc: Location, username: str) -> AlmanacEv
         needs_review=f.needs_review, review_notes=notes,
         rule=f.rule.kala if f.rule.kind == "tithi" else f.rule.kind,
         location=loc.name, source="engine", created_by=username,
-        **_publish_fields(not f.needs_review))
+        **_publish_fields())
 
 
 def festivals_off(db: Session) -> set[str]:
@@ -162,16 +155,16 @@ def generate_tithi_kind(db: Session, year: int, username: str, kind: str = POURN
             db.delete(r)
             replaced += 1
     db.flush()
-    created = skipped = auto_published = 0
+    created = skipped = close_calls = 0
     for p in days:
         if any(abs(((r.computed_date or r.event_date) - p.day).days) <= 3 for r in kept):
             skipped += 1
             continue
         db.add(_new_row(p, loc, username, kind))
         created += 1
-        auto_published += not p.needs_review
+        close_calls += bool(p.needs_review)
     return {"created": created, "replaced": replaced, "kept_reviewed": skipped,
-            "auto_published": auto_published, "needs_review": created - auto_published,
+            "auto_published": created, "needs_review": close_calls,
             "location": loc.name}
 
 
@@ -196,7 +189,7 @@ def generate_festivals(db: Session, year: int, username: str) -> dict:
             db.delete(r)
             replaced += 1
     db.flush()
-    created = skipped = auto_published = 0
+    created = skipped = close_calls = 0
     for f in days:
         if any(r.rule_code == f.rule.code and abs(((r.computed_date or r.event_date) - f.day).days) <= 20
                for r in kept):
@@ -204,9 +197,9 @@ def generate_festivals(db: Session, year: int, username: str) -> dict:
             continue
         db.add(_new_festival_row(f, loc, username))
         created += 1
-        auto_published += not f.needs_review
+        close_calls += bool(f.needs_review)
     return {"created": created, "replaced": replaced, "kept_reviewed": skipped,
-            "auto_published": auto_published, "needs_review": created - auto_published,
+            "auto_published": created, "needs_review": close_calls,
             "location": loc.name}
 
 
@@ -239,10 +232,11 @@ def ensure_years(db: Session, years, types=EVENT_TYPES) -> None:
                 continue
             try:
                 res = gen[t](db, year, ENGINE_USER)
+                awaiting = 0         # every day is published now (2026-12-10); the wording is the old one
                 db.commit()
                 log_action(db, username=ENGINE_USER, action="CREATE", entity="Almanac",
                            detail=f"Auto-generated {year} {t} days at {res['location']}: "
-                                  f"{res['auto_published']} published, {res['needs_review']} awaiting review")
+                                  f"{res['auto_published']} published, {awaiting} awaiting review")
             except IntegrityError:      # another worker generated the same year first
                 db.rollback()
 
@@ -381,7 +375,7 @@ def generate(body: GenerateIn, request: Request, db: Session = Depends(get_db), 
     """Recompute a year now (e.g. after changing the panchangam location). Days a
     person confirmed or moved are kept as they are."""
     res = generate_year(db, body.year, user.username)
-    parts = "; ".join(f"{t} {res[t]['created']} ({res[t]['needs_review']} to review, "
+    parts = "; ".join(f"{t} {res[t]['created']} ({res[t]['needs_review']} close calls, "
                       f"{res[t]['kept_reviewed']} kept)" for t in EVENT_TYPES)
     log_action(db, username=user.username, action="CREATE", entity="Almanac",
                detail=f"Recalculated {body.year} at {res['location']}: {parts}", ip=client_ip(request))
@@ -391,7 +385,7 @@ def generate(body: GenerateIn, request: Request, db: Session = Depends(get_db), 
 @router.get("/events")
 def list_events(year: int | None = None, status: str = "", event_type: str = "",
                 db: Session = Depends(get_db), user=Depends(require_admin)):
-    """Almanac Review list. event_type '' = all; status DRAFT | PUBLISHED."""
+    """All almanac rows of a year (admin API). event_type "" = all."""
     if year:
         ensure_years(db, [year])
     q = db.query(AlmanacEvent)
@@ -445,74 +439,21 @@ def toggle_festival(code: str, body: RuleToggleIn, request: Request,
     return {"code": code, "active": body.active}
 
 
-@router.post("/{eid}/publish")
-def publish(eid: int, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
-    """Confirm a flagged day as computed, after checking it against the TTD calendar."""
-    r = db.get(AlmanacEvent, eid)
-    if not r:
-        raise HTTPException(404, "Almanac day not found")
-    if r.status == "PUBLISHED":
-        raise HTTPException(409, "This day is already published.")
+def publish_provisional(db: Session) -> int:
+    """One-time fix (startup, 2026-12-10): days left as DRAFT for the old review step are published
+    by the engine, so Pournami bookings and auto-perform use them. Idempotent. Commits."""
+    rows = db.query(AlmanacEvent).filter(AlmanacEvent.status != "PUBLISHED").all()
     now = ist_now()
-    r.status, r.verified_by, r.verified_at = "PUBLISHED", user.username, now
-    r.published_by, r.published_at = user.username, now
-    db.commit()
-    db.refresh(r)
-    log_action(db, username=user.username, action="UPDATE", entity="Almanac",
-               detail=f"Confirmed {r.name} on {r.event_date}", ip=client_ip(request))
-    return _row(r)
+    for r in rows:
+        r.status, r.published_by, r.published_at = "PUBLISHED", r.published_by or ENGINE_USER, now
+    if rows:
+        db.commit()
+        log_action(db, username=ENGINE_USER, action="UPDATE", entity="Almanac",
+                   detail="Published the almanac days left for review (review step removed)")
+    return len(rows)
 
 
-@router.put("/{eid}/date")
-def move(eid: int, body: MoveIn, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
-    """Set the day a Pournami / festival is observed when the TTD calendar differs
-    from the engine. The engine's own answer stays in computed_date; the reason is
-    kept and the row is never recalculated again."""
-    r = db.get(AlmanacEvent, eid)
-    if not r:
-        raise HTTPException(404, "Almanac day not found")
-    if abs((body.event_date - (r.computed_date or r.event_date)).days) > 7:
-        raise HTTPException(422, "The new date must be within a week of the calculated day.")
-    clash = db.query(AlmanacEvent).filter(AlmanacEvent.id != r.id, AlmanacEvent.event_type == r.event_type,
-                                          AlmanacEvent.event_date == body.event_date)
-    if r.event_type == FESTIVAL:          # two different festivals may share a day
-        clash = clash.filter(AlmanacEvent.name == r.name)
-    clash = clash.first()
-    if clash:
-        raise HTTPException(409, f"{clash.name} is already on {body.event_date:%d %b %Y}.")
-    old = r.event_date
-    now = ist_now()
-    r.event_date, r.override_reason = body.event_date, body.reason.strip()
-    r.status, r.verified_by, r.verified_at = "PUBLISHED", user.username, now
-    r.published_by, r.published_at = user.username, now
-    db.commit()
-    db.refresh(r)
-    log_action(db, username=user.username, action="UPDATE", entity="Almanac",
-               detail=f"Moved {r.name} {old} → {r.event_date}: {r.override_reason}", ip=client_ip(request))
-    return _row(r)
-
-
-REVIEW_WINDOW_DAYS = 120     # dashboard asks about flagged days this far ahead
-
-
-def pending_review_count(db: Session, days: int | None = REVIEW_WINDOW_DAYS) -> int:
-    """Flagged days from today (to `days` ahead; None = all) still awaiting confirmation."""
-    today = ist_today()
-    q = db.query(func.count(AlmanacEvent.id)).filter(AlmanacEvent.status != "PUBLISHED",
-                                                       AlmanacEvent.event_date >= today)
-    if days is not None:
-        q = q.filter(AlmanacEvent.event_date <= today + timedelta(days=days))
-    return q.scalar() or 0
-
-
-def pending_review_count_for_year(db: Session, year: int) -> int:
-    return (db.query(func.count(AlmanacEvent.id))
-            .filter(AlmanacEvent.status != "PUBLISHED",
-                    AlmanacEvent.event_date >= date(year, 1, 1),
-                    AlmanacEvent.event_date <= date(year, 12, 31)).scalar() or 0)
-
-
-# ── Festival Master link ────────────────────────────────────────────────────
+# ── Festival rows ↔ almanac festival (the Calendar lists a linked row once) ──
 def festival_almanac_day(db: Session, code: str | None, near: date | None) -> AlmanacEvent | None:
     """The almanac day of festival `code` closest to `near` (within two months)."""
     if not code or not near:
@@ -525,7 +466,7 @@ def festival_almanac_day(db: Session, code: str | None, near: date | None) -> Al
 
 
 def link_festival_master(db: Session) -> int:
-    """Link Festival Master entries to their almanac festival when the name says
+    """Link festival (season) rows to their almanac festival when the name says
     which festival it is ('diwali' -> Deepavali) AND its dates contain that
     festival's almanac day. Only fills an empty link; never changes dates."""
     linked = 0
@@ -546,6 +487,7 @@ def link_festival_master(db: Session) -> int:
 def link_festival_master_on_startup() -> None:
     db = SessionLocal()
     try:
+        publish_provisional(db)
         link_festival_master(db)
     finally:
         db.close()

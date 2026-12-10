@@ -16,6 +16,7 @@ import { reportText } from '../../lib/reportText.js'
 import { useFilterParams } from '../../hooks/useUrlState.js'
 import { useAuth } from '../../auth/AuthContext.jsx'
 import { guardExport } from '../../lib/exportGuard.js'
+import { includeMobile, usePrintMobile, PrintMobileToggle } from '../../components/admin/PrintMobile.jsx'
 
 // Calendar dates in the temple's time zone (IST). toISOString() is UTC, which
 // before 5:30 AM IST is still yesterday — and shifts local month-ends back a day.
@@ -58,6 +59,11 @@ export default function Reports() {
     start: firstOfMonth(), end: today(), category: '', report: '', rq: '',   // opens on this month (2026-11-26)
   }, { blankable: ['start', 'end'] })
   const [result, setResult] = useState(null)
+  // What the report on screen was generated for — Download describes THIS, not dates typed since (2026-12-10)
+  const [gen, setGen] = useState(null)
+  // Mobile column: on screen as before; in Excel / PDF / print only when an admin ticked "Include mobile numbers"
+  const [mobileOn] = usePrintMobile()
+  const noPrint = (c) => (c.key === 'mobile' && !mobileOn ? ' print:hidden' : '')
   const [loading, setLoading] = useState(false)
   const [loadErr, setLoadErr] = useState('')
   const [sorts, setSorts] = useState([]) // [{key, direction: 'asc'|'desc'}]
@@ -153,7 +159,7 @@ export default function Reports() {
       if (!out || !out.columns) {
         setLoadErr(tr('Invalid response from server.'))
       } else {
-        setResult(out); setLoadErr('')
+        setResult(out); setGen({ report: rep, start: s, end: e }); setLoadErr('')
         setSorts([]) // No default sort
       }
     } catch (ex) {
@@ -172,9 +178,12 @@ export default function Reports() {
   // Download first says what is taken (report, period, records); the file heading repeats it with who
   // took it; the Audit Trail records it (client, 2026-11-26)
   async function withHeading(format) {
-    const heading = await guardExport({ screen: tr(report || 'Report'), format,
-      start: start ? (result?.range?.start ?? start) : '', end: end ? (result?.range?.end ?? end) : '', count: result?.rows?.length || 0, user })
-    return heading == null ? null : { ...result, subtitle: [result.subtitle, heading].filter(Boolean).join(' · ') }
+    const g = gen || {}
+    const heading = await guardExport({ screen: tr(g.report || report || 'Report'), format,
+      start: g.start ? (result?.range?.start ?? g.start) : '', end: g.end ? (result?.range?.end ?? g.end) : '', count: result?.rows?.length || 0, user })
+    if (heading == null) return null
+    const columns = includeMobile(user) ? result.columns : (result.columns || []).filter((c) => c.key !== 'mobile')
+    return { ...result, columns, subtitle: [result.subtitle, heading].filter(Boolean).join(' · ') }
   }
   async function exportExcel() {
     if (!result || exporting) return
@@ -263,7 +272,8 @@ export default function Reports() {
               <h3 className="font-serif text-lg font-bold text-maroon-800">{result?.title ? tr(result.title) : tr('Select a report')}</h3>
               {result?.subtitle && <p className="text-[0.8125rem] text-gray-500 mt-0.5">{tr(result.subtitle)}</p>}
             </div>
-            <div className="flex gap-2 no-print">
+            <div className="flex items-center gap-2 no-print">
+              {result?.columns?.some((c) => c.key === 'mobile') && <PrintMobileToggle />}
               <button onClick={exportPdf} disabled={!result?.rows?.length} className="btn-outline !py-2 text-red-600 border-red-200 disabled:opacity-60"><FileText size={15} />{' '}<T>Export PDF</T></button>
               <button onClick={exportExcel} disabled={exporting} className="btn-outline !py-2 text-emerald-700 border-emerald-200 disabled:opacity-60"><FileSpreadsheet size={15} /> {exporting ? tr('Exporting…') : tr('Export Excel')}</button>
             </div>
@@ -278,7 +288,7 @@ export default function Reports() {
                   const isSorted = !!sortDir
                   const isDropdownOpen = sortDropdown === c.key
                   return (
-                    <th key={c.key} className={`relative px-5 py-3 font-semibold whitespace-nowrap ${c.type !== 'text' ? 'text-right' : ''}`}>
+                    <th key={c.key} className={`relative px-5 py-3 font-semibold whitespace-nowrap ${c.type !== 'text' ? 'text-right' : ''}${noPrint(c)}`}>
                       <button
                         onClick={() => setSortDropdown(isDropdownOpen ? null : c.key)}
                         className={`inline-flex items-center gap-1 cursor-pointer select-none hover:text-maroon-700 transition-colors ${isSorted ? 'text-maroon-700' : ''}`}
@@ -323,12 +333,12 @@ export default function Reports() {
                 )}
                 {!loading && !loadErr && result?.columns?.length > 0 && sortedRows.map((row, i) => (
                   <tr key={i} className="hover:bg-gray-50/60">
-                    {result.columns.map((c) => <td key={c.key} className={`px-5 py-3 ${c.type !== 'text' ? 'text-right tabular-nums text-gray-700' : 'text-gray-700'} ${c.key === result.columns[0].key ? 'font-medium text-gray-800' : ''}`}>{cell(c, row)}</td>)}
+                    {result.columns.map((c) => <td key={c.key} className={`px-5 py-3 ${c.type !== 'text' ? 'text-right tabular-nums text-gray-700' : 'text-gray-700'} ${c.key === result.columns[0].key ? 'font-medium text-gray-800' : ''}${noPrint(c)}`}>{cell(c, row)}</td>)}
                   </tr>
                 ))}
                 {!loading && !loadErr && result?.columns?.length > 0 && result?.total && (
                   <tr className="bg-amber-50/60 font-bold text-gray-800">
-                    {result.columns.map((c) => <td key={c.key} className={`px-5 py-3 ${c.type !== 'text' ? 'text-right tabular-nums' : ''}`}>{cell(c, result.total, true)}</td>)}
+                    {result.columns.map((c) => <td key={c.key} className={`px-5 py-3 ${c.type !== 'text' ? 'text-right tabular-nums' : ''}${noPrint(c)}`}>{cell(c, result.total, true)}</td>)}
                   </tr>
                 )}
                 {!loading && !loadErr && result && sortedRows.length === 0 && <tr><td colSpan={result.columns?.length || 1} className="px-5 py-12 text-center text-gray-600"><T>No records for the selected period.</T></td></tr>}

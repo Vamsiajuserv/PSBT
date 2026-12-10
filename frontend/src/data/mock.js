@@ -3,9 +3,9 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const TEMPLE = {
-  name: 'Punjagutta Shri Shirdi Sai Baba Temple',
-  nameTelugu: 'పంజాగుట్ట శ్రీ షిర్డి సాయిబాబా దేవస్థానం',
-  short: 'Sai Baba Temple',
+  name: 'Shri Shirdi Sai Prem Samaj',
+  nameTelugu: 'శ్రీ షిర్డీ సాయి ప్రేమ్ సమాజ్',
+  short: 'Sai Prem Samaj',
   tagline: 'A sacred place of faith, devotion and blessings of Sai Baba.',
   trust: 'Shri Shirdi Sai Premsamaj (Regd. Charitable Trust)',
   managedBy: 'Shri Shirdi Sai Premsamaj',
@@ -232,8 +232,8 @@ export const REPORTS = [
 // ── Public website content (requirement §2, §6) ─────────────────────────────
 export const ABOUT = {
   intro:
-    'Shri Shirdi Sai Baba Temple at Dwarakapuri Colony, Punjagutta, Hyderabad is managed by the ' +
-    'registered charitable trust Shri Shirdi Sai Premsamaj. The temple follows Shirdi Sai Baba ' +
+    'Shri Shirdi Sai Prem Samaj, a registered charitable trust at Dwarakapuri Colony, Punjagutta, ' +
+    'Hyderabad, runs this Sai Baba temple. The temple follows Shirdi Sai Baba ' +
     'traditions and performs daily sevas in the same manner as Shirdi.',
   mission:
     'Beyond religious activities, the trust conducts charitable healthcare initiatives and supports ' +

@@ -1,6 +1,6 @@
 """Stores Officer: a Stores-only role. It may run Stores & Inventory (tag, move, write off,
-consumable use and its cancel, manual entries, stock checks, store locations) but never
-collects money or approves — and no other role's access changes. Run from backend/:
+consumable use and its cancel, manual entries, stock checks; Store Locations view only since 2026-12-10)
+but never collects money or approves — and no other role's access changes. Run from backend/:
     python -m unittest discover -s tests -t .
 """
 import unittest
@@ -55,8 +55,7 @@ OFFICER_CAN = [
     (stores.router, "POST", "/api/stores/items/place"),
     (stores.router, "GET", "/api/stores/awaiting/count"),
     (stores.router, "POST", "/api/stores/manual"),
-    (stores.router, "POST", "/api/stores/locations"),
-    (stores.router, "PUT", "/api/stores/locations/{lid}"),
+    (stores.router, "GET", "/api/stores/locations"),     # views Store Locations only (2026-12-10)
     (consumables.router, "POST", "/api/stores/consumables/use"),
     (consumables.router, "POST", "/api/stores/consumables/use/{uid}/cancel"),
     (stock_report.router, "POST", "/api/stores/checks"),
@@ -77,6 +76,9 @@ OFFICER_CANNOT = [
     (misc.auction_router, "GET", "/api/auctions"),
     # the consumables start date: Administrator only since 2026-11-15 (it changes every balance)
     (consumables.router, "PUT", "/api/stores/consumables/start-date"),
+    # adding / editing Store Locations: Administrator only since 2026-12-10 (the officer only views them)
+    (stores.router, "POST", "/api/stores/locations"),
+    (stores.router, "PUT", "/api/stores/locations/{lid}"),
 ]
 
 
@@ -105,6 +107,7 @@ class StoresOfficerAccess(unittest.TestCase):
         for who in (COUNTER, COMMITTEE, ACCOUNTANT):
             self.assertFalse(allowed(stock_report.router, "POST", "/api/stores/checks", who))
         for r, m, p in [(stores.router, "POST", "/api/stores/locations"),
+                        (stores.router, "PUT", "/api/stores/locations/{lid}"),
                         (consumables.router, "POST", "/api/stores/consumables/use/{uid}/cancel"),
                         (consumables.router, "PUT", "/api/stores/consumables/start-date")]:
             self.assertTrue(allowed(r, m, p, ADMIN))

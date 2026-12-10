@@ -86,8 +86,8 @@ class CounterBilling(unittest.TestCase):
         self.assertTrue(b.ticket_no and b.receipt_no)
 
     def test_several_lines_upi(self):
-        out = self.bill(self.item(), self.item(plan_id=2, plan_name="Monthly", amount=500,
-                                               scheduled_date=DAY + timedelta(days=1)), mode="UPI",
+        # Counter lines are for today only (2026-12-10) — the Monthly line used to be for tomorrow
+        out = self.bill(self.item(), self.item(plan_id=2, plan_name="Monthly", amount=500), mode="UPI",
                         txn_ref="UTR000000002")
         self.assertEqual(out["success_count"], 2, out)
         # "UPI" is stored under the one name the screens use, so Daily Closing sees one online mode
@@ -132,7 +132,7 @@ class CounterBilling(unittest.TestCase):
 
     # ── devotee ──
     def test_first_time_devotee_is_registered_and_linked(self):
-        out = self.bill(self.item(), self.item(plan_id=2, plan_name="Monthly", scheduled_date=DAY + timedelta(days=1)))
+        out = self.bill(self.item(), self.item(plan_id=2, plan_name="Monthly"))
         self.assertEqual(out["success_count"], 2, out)
         devs = self.db.query(Devotee).filter_by(mobile="9000000101").all()
         self.assertEqual(len(devs), 1)                                   # one devotee per phone
@@ -171,8 +171,8 @@ class CounterBilling(unittest.TestCase):
 
     # ── rules that already held — kept covered ──
     def test_second_active_monthly_is_refused(self):
-        self.one(plan_id=2, plan_name="Monthly", scheduled_date=DAY + timedelta(days=1))
-        self.assertIn("Ashtotharam / Archana: Ravi already has an active Monthly booking", self.error(self.one(plan_id=2, plan_name="Monthly", scheduled_date=DAY + timedelta(days=2))))
+        self.one(plan_id=2, plan_name="Monthly")
+        self.assertIn("Ashtotharam / Archana: Ravi already has an active Monthly booking", self.error(self.one(plan_id=2, plan_name="Monthly")))
 
     def test_past_date_and_wrong_time_are_refused(self):
         self.assertIn("past", self.error(self.one(scheduled_date=DAY - timedelta(days=1))))
@@ -226,8 +226,7 @@ class CounterBilling(unittest.TestCase):
         self.assertEqual(self.db.query(Booking).count(), 0)
 
     def test_counter_online_with_utr_saves_it_on_every_line(self):
-        out = self.bill(self.item(), self.item(plan_id=2, plan_name="Monthly", amount=500,
-                                               scheduled_date=DAY + timedelta(days=1)),
+        out = self.bill(self.item(), self.item(plan_id=2, plan_name="Monthly", amount=500),
                         mode="Online", txn_ref="UTR555555555", atomic=True)
         self.assertEqual(out["success_count"], 2, out)
         self.assertEqual({(b.source, b.payment_ref) for b in self.db.query(Booking).all()}, {("Counter", "UTR555555555")})

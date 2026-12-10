@@ -7,6 +7,7 @@ import {
 import { toast, promptDialog, confirmDialog } from '../../components/common/Dialog.jsx'
 import { useFilterableSortableTable, SortFilterPanel, SortableFilterableTh, filtersToParam } from '../../components/common/SortableTable.jsx'
 import { PageTitle, StatTile, KpiGrid, Pill, Pager, inr, num, fmtDate, FilterPanel } from '../../components/admin/ui.jsx'
+import TabBar from '../../components/common/TabBar.jsx'
 import { TableStates, LOAD_ERROR } from '../../components/common/states.jsx'
 import ExportButtons from '../../components/common/ExportButtons.jsx'
 import { colFilters } from '../../lib/exportGuard.js'
@@ -19,6 +20,7 @@ import { Select, DateField, Checkbox, NumberField, CountryCodeSelect, getCountry
 import { T, tr, clock12, stamp, personName, useLang, teTerm } from '../../i18n/LanguageContext.jsx'
 import { sanitizePhone, sanitizeName, validatePhone, validatePAN } from '../../lib/validation.js'
 import { useFilterParams } from '../../hooks/useUrlState.js'
+import { useFocusRow } from '../../hooks/useFocusRow.js'
 import { TagItemsDrawer, canManageStores, DonationItemsDialog } from './stores/shared.jsx'
 import { canAccessKey, isAdminRole } from '../../auth/access.js'
 import { metalOf, isGrams } from '../../lib/metal.js'
@@ -49,6 +51,7 @@ const todayISO = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/
 const daysBack = (n) => { const d = new Date(`${todayISO()}T00:00:00`); d.setDate(d.getDate() - n); return d.toLocaleDateString('en-CA') }
 
 export default function Donations() {
+  useFocusRow()                    // an alert's ?focus=<donation code> highlights its row (2026-12-10)
   const { lang } = useLang()
   const { user } = useAuth()
   const canWrite = user?.role !== 'Accountant'
@@ -117,10 +120,11 @@ export default function Donations() {
   // filters - persisted in URL for state preservation across navigation
   const {
     q, setQ, type, setType, category, setCategory, mode, setMode,
-    start, setStart, end, setEnd, page, setPage, setFilters,
+    start, setStart, end, setEnd, page, setPage, setFilters, applied: A, appliedKey, apply,
   } = useFilterParams({
     q: '', type: '', category: '', mode: '', start: monthStartISO(), end: periodToday(), page: 1,   // opens on this month (2026-11-26)
-  }, { blankable: ['start', 'end'] })
+  }, { blankable: ['start', 'end'], draft: ['q', 'type', 'category', 'mode', 'start', 'end'] })
+  // The fields are a draft until Apply; the list and Download use only the APPLIED filters (A) (2026-12-10)
 
   // Sortable table columns with filtering support
   const sortColumns = [
@@ -161,33 +165,11 @@ export default function Donations() {
   }, [sorts, filters]) // eslint-disable-line react-hooks/exhaustive-deps
   const displayRows = filteredSortedRows
 
-  // Fetch ALL filtered records for export when date filter is applied
-  const fetchAllFiltered = useCallback(async () => {
-    if (!start && !end) {
-      setAllFilteredData([])
-      return
-    }
-    setLoadingExport(true)
-    try {
-      const d = await DonationsAPI.list({ q, type, category, mode, start, end, page: 1, size: 10000, col_filters: filtersToParam(filters) })
-      const items = d.items || []
-      // Sort by date ascending (oldest first)
-      items.sort((a, b) => (a.donated_on || '').localeCompare(b.donated_on || ''))
-      setAllFilteredData(items)
-    } catch (err) {
-      toast(tr('Failed to fetch all records'), 'error')
-      setAllFilteredData([])
-    } finally {
-      setLoadingExport(false)
-    }
-  }, [q, type, category, mode, start, end])
-
-  // Fetch all data for export ONLY when Apply button is clicked (reloadTrigger changes)
-  // User must click Apply to filter - no auto-fetch on date change
+  // Fetch all data for export when the filters are applied (Apply / Clear / a link) or a column filter changes
   useEffect(() => {
-    if (start || end) {
+    if (A.start || A.end) {
       setLoadingExport(true)
-      DonationsAPI.list({ q, type, category, mode, start, end, page: 1, size: 10000, col_filters: filtersToParam(filters) })
+      DonationsAPI.list({ q: A.q, type: A.type, category: A.category, mode: A.mode, start: A.start, end: A.end, page: 1, size: 10000, col_filters: filtersToParam(filters) })
         .then((d) => {
           const items = d.items || []
           items.sort((a, b) => (a.donated_on || '').localeCompare(b.donated_on || ''))
@@ -201,7 +183,7 @@ export default function Donations() {
     } else {
       setAllFilteredData([])
     }
-  }, [reloadTrigger]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [appliedKey, reloadTrigger]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Administrator voids a receipt: a reason (min 5 characters) is required by the server.
   async function voidDonation(d) {
@@ -221,16 +203,16 @@ export default function Donations() {
     setLoading(true); setLoadErr('')
     try {
       const [d, s] = await Promise.all([
-        DonationsAPI.list({ q, type, category, mode, start, end, page, size: SIZE, sort_by: sorts[0]?.key || 'donated_on', sort_dir: sorts[0]?.direction || 'desc', col_filters: filtersToParam(filters) }),
+        DonationsAPI.list({ q: A.q, type: A.type, category: A.category, mode: A.mode, start: A.start, end: A.end, page, size: SIZE, sort_by: sorts[0]?.key || 'donated_on', sort_dir: sorts[0]?.direction || 'desc', col_filters: filtersToParam(filters) }),
         DonationsAPI.stats().catch(() => null),
       ])
       setRows(d.items); setTotal(d.total); if (s) setStats(s)
     } catch (ex) {
       setLoadErr(getErrorMessage(ex, LOAD_ERROR)); setRows([]); setTotal(0)
     } finally { setLoading(false) }
-  }, [q, type, category, mode, start, end, page, sorts, filters, view])
-  // Load on initial mount, page changes, reload trigger, or switching back to this view
-  useEffect(() => { load() }, [page, reloadTrigger, listTrigger, view]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [A.q, A.type, A.category, A.mode, A.start, A.end, page, sorts, filters, view])
+  // Load on initial mount, page changes, applied filters (Apply / Clear / a link), reload trigger, or switching back to this view
+  useEffect(() => { load() }, [page, appliedKey, reloadTrigger, listTrigger, view]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     DonationCategoriesAPI.list().then((r) => setCats(r.items.filter((c) => c.active))).catch(() => toast(tr('Failed to load donation categories'), 'error'))
@@ -331,6 +313,8 @@ export default function Donations() {
     if (!(m.fund || '').trim()) errs.fund = tr('Please select a Donation Category.')
     if (m.donation_type === 'Material') {
       if (Number(m.quantity || 0) <= 0) errs.quantity = tr('Quantity must be greater than zero for material donations.')
+      // Best-before: today or later (client, 2026-12-10)
+      if (askExpiry && m.expiry_date && m.expiry_date < todayISO()) errs.expiry = tr('The best-before date cannot be before today.')
     } else if (Number(m.amount || 0) <= 0) {
       errs.amount = tr('Amount must be greater than zero.')
     }
@@ -428,7 +412,7 @@ export default function Donations() {
   const EXPORT_COLS = canSeeAmounts ? ALL_EXPORT_COLS : ALL_EXPORT_COLS.filter(c => c.type !== 'money')
   // Material donations are goods: qty+unit instead of ₹0, and no payment mode.
   // Use allFilteredData when date filter applied (ALL records), otherwise use current page
-  const dataForExport = (start || end) ? allFilteredData : displayRows
+  const dataForExport = (A.start || A.end) ? allFilteredData : displayRows
   const exportRows = dataForExport.map((d) => ({
     ...d, g80x: d.g80 ? 'Yes' : 'No',
     amount: canSeeAmounts ? (d.donation_type === 'Material' ? (Number(d.amount) > 0 ? d.amount : null) : d.amount) : null,
@@ -437,18 +421,12 @@ export default function Donations() {
   const exportTotal = canSeeAmounts ? { receipt_no: 'Total', amount: dataForExport.reduce((s, d) => s + Number(d.amount || 0), 0) } : null
   return (
     <div>
-      {/* Donations | Annadanam switch sits in the title row (was its own row) (2026-12-08) */}
+      {/* Donations | Annadanam: the shared TabBar in its own centred row under the title (2026-12-10) */}
       <PageTitle title={tr("Donation Management")} subtitle={tr("Record, manage and view all donations.")}
-        middle={showAnnadanam && (
-          <div className="inline-flex rounded-lg border border-gray-200 bg-white p-1 shadow-sm" role="tablist" aria-label={tr('Donation views')}>
-            {[['donations', 'Donations'], ['annadanam', 'Annadanam']].map(([v, label]) => (
-              <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => view !== v && switchView(v)}
-                className={`px-4 py-1.5 rounded-md text-[0.8125rem] font-semibold transition-colors ${view === v ? 'bg-maroon-700 text-cream' : 'text-gray-600 hover:bg-gray-50'}`}>{tr(label)}</button>
-            ))}
-          </div>
-        )}
         actions={<span className="inline-flex items-center gap-2">{view === 'donations' && <ExportButtons title={tr("Donation Register")} columns={EXPORT_COLS} rows={exportRows} total={exportTotal}
-          screen="Donation Register" start={start} end={end} available={total} filters={[['Search', q], ['Type', type], ['Category', category], ['Payment mode', mode], ...colFilters(filters, sortColumns)]} />}{canWrite ? <button onClick={() => { setDrawer({ ...newDonation(), donation_type: view === 'annadanam' && annadanamTab ? 'Annadanam' : 'Cash' }); setDq(''); setDevResults([]); setFormErr(null); setMobileError('') }} className="btn-maroon !py-2.5"><Plus size={16} />{' '}<T>Record Donation</T></button> : <span className="px-2.5 py-1 rounded-full text-[0.6875rem] font-semibold bg-blue-50 text-blue-700"><T>View only</T></span>}</span>} />
+          screen="Donation Register" start={A.start} end={A.end} available={total} filters={[['Search', A.q], ['Type', A.type], ['Category', A.category], ['Payment mode', A.mode], ...colFilters(filters, sortColumns)]} />}{canWrite ? <button onClick={() => { setDrawer({ ...newDonation(), donation_type: view === 'annadanam' && annadanamTab ? 'Annadanam' : 'Cash' }); setDq(''); setDevResults([]); setFormErr(null); setMobileError('') }} className="btn-maroon !py-2.5"><Plus size={16} />{' '}<T>Record Donation</T></button> : <span className="px-2.5 py-1 rounded-full text-[0.6875rem] font-semibold bg-blue-50 text-blue-700"><T>View only</T></span>}</span>} />
+      {showAnnadanam && <TabBar label={tr('Donation views')} value={view} onChange={(v) => view !== v && switchView(v)}
+        items={[['donations', 'Donations'], ['annadanam', 'Annadanam']].map(([v, l]) => ({ value: v, label: tr(l) }))} />}
 
 
       {view === 'annadanam' ? <AnnadanamRegister key={annadanamKey} /> : <>
@@ -493,8 +471,8 @@ export default function Donations() {
             <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Payment Mode</T></label>
             <Select value={mode} onChange={(e) => setMode(e.target.value)} className="input"><option value="">{tr("All")}</option>{MODES.map((m) => <option key={m}>{m}</option>)}</Select>
           </div>
-          <button onClick={() => { setPage(1); setReloadTrigger(t => t + 1) }} className="btn-maroon !py-2.5 shrink-0"><Search size={14} />{' '}<T>Apply</T></button>
-          <button onClick={() => { setFilters({ q: '', type: '', category: '', mode: '', start: '', end: '', page: 1 }); setReloadTrigger(t => t + 1) }} className="btn-outline !py-2.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>
+          <button onClick={() => apply({ page: 1 })} className="btn-maroon !py-2.5 shrink-0"><Search size={14} />{' '}<T>Apply</T></button>
+          <button onClick={() => setFilters({ q: '', type: '', category: '', mode: '', start: '', end: '', page: 1 })} className="btn-outline !py-2.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>
         </div>
         </FilterPanel>
 
@@ -535,7 +513,7 @@ export default function Donations() {
             </tr></thead>
             <tbody className="divide-y divide-gray-100">
               {displayRows.map((d) => (
-                <tr key={d.id} className="hover:bg-gray-50/60">
+                <tr key={d.id} data-focus-id={d.donation_code || d.receipt_no} className="hover:bg-gray-50/60">
                   <td className="px-4 py-3 font-mono text-[0.75rem]">
                     <div className="text-maroon-600 whitespace-nowrap">{d.donation_code || d.receipt_no}</div>
                     {d.donation_code && d.receipt_no && <div className="text-gray-500 whitespace-nowrap">{d.receipt_no}</div>}</td>
@@ -547,8 +525,8 @@ export default function Donations() {
                   <td className="px-4 py-3 whitespace-nowrap"><div className="text-gray-700 text-[0.8125rem]">{fmtDate(d.donated_on)}</div><div className="text-[0.6875rem] text-gray-400">{fmtTime(d.created_at)}</div></td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2">
-                      <button onClick={() => { setDirectPrint(true); setPrintDoc(d) }} title={tr("Print receipt directly")} aria-label={tr("Print receipt directly")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-800 hover:text-maroon-700 hover:border-maroon-300"><Printer size={15} /></button>
-                      <button onClick={() => { setDirectPrint(false); setPrintDoc(d) }} title={tr("View receipt on screen")} aria-label={tr("View receipt on screen")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-800 hover:text-maroon-700 hover:border-maroon-300"><Eye size={15} /></button>
+                      <button onClick={() => { setDirectPrint(true); setPrintDoc(d) }} title={tr("Print")} aria-label={tr("Print receipt directly")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-800 hover:text-maroon-700 hover:border-maroon-300"><Printer size={15} /></button>
+                      <button onClick={() => { setDirectPrint(false); setPrintDoc(d) }} title={tr("View")} aria-label={tr("View receipt on screen")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-800 hover:text-maroon-700 hover:border-maroon-300"><Eye size={15} /></button>
                       {canVoid && <button onClick={() => voidDonation(d)} title={tr("Void donation")} aria-label={tr("Void donation")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-800 hover:text-red-700 hover:border-red-300"><Ban size={15} /></button>}
                     </div>
                   </td>
@@ -662,7 +640,7 @@ export default function Donations() {
                   </div>
                   <div><label className="label"><T>What is it</T></label>
                     <input autoComplete="off" className="input" maxLength={120} placeholder={tr('e.g. chain, ring, coin, lamp')} value={drawer.item_desc} onChange={(e) => setDrawer({ ...drawer, item_desc: e.target.value })} /></div>
-                  <div className="text-[0.75rem] text-gray-500"><Info size={13} className="inline mr-1" /><T>Gold and silver are kept by weight. The amount is optional — printed on the receipt as stated by the donor, not cash.</T></div>
+                  <div className="text-[0.75rem] text-gray-500"><Info size={13} className="inline mr-1" /><T>Amount is optional — as stated by the donor.</T></div>
                 </div>
               ) : drawer.donation_type === 'Material' ? (
                 <div className="grid grid-cols-2 gap-3">
@@ -680,10 +658,10 @@ export default function Donations() {
                     <input autoComplete="off" className="input" maxLength={120} placeholder={tr('e.g. silk pancha, red · steel plate')} value={drawer.item_desc} onChange={(e) => setDrawer({ ...drawer, item_desc: e.target.value })} /></div>
                   <div className="col-span-2"><label className="label">{tr('Value ₹ (optional)')}</label>
                     <NumberField min="0" max="99999999" step="1" allowDecimal={false} prefix="₹" value={drawer.est_value} onChange={(e) => setDrawer({ ...drawer, est_value: e.target.value })} />
-                    <div className="text-[0.6875rem] text-gray-500 mt-1">{tr('Ask the devotee (or see their bill). Printed on the receipt as "stated by donor" — not cash.')}</div></div>
+                    <div className="text-[0.6875rem] text-gray-500 mt-1">{tr('As stated by the donor — not cash.')}</div></div>
                   {askExpiry && (
                     <div className="col-span-2"><label className="label">{tr('Expiry date (optional)')}</label>
-                      <DateField min={new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })} value={drawer.expiry_date} onChange={(e) => setDrawer({ ...drawer, expiry_date: e.target.value })} />
+                      <DateField min={todayISO()} value={drawer.expiry_date} onChange={(e) => { setDrawer({ ...drawer, expiry_date: e.target.value }); clearErr('expiry') }} /><ErrText f="expiry" />
                       <div className="text-[0.6875rem] text-gray-500 mt-1">{tr('From the packet. The Stores Officer can add it later if not known.')}</div></div>)}
                 </div>
               ) : (
@@ -699,7 +677,7 @@ export default function Donations() {
                   </div>
                   {drawer.mode === 'UPI/QR Code'
                     ? <div data-err-field="utr"><label className="label"><T>UTR / Transaction ID</T></label><input autoComplete="off" className={`input ${errRing('utr')}`} placeholder={tr("Enter UTR / transaction reference")} maxLength={40} value={drawer.txn_ref} onChange={(e) => { setDrawer({ ...drawer, txn_ref: e.target.value }); clearErr('utr') }} /><ErrText f="utr" /></div>
-                    : <div className="bg-blue-50/70 border border-blue-100 rounded-lg px-3 py-2.5 text-[0.75rem] text-gray-600 flex items-start gap-2"><Info size={15} className="text-blue-500 shrink-0 mt-0.5" />{' '}<T>UTR / Transaction ID is required only for online payments.</T></div>}
+                    : null}
                 </>
               )}
 
@@ -711,11 +689,9 @@ export default function Donations() {
                   <div className="relative"><input autoComplete="off" className="input bg-gray-50 pr-9" value={todayStamp()} readOnly /><Calendar size={15} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400" /></div>)}</div>
 
               {isMedicalFund(drawer.fund) ? (<>
-                <div className="bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2.5 text-[0.75rem] text-emerald-700 flex items-start gap-2"><Info size={15} className="text-emerald-500 shrink-0 mt-0.5" />{' '}<T>80G Tax Exemption enabled — PAN is mandatory for this receipt.</T></div>
+                <div className="bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2.5 text-[0.75rem] text-emerald-700 flex items-start gap-2"><Info size={15} className="text-emerald-500 shrink-0 mt-0.5" />{' '}<T>80G receipt — PAN is required.</T></div>
                 <label className="flex items-center gap-2 text-sm text-gray-700" title={tr('Always on for Medical donations')}><Checkbox checked disabled onChange={() => {}} /> {tr('Eligible for Tax Exemption (80G)')}</label>
-              </>) : (
-                <div className="bg-blue-50/70 border border-blue-100 rounded-lg px-3 py-2.5 text-[0.75rem] text-gray-600 flex items-start gap-2"><Info size={15} className="text-blue-500 shrink-0 mt-0.5" />{' '}<T>Tax exemption (80G) is applicable only for Medical Donations.</T></div>
-              )}
+              </>) : null}
 
               <div data-err-field="pan"><label className="label">{tr("PAN")} {isMedicalFund(drawer.fund)
                   ? <><span className="text-red-500">*</span><span className="text-[0.6875rem] text-gray-400 font-normal"> <T>(required for 80G)</T></span></>

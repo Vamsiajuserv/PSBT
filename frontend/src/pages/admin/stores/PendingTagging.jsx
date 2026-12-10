@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Tag, PackageCheck, AlertTriangle, CheckCircle2, X } from 'lucide-react'
 import { PageTitle, Pill, Pager, inr, fmtDate, fmtStamp } from '../../../components/admin/ui.jsx'
+import TabBar from '../../../components/common/TabBar.jsx'
 import { StoresAPI, getErrorMessage } from '../../../api/client.js'
 import { useAuth } from '../../../auth/AuthContext.jsx'
 import { TableStates } from '../../../components/common/states.jsx'
@@ -10,6 +11,9 @@ import { promptDialog, toast } from '../../../components/common/Dialog.jsx'
 import { T, tr, personName, useLang, gramUnit } from '../../../i18n/LanguageContext.jsx'
 import { TagItemsDrawer, canWriteStores, canReceiveStock, canCloseShortage, progressText, staffName, sourceRef, useStoresMeta } from './shared.jsx'
 import ResetButton from '../../../components/common/ResetButton.jsx'
+import CommitteeMemberSelect, { ApproverNote, canApprove } from '../../../components/admin/CommitteeMemberSelect.jsx'
+import { todayIST } from '../../../lib/slots.js'
+import { useFocusRow, usePushKey } from '../../../hooks/useFocusRow.js'
 
 const SOURCE_TONE = { Donation: 'blue', Hundi: 'violet', Manual: 'amber' }
 const SHORT_REASONS = ['Not handed over yet by counter', 'Counted wrong at counter', 'Other']
@@ -27,7 +31,7 @@ const isConsumable = (r) => !!r.consumable || r.mode === 'quantity'
 const amountOf = (r, n) => (isConsumable(r) ? `${qty(n)} ${tr(r.unit || '')}` : amount(n, r.mode === 'weight' || !!r.weight))
 const PAGE = 20
 
-// Receive & Tag: every counter receipt, hundi custody, bought item and verified manual entry is
+// Donation Items (was "Receive & Tag" until 2026-12-10): every counter receipt, hundi custody, bought item and verified manual entry is
 // tagged straight away (the separate "To receive" count was merged in on 2026-11-15). If fewer
 // pieces arrived than the receipt says, "Fewer arrived" opens a Shortage that the rest arriving
 // settles, or the Committee closes.
@@ -50,8 +54,13 @@ export default function PendingTagging() {
   // so an alert clicked while already on this screen switches to it.
   const [params] = useSearchParams()
   const urlTab = params.get('tab')
+  // An alert opens its row (?focus=Donation-<id> on To tag, ?focus=<shortage no.> on Shortages — 2026-12-10);
+  // a link opened while already here reloads the lists and clears the search so the row shows
+  useFocusRow()
+  const pushKey = usePushKey()
+  const focus = params.get('focus')
   const [tab, setTab] = useState(() => (urlTab === 'short' || urlTab === 'tag' ? urlTab : canClose && !canWrite ? 'short' : 'tag'))
-  useEffect(() => { if (urlTab === 'short' || urlTab === 'tag') setTab(urlTab) }, [urlTab])
+  useEffect(() => { if (urlTab === 'short' || urlTab === 'tag') setTab(urlTab) }, [urlTab, pushKey])
   const [closedShorts, setClosedShorts] = useState(false)
   const [type, setType] = useState('')
   const [find, setFind] = useState('')   // To tag: receipt / hundi / entry no., donor or item (2026-12-07)
@@ -67,7 +76,8 @@ export default function PendingTagging() {
       .catch((ex) => { setLoadErr(errText(ex, "Couldn't load — check your connection and retry.")); setRows([]); setShorts([]) })
       .finally(() => setLoading(false))
   }, [closedShorts])
-  useEffect(() => { load() }, [load])
+  useEffect(() => { load() }, [load, pushKey])
+  useEffect(() => { if (pushKey && focus) { setFind(''); setType('') } }, [pushKey]) // eslint-disable-line react-hooks/exhaustive-deps
   const done = (msg) => { toast(msg); changed(); load() }
 
   const state = (r) => r.progress?.receive?.state
@@ -80,6 +90,12 @@ export default function PendingTagging() {
   const listed = tab === 'tag' ? tagShown : shorts
   const pages = Math.max(1, Math.ceil(listed.length / PAGE))
   useEffect(() => { if (page > pages) setPage(pages) }, [page, pages])
+  // the alert's row may be past the first page: open its page
+  useEffect(() => {
+    if (!focus) return
+    const i = listed.findIndex((r) => (tab === 'tag' ? `${r.source_type}-${r.source_id}` : r.short_code) === focus)
+    if (i >= 0) setPage(Math.floor(i / PAGE) + 1)
+  }, [focus, rows, shorts, tab, find, type]) // eslint-disable-line react-hooks/exhaustive-deps
   const cut = (list) => list.slice((page - 1) * PAGE, page * PAGE)
 
   async function closeShortage(s) {
@@ -95,26 +111,21 @@ export default function PendingTagging() {
     catch (ex) { toast(errText(ex, 'Could not close the shortage.'), 'error') }
   }
 
-  const tabBtn = (k, label, n, red) => (
-    <button onClick={() => setTab(k)} className={`px-4 py-2 rounded-lg text-[0.8125rem] font-semibold inline-flex items-center gap-1.5 ${tab === k ? 'bg-maroon-700 text-cream' : 'text-gray-600 hover:bg-gray-100'}`}>
-      {tr(label)}{n > 0 && <span className={`min-w-[1.25rem] h-5 px-1.5 rounded-full text-[0.6875rem] font-bold grid place-items-center ${red ? 'bg-red-500 text-white' : tab === k ? 'bg-cream text-maroon-800' : 'bg-gray-200 text-gray-700'}`}>{n}</span>}
-    </button>
-  )
   const th = (h) => <th key={h} className="px-4 py-3 font-semibold whitespace-nowrap">{tr(h)}</th>
 
   return (
     <div>
       {/* the two tabs' how-to lines live in ⓘ (2026-12-08) — they took a row on every visit */}
-      <PageTitle title={tr('Receive & Tag')} subtitle={tr('Counter receipts, hundi valuables and purchased items waiting to be received and given their IDs.')}
-        help={<><p><b>{tr('To tag')}:</b> {tr('Give every piece its ID, sticker and shelf. If fewer arrived than the receipt says, use "Fewer arrived".')}</p>
-          <p><b>{tr('Shortages')}:</b> {tr('Less arrived than billed or counted. When the rest arrives, receive it; otherwise the committee closes it.')}</p></>} />
+      <PageTitle title={tr('Donation Items')} subtitle={tr('Items waiting to be received and given IDs.')}
+        help={<><p><b>{tr('To tag')}:</b> {tr('Give each piece its ID, sticker and shelf.')}</p>
+          <p><b>{tr('Shortages')}:</b> {tr('Receive the rest when it comes, or the committee closes it.')}</p></>} />
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden flex flex-col min-h-[36rem]">
         {/* One fixed-height bar for every tab (filters sit beside their label), so neither the tabs nor
             the table move when switching tabs */}
         <div className="px-5 py-3 flex flex-wrap items-center gap-3 justify-between border-b border-gray-100 min-h-[4.25rem]">
-          <div className="flex flex-wrap gap-1">
-            {tabBtn('tag', 'To tag', toTag.length)}{tabBtn('short', 'Shortages', openShorts, true)}
-          </div>
+          <TabBar size="sm" align="start" label={tr('Show')} value={tab} onChange={setTab}
+            items={[{ value: 'tag', label: tr('To tag'), count: toTag.length > 0 ? toTag.length : null },
+              { value: 'short', label: tr('Shortages'), count: openShorts > 0 ? openShorts : null, alert: true }]} />
           {tab === 'tag' && (
             <div className="flex flex-wrap items-center gap-2">
               <input className="input !py-1.5 w-56" value={find} onChange={(e) => setFind(e.target.value)} placeholder={tr('Receipt no., donor or item…')} aria-label={tr('Search')} />
@@ -137,7 +148,7 @@ export default function PendingTagging() {
                 {cut(tagShown).map((r) => {
                   const rc = r.progress?.receive
                   return (
-                    <tr key={`${r.source_type}-${r.source_id}`} className="hover:bg-gray-50/60">
+                    <tr key={`${r.source_type}-${r.source_id}`} data-focus-id={`${r.source_type}-${r.source_id}`} className="hover:bg-gray-50/60">
                       <td className="px-4 py-3"><div className="font-mono text-[0.78rem] text-gray-700">{sourceRef(r)}</div><Pill tone={SOURCE_TONE[r.source_type]}>{tr(r.source_type === 'Manual' ? 'Purchased item' : r.source_type)}</Pill></td>
                       <td className="px-4 py-3 text-gray-800">{personName({ name: r.donor_name }, lang)}{r.donor_mobile && <div className="text-[0.6875rem] text-gray-400">{r.donor_mobile}</div>}</td>
                       <td className="px-4 py-3 font-semibold text-gray-800">{tr(r.item_name)}</td>
@@ -177,7 +188,7 @@ export default function PendingTagging() {
                   const w = s.mode === 'weight'
                   const open = s.status === 'Short'
                   return (
-                    <tr key={s.id} className={open ? 'bg-red-50/40' : 'hover:bg-gray-50/60'}>
+                    <tr key={s.id} data-focus-id={s.short_code} className={open ? 'bg-red-50/40' : 'hover:bg-gray-50/60'}>
                       <td className="px-4 py-3"><div className="font-mono text-[0.78rem] font-semibold text-red-700">{s.short_code}</div><div className="font-mono text-[0.6875rem] text-gray-500">{s.receipt_no}{s.voided && ` · ${tr('Voided')}`}</div></td>
                       <td className="px-4 py-3 text-gray-800"><b>{tr(s.item_name)}</b><div className="text-[0.6875rem] text-gray-500">{personName({ name: s.donor_name }, lang)}</div></td>
                       {s.lines ? (<>
@@ -192,11 +203,12 @@ export default function PendingTagging() {
                       <td className="px-4 py-3 text-[0.8125rem] text-gray-700">{s.lines ? `${tr('Custody')}: ${staffName(s.custodian || '—')}` : staffName(s.billed_by || '—')} → {staffName(s.received_by || '—')}<div className="text-[0.6875rem] text-gray-400">{fmtStamp(s.received_at)}</div></td>
                       <td className="px-4 py-3 text-[0.8125rem] text-gray-700 max-w-[14rem]">{tr(s.short_reason || '')}{s.short_note && <div className="text-[0.6875rem] text-gray-500">{s.short_note}</div>}</td>
                       <td className="px-4 py-3"><Pill tone={open ? 'red' : 'green'}>{tr(open ? 'Open' : s.status === 'Received' ? 'Rest received' : 'Closed')}</Pill>
-                        {!open && <div className="text-[0.6875rem] text-gray-500 mt-1">{s.close_note} — {staffName(s.closed_by || '')} · {fmtStamp(s.closed_at)}</div>}</td>
+                        {open && <ApproverNote row={s} className="mt-1" />}
+                        {!open &&<div className="text-[0.6875rem] text-gray-500 mt-1">{s.close_note} — {staffName(s.closed_by || '')} · {fmtStamp(s.closed_at)}</div>}</td>
                       {shortActs && (
                       <td className="px-4 py-3"><div className="flex flex-wrap gap-1.5">
                         {open && canReceive && !s.voided && <button onClick={() => setReceiving({ row: s, rest: true })} className="h-8 px-2.5 inline-flex items-center gap-1 rounded-lg border border-emerald-300 text-emerald-700 hover:bg-emerald-50 text-[0.75rem] font-semibold whitespace-nowrap"><PackageCheck size={14} />{tr('Received the rest')}</button>}
-                        {open && canClose && s.received_by_user !== user?.username && <button onClick={() => closeShortage(s)} className="h-8 px-2.5 inline-flex items-center gap-1 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 text-[0.75rem] font-semibold whitespace-nowrap"><CheckCircle2 size={14} />{tr('Close shortage')}</button>}
+                        {open && canClose && canApprove(user, s, s.received_by_user) && <button onClick={() => closeShortage(s)} className="h-8 px-2.5 inline-flex items-center gap-1 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 text-[0.75rem] font-semibold whitespace-nowrap"><CheckCircle2 size={14} />{tr('Close shortage')}</button>}
                       </div></td>)}
                     </tr>)
                 })}
@@ -236,6 +248,7 @@ function ReceiveDialog({ row, rest, fewer, onClose, onDone }) {
   const [n, setN] = useState(startN)
   const [reason, setReason] = useState('')
   const [note, setNote] = useState('')
+  const [member, setMember] = useState('')       // fewer arrived: the ONE member who closes it (2026-12-10)
   const [saving, setSaving] = useState(false)
   const busy = useRef(false)                    // one click saves once
   const got = Number(n)
@@ -251,7 +264,8 @@ function ReceiveDialog({ row, rest, fewer, onClose, onDone }) {
     : cons && !rest && !loc ? tr('Choose the location where it is kept.')
     : cons && !rest && expiry && row.date && expiry < row.date ? tr('The best-before date cannot be before the day it was received.')
     : short && !reason ? tr('Choose why fewer arrived than the receipt says.')
-    : short && reason === 'Other' && !note.trim() ? tr('Write what happened (reason: Other).') : ''
+    : short && reason === 'Other' && !note.trim() ? tr('Write what happened (reason: Other).')
+    : short && !member ? tr('Fewer arrived — choose the committee member who will close the shortage.') : ''
 
   async function submit(e) {
     e.preventDefault()
@@ -263,6 +277,7 @@ function ReceiveDialog({ row, rest, fewer, onClose, onDone }) {
         onDone(r.status === 'Received' ? `${ref}: ${tr('rest received — shortage settled.')}` : `${ref}: ${tr('received')} ${amt(got)}.`)
       } else {
         const r = await StoresAPI.receive(row.source_id, { quantity: got, reason: short ? reason : null, note: note.trim() || null,
+          committee_member_id: short ? Number(member) : null,
           ...(cons ? { location_id: Number(loc), expiry_date: expiry || null } : {}) })
         onDone(r.short_code ? `${ref}: ${tr('received')} ${amt(got)} — ${r.short_code} ${tr('opened for the rest.')}`
           : cons ? `${ref}: ${tr('received')} ${amt(got)} — ${tr('now in Consumables.')}` : `${ref}: ${tr('received — ready to tag.')}`)
@@ -292,7 +307,9 @@ function ReceiveDialog({ row, rest, fewer, onClose, onDone }) {
                 <option value="">{tr('Select')}</option>{activeLocations.map((l) => <option key={l.id} value={l.id}>{tr(l.name)}</option>)}
               </Select></div>
             <div><label className="label">{tr('Best before')} ({tr('optional')})</label>
-              <input type="date" className="input" min={row.date || undefined} value={expiry} onChange={(e) => setExpiry(e.target.value)} /></div>
+              <input type="date" className="input" min={row.date || undefined} value={expiry} onChange={(e) => setExpiry(e.target.value)} />
+              {/* Already expired: received all the same (the counter billed it), then written off (client, 2026-12-10) */}
+              {expiry && expiry < todayIST() && <div className="mt-1 text-[0.75rem] font-semibold text-amber-700"><AlertTriangle size={13} className="inline mr-1" />{tr('This batch is already past its best-before date — it will be received; write it off as expired afterwards.')}</div>}</div>
             <div className="text-[0.75rem] text-gray-500">{tr('No stickers for consumables.')}</div>
           </>)}
           {short && (
@@ -302,6 +319,7 @@ function ReceiveDialog({ row, rest, fewer, onClose, onDone }) {
               {SHORT_REASONS.map((x) => (
                 <label key={x} className="flex items-center gap-2 text-[0.8125rem] text-gray-800">
                   <input type="radio" name="reason" required checked={reason === x} onChange={() => setReason(x)} />{tr(x)}</label>))}
+              <CommitteeMemberSelect label="Committee member to close it *" value={member} onChange={setMember} />
             </div>)}
           <div><label className="label">{short && reason === 'Other' ? tr('Note *') : tr('Note')}</label>
             <input className="input" maxLength={300} required={short && reason === 'Other'} value={note} onChange={(e) => setNote(e.target.value)}
@@ -312,7 +330,7 @@ function ReceiveDialog({ row, rest, fewer, onClose, onDone }) {
         <div className="px-5 py-4 border-t border-gray-100">
           {why && !saving && <div className="text-[0.75rem] text-red-600 mb-2">{why}</div>}
           <div className="flex gap-3">
-          {cons && !rest && <ResetButton onReset={() => { setN(startN); setReason(''); setNote(''); setLoc(''); setExpiry(row.expiry_date || '') }} disabled={saving} className="justify-center !px-3 shrink-0" />}
+          {cons && !rest && <ResetButton onReset={() => { setN(startN); setReason(''); setNote(''); setMember(''); setLoc(''); setExpiry(row.expiry_date || '') }} disabled={saving} className="justify-center !px-3 shrink-0" />}
           <button disabled={saving || !valid || !!why} className="btn-maroon flex-1 justify-center disabled:opacity-60"><PackageCheck size={15} className="mr-1" />{saving ? tr('Saving…') : tr('Confirm received')}</button>
           </div>
         </div>
@@ -333,6 +351,7 @@ function HundiReceiveDialog({ row, rest, onClose, onDone }) {
   const [vals, setVals] = useState(startVals)
   const [reason, setReason] = useState('')
   const [note, setNote] = useState('')
+  const [member, setMember] = useState('')       // less arrived: the ONE member who closes it (2026-12-10)
   const [saving, setSaving] = useState(false)
   const busy = useRef(false)                    // one click saves once
   const left = (l) => (rest ? l.short : l.counted)
@@ -350,7 +369,8 @@ function HundiReceiveDialog({ row, rest, onClose, onDone }) {
     : over ? `${tr(over.item_name)}: ${rest ? tr('More than is still short.') : tr('More than the committee counted.')}`
     : rest && !base.some((l) => got(l) > 0) ? tr('Enter what arrived.')
     : shortLines.length && !reason ? tr('Choose why less arrived than the committee counted.')
-    : shortLines.length && reason === 'Other' && !note.trim() ? tr('Write what happened (reason: Other).') : ''
+    : shortLines.length && reason === 'Other' && !note.trim() ? tr('Write what happened (reason: Other).')
+    : shortLines.length && !member ? tr('Fewer arrived — choose the committee member who will close the shortage.') : ''
 
   async function submit(e) {
     e.preventDefault()
@@ -362,7 +382,8 @@ function HundiReceiveDialog({ row, rest, onClose, onDone }) {
         const r = await StoresAPI.receiveHundiRest(hid, { lines, note: note.trim() || null })
         onDone(r.status === 'Received' ? `${ref}: ${tr('rest received — shortage settled.')}` : `${ref}: ${tr('received — shortage still open for the rest.')}`)
       } else {
-        const r = await StoresAPI.receiveHundi(hid, { lines, reason: shortLines.length ? reason : null, note: note.trim() || null })
+        const r = await StoresAPI.receiveHundi(hid, { lines, reason: shortLines.length ? reason : null, note: note.trim() || null,
+          committee_member_id: shortLines.length ? Number(member) : null })
         onDone(r.short_code ? `${ref}: ${tr('received')} — ${r.short_code} ${tr('opened for the rest.')}` : `${ref}: ${tr('received — ready to tag.')}`)
       }
     } catch (ex) { toast(errText(ex, 'Could not record the receipt.'), 'error') } finally { busy.current = false; setSaving(false) }
@@ -401,6 +422,7 @@ function HundiReceiveDialog({ row, rest, onClose, onDone }) {
               {SHORT_REASONS.map((x) => (
                 <label key={x} className="flex items-center gap-2 text-[0.8125rem] text-gray-800">
                   <input type="radio" name="reason" required checked={reason === x} onChange={() => setReason(x)} />{tr(x)}</label>))}
+              <CommitteeMemberSelect label="Committee member to close it *" value={member} onChange={setMember} />
             </div>)}
           <div><label className="label">{shortLines.length && reason === 'Other' ? tr('Note *') : tr('Note')}</label>
             <input className="input" maxLength={300} required={!!shortLines.length && reason === 'Other'} value={note} onChange={(e) => setNote(e.target.value)}

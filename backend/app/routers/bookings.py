@@ -225,10 +225,11 @@ def _daily_multi_day(plan, start: date) -> bool:
 
 
 def _starts_tomorrow(db: Session, plan, start: date, slot: str | None) -> bool:
-    """A multi-day plan billed today whose chosen fixed time has already passed today starts tomorrow in
+    """A multi-day plan booked for today whose chosen fixed time has already passed today starts tomorrow in
     the same slot
     instead of being refused (client, 2026-11-18). One-day poojas are still refused: the devotee picks
-    another time."""
+    another time. Advance Booking only since 2026-12-10: Counter Billing is strictly today — a time that
+    is over is refused there with "book it in Advance Booking" (see _counter_today_only)."""
     if start != ist_today() or not _daily_multi_day(plan, start) or getattr(plan, "tithi_type", None):
         return False          # a Pournami / Amavasya plan is tied to its day — it is never moved
     fixed = plan_slots(plan)
@@ -240,11 +241,13 @@ def _starts_tomorrow(db: Session, plan, start: date, slot: str | None) -> bool:
     return slot_is_over(slot, ist_now().time())
 
 
-def _apply_booking_rules(db: Session, data: dict, plan, *, require_devotee_for_long_term=False) -> None:
+def _apply_booking_rules(db: Session, data: dict, plan, *, require_devotee_for_long_term=False,
+                         counter=False) -> None:
     """Server-side booking rules shared by Advance Booking and Counter Billing.
     Mutates `data`: normalised date/slot, authoritative amount, festival link,
     validity and performance quota, and the scheduled poojari when none was
-    chosen. Raises HTTPException on any violation."""
+    chosen. Raises HTTPException on any violation. `counter`: a Counter Billing line — it is for
+    today only and is never moved to tomorrow (client, 2026-12-10; see _counter_today_only)."""
     today = ist_today()
     if "mobile" in data:   # a typed mobile must be a valid Indian one; a foreign one only with its +code
         data["mobile"] = clean_mobile(data.get("mobile"), foreign_needs_code=True)
@@ -271,7 +274,7 @@ def _apply_booking_rules(db: Session, data: dict, plan, *, require_devotee_for_l
     start = data.get("scheduled_date") or today
     if isinstance(start, str):
         start = date.fromisoformat(start)
-    if _starts_tomorrow(db, plan, start, data.get("time_slot")):
+    if not counter and _starts_tomorrow(db, plan, start, data.get("time_slot")):
         start = start + timedelta(days=1)
     data["scheduled_date"] = start
     data["time_slot"] = _check_date_and_slot(db, start, data.get("time_slot"), plan)
@@ -390,6 +393,20 @@ def _check_utr(db: Session, utr: str | None, mode: str) -> str | None:
     return assert_utr(db, utr, required=True)
 
 
+def _sync_sankalpam(d: Devotee, b: Booking) -> None:
+    """A paid booking's Sankalpam and the devotee's saved one (client, 2026-12-10): a gothram /
+    nakshatram / rasi typed on the bill is saved on the devotee for next time — in the same
+    transaction, so it is kept even when the counter user may not edit devotees. A blank never wipes a
+    saved value; a blank gothram / nakshatram on the booking takes the saved one, as before."""
+    for f in ("gothram", "nakshatram", "rasi"):
+        v = (getattr(b, f) or "").strip()
+        if v:
+            setattr(b, f, v)
+            setattr(d, f, v)
+        elif f != "rasi":
+            setattr(b, f, getattr(d, f))
+
+
 def _link_counter_devotee(db: Session, data: dict) -> None:
     """One devotee per phone: a counter bill for a mobile with no devotee linked uses the
     devotee already registered on that number, or registers the devotee — so the bookings
@@ -424,15 +441,16 @@ def _counter_today_only(db: Session, plan, data: dict) -> None:
     """Counter Billing books TODAY's poojas only (client, 2026-11-25/26). A pooja whose time today is over,
     a Pournami plan on another day, a festival pooja outside its festival — all are refused with one
     message: "Today's … slot is closed — please book in advance" (future dates go through Advance
-    Booking). Monthly / Life Long daily plans keep their own rule: a time already over today starts
-    tomorrow (client, 2026-11-18 — see _starts_tomorrow)."""
+    Booking).
+    Strictly today for EVERY pooja (client, 2026-12-10): a time already over today or a later date is
+    refused with "Today's time for <pooja> is over — book it in Advance Booking." — Monthly / Life Long
+    plans no longer start tomorrow at the counter (the 2026-11-18 rule now holds for Advance Booking
+    only)."""
     today = ist_today()
     pj = db.get(Pooja, data.get("pooja_id") or getattr(plan, "pooja_id", None)) if (data.get("pooja_id") or plan) else None
     category = getattr(pj, "category", None) or data.get("category") or ""
     name = data.get("seva_name") or getattr(pj, "name", None) or getattr(plan, "plan_name", "this pooja")
     tithi = (getattr(plan, "tithi_type", None) or "").strip() if plan else ""
-    if not tithi and plan is not None and category != "Festival" and _daily_multi_day(plan, today):
-        return
     slots = plan_slots(plan) if plan is not None else []
     chosen = (data.get("time_slot") or "").strip()
     chosen = normalize_slot(chosen) or chosen
@@ -441,10 +459,12 @@ def _counter_today_only(db: Session, plan, data: dict) -> None:
     if check:
         name = f"{name} ({', '.join(check)})"
     closed_msg = f"Today's {name} slot is closed — please book in advance."
+    over_msg = f"Today's time for {name} is over — book it in Advance Booking."
     if tithi:
         nxt = _almanac.almanac_days(db, today + timedelta(days=1), today + timedelta(days=60), (tithi,))
         when = f": {nxt[0].event_date:%d %b %Y}" if nxt else ""
         closed_msg = f"Today's {name} slot is closed — please book in advance for the next {tithi}{when}."
+        over_msg = closed_msg            # a Pournami plan names its next Pournami day (client, 2026-11-26)
         if not _almanac.almanac_days(db, today, today, (tithi,)):
             raise HTTPException(422, closed_msg)
     if category == "Festival" and pj is not None:
@@ -455,14 +475,14 @@ def _counter_today_only(db: Session, plan, data: dict) -> None:
             raise HTTPException(422, closed_msg)
     now = ist_now().time()
     if check and all(slot_is_over(s, now) for s in check):
-        raise HTTPException(422, closed_msg)
+        raise HTTPException(422, over_msg)
     # Never change a date silently: a past date is refused by the normal rules; a later date is for
     # Advance Booking.
     day = data.get("scheduled_date") or today
     if isinstance(day, str):
         day = date.fromisoformat(day)
     if day > today:
-        raise HTTPException(422, closed_msg)
+        raise HTTPException(422, over_msg)
     data["scheduled_date"] = day
 
 
@@ -1094,7 +1114,7 @@ def reschedule_booking(bid: int, body: dict, request: Request,
     if not body.get("scheduled_date"):
         raise HTTPException(422, "Provide the new scheduled date")
     try:
-        nd = date.fromisoformat(body["scheduled_date"])
+        nd = date.fromisoformat(str(body["scheduled_date"]).strip())
     except ValueError:
         raise HTTPException(422, "Invalid scheduled date")
     new_slot = (body.get("time_slot") or "").strip()
@@ -1391,7 +1411,7 @@ def quick_create(body: QuickCreateBookingIn, request: Request, db: Session = Dep
     txn_ref = _check_utr(db, data.pop("txn_ref", None), payment_method)
 
     _link_counter_devotee(db, data)
-    _apply_booking_rules(db, data, plan)
+    _apply_booking_rules(db, data, plan, counter=data["source"] == "Counter")
 
     # Create booking with Pending payment (will be updated below)
     seq = next_code_seq(db, "booking", db.query(func.max(Booking.id)).scalar() or 0)
@@ -1407,11 +1427,7 @@ def quick_create(body: QuickCreateBookingIn, request: Request, db: Session = Dep
         d = db.get(Devotee, b.devotee_id)
         if d:
             d.last_visit = ist_today()
-            # Auto-fill Sankalpam details from devotee profile if not provided
-            if not b.gothram:
-                b.gothram = d.gothram
-            if not b.nakshatram:
-                b.nakshatram = d.nakshatram
+            _sync_sankalpam(d, b)
 
     db.flush()
 
@@ -1519,7 +1535,7 @@ def bulk_quick_create(body: BulkQuickCreateBookingIn, request: Request, db: Sess
             if source == "Counter":
                 _counter_today_only(db, plan, data)
             _link_counter_devotee(db, data)
-            _apply_booking_rules(db, data, plan)
+            _apply_booking_rules(db, data, plan, counter=source == "Counter")
 
             # Create booking
             seq = next_code_seq(db, "booking", db.query(func.max(Booking.id)).scalar() or 0)
@@ -1536,10 +1552,7 @@ def bulk_quick_create(body: BulkQuickCreateBookingIn, request: Request, db: Sess
                 d = db.get(Devotee, b.devotee_id)
                 if d:
                     d.last_visit = ist_today()
-                    if not b.gothram:
-                        b.gothram = d.gothram
-                    if not b.nakshatram:
-                        b.nakshatram = d.nakshatram
+                    _sync_sankalpam(d, b)
 
             db.flush()
 

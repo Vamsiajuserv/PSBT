@@ -13,7 +13,7 @@ _IMG = lambda name: f"/images/sai/{name}.jpg"
 
 # Extra temple-profile fields that don't live in the settings key-value defaults.
 TEMPLE_EXTRAS = {
-    "nameTelugu": "పంజాగుట్ట శ్రీ షిర్డి సాయిబాబా దేవస్థానం",
+    "nameTelugu": "శ్రీ షిర్డీ సాయి ప్రేమ్ సమాజ్",
     "tagline": "A sacred place of faith, devotion and blessings of Sai Baba.",
     "managedBy": "Shri Shirdi Sai Premsamaj",
     "timingsNote": "Temple is open on all days including weekends and holidays.",
@@ -45,8 +45,8 @@ DEFAULT_CONTENT = {
 
     "about": {
         "intro": (
-            "Shri Shirdi Sai Baba Temple at Dwarakapuri Colony, Punjagutta, Hyderabad is managed by the "
-            "registered charitable trust Shri Shirdi Sai Premsamaj. The temple follows Shirdi Sai Baba "
+            "Shri Shirdi Sai Prem Samaj, a registered charitable trust at Dwarakapuri Colony, Punjagutta, "
+            "Hyderabad, runs this Sai Baba temple. The temple follows Shirdi Sai Baba "
             "traditions and performs daily sevas in the same manner as Shirdi."
         ),
         "mission": (

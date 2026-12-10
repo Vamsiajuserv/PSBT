@@ -368,6 +368,8 @@ def _check_devotee_form(data: dict) -> None:
         raise HTTPException(422, "Type the name in Telugu letters, or leave it blank.")
     if data.get("dob") and data["dob"] > ist_today():
         raise HTTPException(422, "The date of birth cannot be in the future.")
+    if data.get("dob") and data["dob"].year < 1900:          # a typo year such as 0199 (2026-12-10)
+        raise HTTPException(422, "Check the year of the date of birth.")
     for k, n, msg in (("city", 80, "City can be at most 80 letters."),
                       ("gothram", 80, "Gothram can be at most 80 letters."),
                       ("nakshatram", 80, "Nakshatram can be at most 80 letters."),

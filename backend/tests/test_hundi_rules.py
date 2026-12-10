@@ -61,6 +61,7 @@ class HundiRules(unittest.TestCase):
         self.db.close()
 
     def create(self, user=COUNTER, items=None, **kw):
+        kw.setdefault("officer_id", 1)                       # required since 2026-12-10
         body = HundiCreate(collected_on=kw.pop("collected_on", TODAY), committee_member_ids=[1, 2],
                            items=items if items is not None else [NOTES], **kw)
         return r.create_hundi(body, self.req, self.db, user)
@@ -83,6 +84,17 @@ class HundiRules(unittest.TestCase):
         for u in (M1, login("acc", "Accountant")):
             self.refused(403, lambda: guard(u))
         self.assertIs(r.create_hundi.__defaults__[-1].dependency, r.h_record)
+
+    # ── the officer present: required, from the Committee Member Master (2026-12-10) ──
+    def test_officer_is_required_and_an_active_committee_member(self):
+        self.assertIn("officer present", self.refused(422, lambda: self.create(officer_id=None)))
+        self.assertIn("Committee Member Master", self.refused(422, lambda: self.create(officer_id=None, officer="Somebody Typed")))
+        self.assertIn("Committee Member Master", self.refused(422, lambda: self.create(officer_id=99)))
+        self.assertIn("not active", self.refused(422, lambda: self.create(officer_id=3)))
+        self.assertIn("not active", self.refused(422, lambda: self.create(officer_id=None, officer="retired")))
+        self.assertEqual(self.create(officer_id=2).officer, "Member 2")                 # stored by name, as before
+        self.assertEqual(self.create(officer_id=None, officer=" member 1 ").officer, "Member 1")   # older screens: the name
+        self.assertEqual(self.create(officer_id=1, officer="Ignored").officer, "Member 1")       # the id wins
 
     # ── lines from the master (Q2, Q3) ──
     def test_the_master_decides_cash_or_valuables(self):

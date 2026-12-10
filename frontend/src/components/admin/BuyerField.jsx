@@ -63,6 +63,14 @@ export default function BuyerField({ value, onChange, mobileRequired = true }) {
   }
   const setMobile = (v) => { const m = v.replace(/\D/g, '').slice(0, 10); onChange({ buyer_mobile: m }); setQ(m) }
 
+  // A full 10-digit mobile typed (in either box) that matches exactly one devotee / earlier buyer: fill
+  // the name too, as picking it would (client, 2026-12-10 — the mobile alone was filled before).
+  useEffect(() => {
+    if (linked || mobile.length !== 10 || NAME_OK(name)) return
+    const same = hits.filter((d) => d.mobile === mobile)
+    if (same.length === 1) pick(same[0])
+  }, [hits, mobile])   // eslint-disable-line react-hooks/exhaustive-deps
+
   // a full mobile that is exactly one devotee's: the server links it — say so before saving
   const sameMobile = mobile.length === 10 ? hits.filter((d) => d.kind === 'devotee' && d.mobile === mobile) : []
   const mobileErr = mobile && !MOBILE_OK.test(mobile) ? tr('Enter a valid 10-digit mobile number (starts with 6, 7, 8 or 9).')
@@ -94,7 +102,8 @@ export default function BuyerField({ value, onChange, mobileRequired = true }) {
       {hits.length > 0 && (
         <div className="rounded-lg border border-gray-200 bg-white shadow-sm divide-y divide-gray-100" role="listbox" aria-label={tr('Matching devotees')}>
           {hits.map((d) => (
-            <button type="button" key={`${d.kind}-${d.id || d.mobile}`} role="option" aria-selected="false" onClick={() => pick(d)}
+            <button type="button" key={`${d.kind}-${d.id || d.mobile}`} role="option" aria-selected="false"
+              onMouseDown={(e) => e.preventDefault()} onClick={() => pick(d)}
               className="w-full flex items-center gap-3 px-3 py-2 text-left text-[0.8125rem] hover:bg-maroon-50/50">
               <span className="font-semibold text-gray-800">{personName(d, lang)}</span>
               <span className="text-gray-600">{d.mobile}</span>

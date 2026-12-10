@@ -214,3 +214,12 @@ The devotee comes any time in temple hours and shows the ticket / QR; the scan (
   send records ignored, endpoints gone); `test_multi_day_slot`, `test_festival_no_slot`, `test_tithi_due`,
   `test_hourly_slots` updated.
 
+
+## Change 2026-12-10 — Bookings tab renamed "Slot-wise", uses the My Poojas sheet (user)
+- Bookings → "Half-hour slots" is now **"Slot-wise"** and shows the same day sheet as the Poojari's My Poojas
+  (`SankalpamSheet.jsx`: Morning · Afternoon · Evening time tiles, one open half-hour with its devotee table,
+  print, search / group by gothram), for every poojari, with a date + pooja picker (`Bookings.jsx` `SlotWiseView`),
+  the poojari chosen on each pooja shown beside it, and devotees with no fixed time as their own "Any time" box.
+  Today's sheet reloads every minute. "Show free times" was dropped. The old board (`HalfBoardView`) was removed;
+  the Pooja Queue "By half-hour" list (`HalfListView`) is unchanged. No backend change (`/poojaris/hourly` already
+  takes `pooja_id`).

@@ -16,6 +16,7 @@ from app.helpers import ist_today
 from app.models import (Base, ConsumableUse, Donation, DonationCategory, IssueSlip, ManualStockEntry, MetalRate, Setting,
                         StockItem, StockMovement, StoreLocation, User)
 from app.routers import consumables as c, donations as dn, stores as r
+from tests.committee_fixture import approver
 
 TODAY = ist_today()
 
@@ -47,6 +48,7 @@ class Store(unittest.TestCase):
         for u in (self.officer, self.officer2, self.committee, self.admin):
             self.db.add(User(employee_id=u.username, username=u.username, name=u.name, role=u.role, password_hash="x"))
         self.db.commit()
+        self.mid = approver(self.db, self.committee)     # the member chosen on an entry without a bill (2026-12-10)
 
     def tearDown(self):
         self.db.close()
@@ -125,7 +127,7 @@ class Expiry(Store):
         dn._check_expiry(self.db, silver)
         self.assertIsNone(silver["expiry_date"])                       # tagged goods keep no expiry
         m = r.create_manual(r.ManualIn(category_id=1, quantity=Decimal("4"), source="Old stock in store", reason="Found in store",
-                                       expiry_date=TODAY + timedelta(days=9)), self.req, self.db, self.officer)
+                                       expiry_date=TODAY + timedelta(days=9), committee_member_id=self.mid), self.req, self.db, self.officer)
         self.assertEqual(m["expiry_date"], str(TODAY + timedelta(days=9)))
 
 
@@ -134,7 +136,8 @@ class Bought(Store):
     it counts at once — the bill is the proof; without a bill a Committee member verifies it."""
     def buy(self, cid=1, qty="10", bill="B-101", shop="Lakshmi Traders", user=None, **kw):
         return r.create_manual(r.ManualIn(category_id=cid, quantity=Decimal(qty), source="Temple purchase", shop_name=shop,
-                                          bill_no=bill, bill_date=kw.pop("bill_date", TODAY), **kw),
+                                          bill_no=bill, bill_date=kw.pop("bill_date", TODAY),
+                                          committee_member_id=kw.pop("committee_member_id", self.mid), **kw),
                                self.req, self.db, user or self.officer)
 
     def test_counts_at_once_with_its_bill(self):
@@ -200,7 +203,7 @@ class Bought(Store):
 
     def test_bill_fields_are_dropped_for_other_sources(self):
         m = r.create_manual(r.ManualIn(category_id=1, quantity=Decimal("3"), source="Old stock in store", reason="Found in back room",
-                                       bill_no="X-1", shop_name="Shop"), self.req, self.db, self.officer)
+                                       bill_no="X-1", shop_name="Shop", committee_member_id=self.mid), self.req, self.db, self.officer)
         self.assertEqual((m["status"], m["bill_no"], m["shop_name"]), ("Pending Verification", None, None))
         self.assertIn("reason", self.status(422, lambda: r.create_manual(
             r.ManualIn(category_id=1, quantity=Decimal("3"), source="Old stock in store"), self.req, self.db, self.officer)))
@@ -210,7 +213,7 @@ class Bought(Store):
         r.tag_items(r.TagIn(source_type="Manual", source_id=m["id"], rows=[r.TagRow(location_id=1, weight_g=Decimal("40"))]),
                     self.req, self.db, self.officer)
         old = r.create_manual(r.ManualIn(category_id=2, quantity=Decimal("10"), source="Old stock in store", reason="Found in back room",
-                                         location_id=1), self.req, self.db, self.officer)
+                                         location_id=1, committee_member_id=self.mid), self.req, self.db, self.officer)
         r.verify_manual(old["id"], self.req, self.db, self.committee)
         r.tag_items(r.TagIn(source_type="Manual", source_id=old["id"], rows=[r.TagRow(location_id=1, weight_g=Decimal("10"))]),
                     self.req, self.db, self.officer)
@@ -237,7 +240,7 @@ class Bought(Store):
         cf = L("in")[0]["came_from"]
         self.assertEqual((cf["kind"], cf["who"], cf["bill"], cf["ref"]), ("Bought", "Venkatesa Stores", "VS-1", m["code"]))
         old = r.create_manual(r.ManualIn(category_id=2, quantity=Decimal("5"), source="Opening balance (physical count)",
-                                         reason="Opening count", location_id=1), self.req, self.db, self.officer)
+                                         reason="Opening count", location_id=1, committee_member_id=self.mid), self.req, self.db, self.officer)
         r.verify_manual(old["id"], self.req, self.db, self.committee)
         r.tag_items(r.TagIn(source_type="Manual", source_id=old["id"], rows=[r.TagRow(location_id=1, weight_g=Decimal("5"))]),
                     self.req, self.db, self.officer)
@@ -258,7 +261,7 @@ class Bought(Store):
         m = self.buy(cid=2, qty="40", location_id=1, shop="Venkatesa Stores", bill="VS-1")
         ghee = self.buy(cid=1, qty="5", location_id=1, bill="B-7")
         wait = r.create_manual(r.ManualIn(category_id=3, quantity=Decimal("4"), source="Old stock in store", reason="Found",
-                                          location_id=1), self.req, self.db, self.officer)
+                                          location_id=1, committee_member_id=self.mid), self.req, self.db, self.officer)
         row = lambda e: next(x for x in r.list_manual("", self.db, self.officer)["items"] if x["id"] == e["id"])
         self.assertEqual((row(ghee)["tagging"], row(wait)["tagging"]), (None, None))
         self.assertFalse(row(m)["tagging"]["complete"])
@@ -294,7 +297,7 @@ class Bought(Store):
 
     def test_manual_list_filters(self):
         mk = lambda cid, src, why, **kw: r.create_manual(r.ManualIn(category_id=cid, quantity=Decimal("2"), source=src, reason=why,
-                                                                    **kw), self.req, self.db, self.officer)
+                                                                    committee_member_id=self.mid, **kw), self.req, self.db, self.officer)
         mk(1, "Old stock in store", "Found in back room")
         self.buy(cid=2, qty="2", location_id=1, shop="Lakshmi Traders")
         M = lambda **kw: r.list_manual("", self.db, self.officer, **kw)

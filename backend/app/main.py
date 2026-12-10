@@ -123,17 +123,33 @@ def on_startup():
     retry_on_lock(lambda: run_migrations(engine))
     repair_permissions(engine)
     ensure_site_content(engine)
+    # Temple renamed (2026-12-10): a saved name still holding the old default gets the new one.
+    settings_router.ensure_temple_name(engine)
     # Keep this year + the next two Pournami years computed (no-op once they exist).
+    # Every computed day is published — close calls too (2026-12-10: the almanac review screen was
+    # removed); link_festival_master_on_startup also publishes days left as drafts (one-time, idempotent).
     try:
         ensure_upcoming_years()
         link_festival_master_on_startup()
     except Exception as exc:  # the calendar can still generate on demand
         logger.warning("almanac generation skipped: %s", exc)
+    # Festival Master removed (2026-12-10): a festival pooja's price is its plan fee in Pooja Master.
+    # One-time, idempotent: a "Committee Decided" festival plan takes the committee's last known fee.
+    try:
+        from .pooja_seasons import copy_committee_fees_on_startup
+        copy_committee_fees_on_startup()
+    except Exception as exc:
+        logger.warning("festival plan fee copy skipped: %s", exc)
     # Every booked pooja is recorded as performed once its time window ends — devotee present or
     # not, ticket scanned or not (client, 2026-11-26). Checks every 5 minutes; catches up missed days.
     if os.environ.get("AUTO_PERFORM", "on").lower() != "off":
         from .auto_perform import start_background_loop
         start_background_loop()
+    # The day after a festival ends it goes Inactive and its Festival poojas leave every pooja list
+    # (client, 2026-12-10). Checks every 5 minutes; FESTIVAL_EXPIRY=off disables it.
+    if os.environ.get("FESTIVAL_EXPIRY", "on").lower() != "off":
+        from .festival_expiry import start_background_loop as start_festival_expiry
+        start_festival_expiry()
     # DEMO ONLY: roll the mock dataset's transaction dates forward so the demo's
     # "today"/"this-week" KPIs always have data. This bulk-rewrites Date/DateTime
     # columns across every transactional table (incl. the audit log), so it MUST

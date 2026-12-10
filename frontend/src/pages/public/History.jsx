@@ -81,7 +81,7 @@ export default function History() {
             <figure className="lg:sticky lg:top-24">
               {templeImg && (
                 <div className="rounded-2xl overflow-hidden border-4 border-gold-300 shadow-card">
-                  <img src={templeImg} alt={tr("Shri Shirdi Sai Baba Temple")}
+                  <img src={templeImg} alt={tr("Shri Shirdi Sai Prem Samaj")}
                        className="w-full object-cover aspect-[4/5]" loading="lazy" />
                 </div>
               )}

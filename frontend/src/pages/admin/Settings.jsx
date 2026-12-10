@@ -19,6 +19,9 @@ const CATS = [
       { key: 'basic', label: tr('Basic Information'), subtitle: tr('Manage basic information about the temple.'),
         fields: [
           { k: 'temple_name', label: tr('Temple Name'), req: true }, { k: 'short_name', label: tr('Short Name'), req: true },
+          { k: 'temple_name_te', label: tr('Temple Name (Telugu)'), telugu: true },
+          { k: 'temple_place', label: tr('Place line under the name'), hint: tr('Printed in small letters under the temple name on receipts, tickets and reports.') },
+          { k: 'temple_place_te', label: tr('Place line (Telugu)'), telugu: true },
           { k: 'established_year', label: tr('Established Year') }, { k: 'registration_number', label: tr('Registration Number') },
           { k: 'trust_name', label: tr('Trust / Organization Name') }, { k: 'gst_number', label: tr('GST Number') },
           { k: 'about', label: tr('About Temple'), type: 'textarea', full: true, max: 250 },

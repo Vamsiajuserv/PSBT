@@ -6,9 +6,10 @@ import { canAccessKey } from '../../../auth/access.js'
 import { X, Plus, Trash2, Printer, Tag } from 'lucide-react'
 import { StoresAPI, getErrorMessage } from '../../../api/client.js'
 import { Pill, inr, fmtDate } from '../../../components/admin/ui.jsx'
-import { Select, NumberField } from '../../../components/common/Field.jsx'
+import { Select, NumberField, DateField } from '../../../components/common/Field.jsx'
 import { toast } from '../../../components/common/Dialog.jsx'
 import ResetButton from '../../../components/common/ResetButton.jsx'
+import TabBar from '../../../components/common/TabBar.jsx'
 import { T, tr, personName, getLang, useLang, gramUnit, staffName } from '../../../i18n/LanguageContext.jsx'
 export { staffName }
 import { teScript } from '../../../lib/teScript.js'
@@ -41,7 +42,7 @@ export const sourceRef = (r, ref = r?.source_ref) =>
 export const sourceSplit = (donated, purchased, other, amount) => [
   donated ? `${tr('Donated')} ${num3(donated)}` : '',
   purchased ? `${tr('Purchased')} ${num3(purchased)}${amount ? ` (${inr(amount)})` : ''}` : '',
-  other ? `${tr('Opening & other')} ${num3(other)}` : '',
+  other ? `${tr('Opening stock')} ${num3(other)}` : '',      // was "Opening & other" (2026-12-10)
 ].filter(Boolean).join(' · ')
 const num3 = (n) => Number(n).toLocaleString('en-IN', { maximumFractionDigits: 3 })
 
@@ -402,7 +403,7 @@ export function TagItemsDrawer({ source, onClose, onDone }) {
   const close = () => {
     if (src && p && !p.complete) {
       const left = p.mode === 'lines' ? progressText(p) : p.mode === 'weight' ? `${qty(p.needed - p.done)} ${gramUnit()}` : `${Math.round(p.needed - p.done)} ${tr('piece(s)')}`
-      toast(`${sourceRef(src)}: ${left} ${tr('waiting in Stores → Receive & Tag')}`, 'info')
+      toast(`${sourceRef(src)}: ${left} ${tr('waiting in Stores → Donation Items')}`, 'info')
       window.dispatchEvent(new Event('stores:changed'))
     }
     onClose()
@@ -568,7 +569,7 @@ function TagRow({ r, i, weight, bundle, categories = [], hundi, locations, setRo
 
 // ── A donation's items (Donations list → "2 items") ─────────────────────────
 /** The pieces tagged from one counter donation: ID, item, location and status, each ID
- *  linked to its history. Read-only; tagging stays in Stores → Receive & Tag. */
+ *  linked to its history. Read-only; tagging stays in Stores → Donation Items. */
 export function DonationItemsDialog({ donation, onClose }) {
   const { lang } = useLang()
   const { user } = useAuth()
@@ -595,7 +596,7 @@ export function DonationItemsDialog({ donation, onClose }) {
           {!src && !err && <div className="text-sm text-gray-500"><T>Loading...</T></div>}
           {src && src.items.length === 0 && (
             <div className="text-sm text-gray-600"><T>No pieces are tagged yet.</T>{' '}
-              {canAccessKey(user, 'stores/pending') && <Link to="/admin/stores/pending" className="text-maroon-700 font-semibold hover:underline"><T>Receive & Tag</T></Link>}</div>
+              {canAccessKey(user, 'stores/pending') && <Link to="/admin/stores/pending" className="text-maroon-700 font-semibold hover:underline"><T>Donation Items</T></Link>}</div>
           )}
           {src && src.items.length > 0 && (
             <table className="w-full text-sm">
@@ -626,8 +627,9 @@ export function DonationItemsDialog({ donation, onClose }) {
   )
 }
 
-// Tab bar for the Stores screens shown as one menu entry (lib/storesMenu.js → STORES_TABS), shown in the
-// page title row: <PageTitle middle={<StoresTabs group="…" />} /> (2026-12-08).
+// Tab bar for the Stores screens shown as one menu entry (lib/storesMenu.js → STORES_TABS), in its own
+// centred row right under the page title: <PageTitle … /><StoresTabs group="…" /> (2026-12-10 — it sat in
+// the title row before and moved with the title / buttons' width).
 // e.g. Sales from Stock (Unsold Items · On Sale · Sold). Each tab is its own route, so links and
 // access rules stay as they were; only the tabs this user may open are shown, and no bar when
 // there is just one.
@@ -637,18 +639,68 @@ export function StoresTabs({ group }) {
   useLang()
   const tabs = visibleTabs(user, group)
   if (tabs.length < 2) return null
-  // the closest match wins: /admin/stores/report/consumables lights "Consumables", not also "Tagged Items"
+  // the closest match wins: /admin/stores/report/consumables lights "Consumable Stock", not also "General Stock"
   const current = tabs.map(([to]) => to).filter((to) => pathname === to || pathname.startsWith(to + '/'))
     .sort((a, b) => b.length - a.length)[0]
-  return (
-    <div className="inline-flex flex-wrap rounded-lg border border-gray-200 bg-white p-1 shadow-sm" role="tablist" aria-label={tr('Screens in this section')}>
-      {tabs.map(([to, label]) => {
-        const on = to === current
-        return (
-          <Link key={to} to={to} role="tab" aria-selected={on}
-            className={`px-4 py-1.5 rounded-md text-[0.8125rem] font-semibold transition-colors ${on ? 'bg-maroon-700 text-cream' : 'text-gray-600 hover:bg-gray-50'}`}>{tr(label)}</Link>
-        )
-      })}
+  return <TabBar label={tr('Screens in this section')} value={current} items={tabs.map(([to, label]) => ({ value: to, to, label: tr(label) }))} />
+}
+
+// ── Period chips (This month · Last month · This year · Custom), shared by the Stock Report and
+// Consumable Stock (2026-12-10). usePeriod() holds the choice; <PeriodBar> draws it; <PeriodWarning>
+// says why a custom range is not used yet. Dates are IST (YYYY-MM-DD). ──
+export const PERIOD_PRESETS = [['month', 'This month'], ['last', 'Last month'], ['year', 'This year'], ['custom', 'Custom']]
+export const istToday = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+export const validDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || '')
+
+export function presetRange(p) {
+  const t = istToday()
+  const y = +t.slice(0, 4), m = +t.slice(5, 7)
+  const pad = (n) => String(n).padStart(2, '0')
+  if (p === 'last') {
+    const ly = m === 1 ? y - 1 : y, lm = m === 1 ? 12 : m - 1
+    return { start: `${ly}-${pad(lm)}-01`, end: `${ly}-${pad(lm)}-${pad(new Date(Date.UTC(ly, lm, 0)).getUTCDate())}` }
+  }
+  if (p === 'year') return { start: `${y}-01-01`, end: t }
+  return { start: `${t.slice(0, 8)}01`, end: t }
+}
+
+export function usePeriod(initial = 'month') {
+  const [preset, setPreset] = useState(initial)
+  const [custom, setCustom] = useState(() => presetRange(initial === 'custom' ? 'month' : initial))
+  const customOk = validDate(custom.start) && validDate(custom.end) && custom.start <= custom.end
+  const range = preset === 'custom' ? (customOk ? custom : null) : presetRange(preset)
+  // picking Custom starts from the dates on screen
+  const choose = (p) => { if (p === 'custom' && range) setCustom(range); setPreset(p) }
+  return { preset, choose, custom, setCustom, customOk, range, start: range?.start, end: range?.end }
+}
+
+/** The chips and, for Custom, the From / To dates — flex children for a filters bar. */
+export function PeriodBar({ period }) {
+  const { preset, choose, custom, setCustom } = period
+  return (<>
+    <div className="min-w-0">
+      <div className="text-[0.8125rem] font-semibold text-gray-600 mb-1"><T>Period</T></div>
+      <TabBar size="sm" align="start" label={tr('Period')} value={preset} onChange={choose}
+        items={PERIOD_PRESETS.map(([value, label]) => ({ value, label: tr(label) }))} />
     </div>
-  )
+    {preset === 'custom' && (
+      <div className="flex items-end gap-2">
+        <div className="w-[9.5rem]"><label className="text-[0.8125rem] font-semibold text-gray-600"><T>From</T></label>
+          <DateField value={custom.start} max={custom.end || istToday()} title={tr('From')}
+            onChange={(e) => setCustom({ ...custom, start: e.target.value })} className="input !py-2 text-[0.875rem]" /></div>
+        <span className="pb-2.5 text-gray-400">–</span>
+        <div className="w-[9.5rem]"><label className="text-[0.8125rem] font-semibold text-gray-600"><T>To</T></label>
+          <DateField value={custom.end} min={custom.start} title={tr('To')}
+            onChange={(e) => setCustom({ ...custom, end: e.target.value })} className="input !py-2 text-[0.875rem]" /></div>
+      </div>)}
+  </>)
+}
+
+export function PeriodWarning({ period }) {
+  const { preset, custom, customOk } = period
+  if (preset !== 'custom' || customOk) return null
+  return (
+    <div className="mb-4 text-sm text-amber-800 bg-amber-50 border border-amber-100 rounded-lg px-4 py-2.5">
+      {custom.start && custom.end && validDate(custom.start) && validDate(custom.end)
+        ? tr('The From date is after the To date.') : tr('Pick both dates.')}</div>)
 }

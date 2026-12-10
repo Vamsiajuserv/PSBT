@@ -1,65 +1,26 @@
 import React, { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { CalendarDays, Bell, Sparkles, ArrowRight, Clock, Moon } from 'lucide-react'
+import { Bell, Sparkles, ArrowRight, Clock, Moon } from 'lucide-react'
 import { Badge, MinimalBanner, SectionTitle } from '../../components/common/UI.jsx'
 import { useSite } from '../../lib/SiteContext.jsx'
 import { PublicAPI } from '../../api/client.js'
 import { useLang, useContentText, tr, stamp } from '../../i18n/LanguageContext.jsx'
 
-const DAY = 24 * 60 * 60 * 1000
-const norm = (s) => (s || '').toLowerCase().replace(/[^a-z]/g, '')
-
-// Content cards whose date comes from the almanac engine (TTD panchangam rules)
-const CARD_CODES = {
-  'Sri Rama Navami': 'SRI_RAMA_NAVAMI', 'Guru Purnima': 'GURU_POURNAMI',
-  'Sai Baba Mahasamadhi': 'VIJAYADASHAMI', 'Vinayaka Chavithi': 'VINAYAKA_CHAVITHI',
-}
+// Festival dates are not listed (2026-12-10): the temple takes them from outside calendars, so the
+// cards show the usual month. Upcoming Pournami days come from the almanac engine (TTD panchangam).
 const fmtDay = (s, opts) => stamp(new Date(s + 'T00:00:00').toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata', ...opts }))
-
-function fmtRange(start, end) {
-  const f = (s) => stamp(new Date(s + 'T00:00:00').toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' }))
-  if (!start) return null
-  return !end || end === start ? f(start) : `${f(start)} – ${f(end)}`
-}
 
 export default function Festivals() {
   const { t, lang } = useLang()
   const te = useContentText()
   const site = useSite()
   const festivals = site?.festivals || []
-  const dates = site?.festival_dates || []
 
-  // Upcoming Pournami + festival days from the almanac (next 12 months)
+  // Upcoming Pournami days from the almanac (next 12 months)
   const [almanac, setAlmanac] = useState([])
   useEffect(() => { PublicAPI.almanac().then((r) => setAlmanac(r.items || [])).catch(() => setAlmanac([])) }, [])
-  const almanacFests = almanac.filter((a) => a.type === 'Festival')
   const pournamis = almanac.filter((a) => a.type === 'Pournami').slice(0, 6)
   const nameOf = (a) => (lang === 'te' && a.name_te ? a.name_te : t(a.name))
-
-  // A content card's date: the almanac's day when the card is an almanac festival,
-  // otherwise the live Festival-Master dates matched by name.
-  const dateFor = (name) => {
-    const code = CARD_CODES[name]
-    const a = code && almanacFests.find((x) => x.rule_code === code)
-    if (a) return { start: a.date, end: a.date, provisional: a.provisional }
-    return dates.find((d) => norm(d.name) === norm(name) ||
-      norm(d.name).includes(norm(name)) || norm(name).includes(norm(d.name)))
-  }
-
-  // Upcoming schedule (today or later), soonest first — for the hero strip.
-  // Almanac festivals plus Festival-Master windows; a Master entry linked to an
-  // almanac festival is the same celebration, so it is listed once.
-  const today = new Date(new Date().toDateString())
-  const almanacCodes = new Set(almanacFests.map((a) => a.rule_code))
-  const upcoming = [
-    ...almanacFests.map((a) => ({ name: a.name, label: nameOf(a), start: a.date, end: a.date, provisional: a.provisional })),
-    ...dates.filter((d) => !(d.almanac_code && almanacCodes.has(d.almanac_code)))
-      .map((d) => ({ ...d, label: t(d.name) })),
-  ]
-    .filter((d) => d.end && new Date(d.end + 'T00:00:00') >= today)
-    .sort((a, b) => (a.start || '').localeCompare(b.start || ''))
-  const next = upcoming[0]
-  const daysTo = next ? Math.max(0, Math.round((new Date(next.start + 'T00:00:00') - today) / DAY)) : null
 
   const major = festivals.filter((f) => f.major)
   // Weekly Thursday seva gets its own featured palki band below — keep the
@@ -70,55 +31,12 @@ export default function Festivals() {
     <div className="bg-cream">
       <MinimalBanner title={t('Festivals & Events')} breadcrumb="Home  ›  Festivals" />
 
-      {/* ── Hero: next festival + upcoming schedule (live from Festival Master) ── */}
-      {next && (
-        <section className="relative bg-maroon-900 text-cream overflow-hidden">
-          <div className="absolute inset-0 bg-mandala" />
-          <div className="relative max-w-6xl mx-auto px-4 py-10">
-            <div className="grid lg:grid-cols-[1fr_auto] gap-8 items-center">
-              <div>
-                <div className="font-script text-2xl text-gold-300">{t('Utsavams in the Shirdi Tradition')}</div>
-                <h2 className="font-serif text-2xl md:text-3xl font-bold text-gold-200 mt-1">
-                  {t('Next Celebration')}: {next.label}
-                </h2>
-                <div className="flex flex-wrap items-center gap-3 mt-3 text-sm">
-                  <span className="inline-flex items-center gap-1.5 bg-white/10 border border-gold-400/30 rounded-full px-3 py-1">
-                    <CalendarDays size={14} className="text-gold-300" /> {fmtRange(next.start, next.end)}
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 bg-gold-500 text-maroon-900 font-bold rounded-full px-3 py-1">
-                    <Clock size={14} /> {daysTo === 0 ? t('Today!') : `${daysTo} ${t('days to go')}`}
-                  </span>
-                </div>
-              </div>
-              {/* Upcoming list */}
-              <div className="rounded-2xl border border-gold-400/30 bg-white/[0.06] px-5 py-4 min-w-[16rem]">
-                <div className="text-[0.6875rem] uppercase tracking-widest text-gold-300 font-bold mb-2">{t('Upcoming This Year')}</div>
-                <ul className="space-y-1.5">
-                  {upcoming.slice(0, 4).map((u) => (
-                    <li key={`${u.name}-${u.start}`} className="flex items-center justify-between gap-6 text-[0.8125rem]">
-                      <span className="text-cream/90">{u.label}{u.provisional ? ' *' : ''}</span>
-                      <span className="text-gold-300 font-semibold whitespace-nowrap">
-                        {stamp(new Date(u.start + 'T00:00:00').toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short' }))}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-                {upcoming.slice(0, 4).some((u) => u.provisional) && (
-                  <div className="text-[0.625rem] text-cream/60 mt-2">* {t('Date to be confirmed by the temple')}</div>
-                )}
-              </div>
-            </div>
-          </div>
-        </section>
-      )}
-
       <div className="max-w-7xl mx-auto px-4 py-14">
         {/* ── The three great Shirdi festivals ── */}
         <SectionTitle title={t('The Three Great Festivals of Shirdi')}
           subtitle={t('As at Shirdi itself, Shri Rama Navami, Guru Purnima and Vijayadashami are the principal utsavams of the temple.')} />
         <div className="grid md:grid-cols-3 gap-6 mt-10">
           {major.map((f) => {
-            const live = dateFor(f.name)
             return (
               <div key={f.name} className="card overflow-hidden group border-gold-300 ring-1 ring-gold-200/70">
                 <div className="aspect-[16/9] relative overflow-hidden">
@@ -130,7 +48,7 @@ export default function Festivals() {
                 <div className="p-5">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="font-serif text-lg font-bold text-maroon-700">{te(f, 'name')}</h3>
-                    <Badge tone="amber">{live?.start ? fmtRange(live.start, live.end) + (live.provisional ? ' *' : '') : te(f, 'month')}</Badge>
+                    <Badge tone="amber">{te(f, 'month')}</Badge>
                   </div>
                   {lang === 'en' && <p className="text-xs text-black font-telugu">{f.nameTe}</p>}
                   <p className="text-sm text-black mt-2 leading-relaxed">{te(f, 'desc')}</p>
@@ -145,7 +63,6 @@ export default function Festivals() {
           <SectionTitle title={t('Celebrations Through the Year')} />
           <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5 mt-10">
             {others.map((f) => {
-              const live = dateFor(f.name)
               return (
                 <div key={f.name} className="card overflow-hidden group">
                   <div className="aspect-[16/9] relative overflow-hidden">
@@ -155,7 +72,7 @@ export default function Festivals() {
                   <div className="p-4">
                     <div className="flex items-center justify-between gap-2">
                       <h3 className="font-serif text-base font-bold text-maroon-700">{te(f, 'name')}</h3>
-                      <Badge tone="amber">{live?.start ? fmtRange(live.start, live.end) + (live.provisional ? ' *' : '') : te(f, 'month')}</Badge>
+                      <Badge tone="amber">{te(f, 'month')}</Badge>
                     </div>
                     {lang === 'en' && <p className="text-[0.6875rem] text-black font-telugu">{f.nameTe}</p>}
                     <p className="text-[0.8125rem] text-black mt-1.5 leading-relaxed">{te(f, 'desc')}</p>
@@ -170,7 +87,7 @@ export default function Festivals() {
       {/* ── Pournami dates (Sai Vratam) — from the almanac engine ── */}
       {pournamis.length > 0 && (
         <section className="max-w-6xl mx-auto px-4 pb-14">
-          <SectionTitle title={t('Pournami Dates')}
+          <SectionTitle title={t('Upcoming Pournami')}
             subtitle={t('Sai Vratam is performed on every Pournami. Dates follow the TTD panchangam.')} />
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 mt-8">
             {pournamis.map((p) => (
@@ -179,7 +96,6 @@ export default function Festivals() {
                 <div className="min-w-0">
                   <div className="font-serif text-lg font-bold text-maroon-700 leading-tight">{fmtDay(p.date, { day: '2-digit', month: 'short', year: 'numeric' })}</div>
                   <div className="text-[0.8125rem] text-black">{fmtDay(p.date, { weekday: 'long' })} · {nameOf(p)}</div>
-                  {p.provisional && <div className="text-[0.6875rem] text-amber-700 mt-0.5">{t('Date to be confirmed by the temple')}</div>}
                 </div>
               </div>
             ))}

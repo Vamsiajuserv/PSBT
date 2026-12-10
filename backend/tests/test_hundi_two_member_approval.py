@@ -45,7 +45,7 @@ class TwoMemberApproval(unittest.TestCase):
         self.db.close()
 
     def create(self, ids, items=None):
-        body = HundiCreate(collected_on=date.today(), committee_member_ids=ids,
+        body = HundiCreate(collected_on=date.today(), committee_member_ids=ids, officer_id=1,
                            items=items or [{"hundi_item_id": 1, "item_name": "Notes", "item_type": "Cash", "value": 1000},
                                            {"hundi_item_id": 2, "item_name": "Gold chain", "item_type": "Gold", "value": 5000}])
         return r.create_hundi(body, self.req, self.db, self.counter)

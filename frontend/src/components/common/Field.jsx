@@ -98,12 +98,17 @@ function RequiredProxy({ value, onFocus }) {
 
 // Native <option>/<optgroup> children → flat list (group headers inline), with
 // native semantics: values stringified, label used as value when none given.
-function collectOptions(children, out = []) {
+// Search words: an <option> or <optgroup> may carry `data-search` — extra words separated by "|"
+// (or an array), e.g. data-search="Life Long|Lifelong" on the Long-Term group. An option is
+// found by its own label / words or by its group's label / words (2026-12-10).
+const searchWords = (v) => (Array.isArray(v) ? v : String(v ?? '').split('|')).filter(Boolean)
+function collectOptions(children, out = [], grp = null) {
   React.Children.forEach(children, (c) => {
     if (!React.isValidElement(c)) return
     if (c.type === 'optgroup') {
-      out.push({ group: c.props.label })
-      collectOptions(c.props.children, out)
+      const g = { group: c.props.label, keys: searchWords(c.props['data-search']) }
+      out.push(g)
+      collectOptions(c.props.children, out, g)
     } else if (c.type === 'option') {
       const label = React.Children.toArray(c.props.children)
         .map((x) => (typeof x === 'string' || typeof x === 'number' ? x : ''))
@@ -112,11 +117,32 @@ function collectOptions(children, out = []) {
         value: c.props.value !== undefined ? String(c.props.value) : label,
         label,
         disabled: !!c.props.disabled,
+        keys: [...searchWords(c.props['data-search']), ...(grp ? [grp.group, ...grp.keys] : [])],
       })
     } else if (Array.isArray(c.props?.children) || React.isValidElement(c.props?.children)) {
-      collectOptions(c.props.children, out) // tolerate fragments/wrappers
+      collectOptions(c.props.children, out, grp) // tolerate fragments/wrappers
     }
   })
+  return out
+}
+
+// Case, spaces and hyphens are ignored: "life long", "Lifelong" and "LIFE-LONG" are the same.
+const normSearch = (s) => String(s ?? '').toLowerCase().replace(/[\s\-_]+/g, '')
+// The options matching `query` (label as shown, its translation, its words, its group's), each group
+// header kept only when an option under it is shown.
+function filterOptions(opts, query, t) {
+  const q = normSearch(query)
+  if (!q) return opts
+  const out = []
+  let header = null
+  for (const o of opts) {
+    if ('group' in o) { header = o; continue }
+    const hay = [o.label, t ? t(o.label) : '', ...o.keys]
+    if (hay.some((h) => normSearch(h).includes(q))) {
+      if (header) { out.push(header); header = null }
+      out.push(o)
+    }
+  }
   return out
 }
 
@@ -136,8 +162,7 @@ export function Select({ value, onChange, children, className = '', disabled = f
   const val = value === undefined || value === null ? '' : String(value)
   const current = items.find((o) => o.value === val)
   const searchable = items.length > 10
-  const q = query.trim().toLowerCase()
-  const shown = q ? opts.filter((o) => o.group || o.label.toLowerCase().includes(q)) : opts
+  const shown = filterOptions(opts, query, t)
 
   useEffect(() => { if (open) { setQuery(''); setActive(-1); setTimeout(() => searchRef.current?.focus(), 0) } }, [open])
 
@@ -263,8 +288,7 @@ export function MultiSelect({ value = [], onChange, children, className = '', di
 
   const vals = new Set(value)
   const searchable = items.length > 10
-  const q = query.trim().toLowerCase()
-  const shown = q ? opts.filter((o) => o.group || o.label.toLowerCase().includes(q)) : opts
+  const shown = filterOptions(opts, query, t)
 
   useEffect(() => { if (open) { setQuery(''); setTimeout(() => searchRef.current?.focus(), 0) } }, [open])
 
@@ -401,7 +425,9 @@ const fmt12 = (t) => {
   const ap = h >= 12 ? 'PM' : 'AM'
   return clock12(`${String(h % 12 || 12).padStart(2, '0')}:${String(m || 0).padStart(2, '0')} ${ap}`)
 }
-const nowHHMM = () => { const d = new Date(); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` }
+// "Today" and "Now" are the temple's (IST), whatever time zone the browser is set to
+const todayIST = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+const nowHHMM = () => new Date().toLocaleTimeString('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false })
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 const DOW = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa']
 
@@ -414,7 +440,7 @@ function NavBtn({ onClick, children, label, disabled }) {
 // Month grid + year-jump header, shared by DateField and DateTimeField. Mounts
 // fresh each time a popover opens, so view state can simply init from props.
 function CalendarPanel({ value, min, max, onPick }) {
-  const todayIso = iso(new Date())
+  const todayIso = todayIST()
   const base = value || (min && min > todayIso ? min : max && max < todayIso ? max : todayIso)
   const [view, setView] = useState({ y: Number(base.slice(0, 4)), m: Number(base.slice(5, 7)) - 1 })
   const [mode, setMode] = useState('days') // 'days' | 'years' (year-jump grid)
@@ -613,7 +639,7 @@ export function DateField({ value, onChange, min, max, required = false, disable
   const pos = usePopoverPosition(open, triggerRef, 340, 290)
   useOutsideClose(open, [triggerRef, popRef], () => setOpen(false))
 
-  const todayIso = iso(new Date())
+  const todayIso = todayIST()
   const inRange = (s) => (!min || s >= min) && (!max || s <= max)
   const set = (s) => { setOpen(false); triggerRef.current?.focus(); if (s !== (value || '')) onChange?.({ target: { value: s } }) }
 
@@ -714,11 +740,11 @@ export function DateTimeField({ value, onChange, min, max, required = false, dis
               <CalendarPanel value={datePart || ''} min={min} max={max} onPick={(d) => emit(d, timePart || nowHHMM())} />
               <div className="border-l border-gold-100 pl-3">
                 <div className="text-[0.625rem] font-bold uppercase tracking-wider text-maroon-700/50 mb-1.5 text-center">{t('Time')}</div>
-                <TimePanel value={timePart || ''} onChange={(t) => emit(datePart || iso(new Date()), t)} />
+                <TimePanel value={timePart || ''} onChange={(t) => emit(datePart || todayIST(), t)} />
               </div>
             </div>
             <div className="flex items-center justify-between mt-2 pt-2 border-t border-gold-100">
-              <button type="button" onClick={() => emit(iso(new Date()), nowHHMM())} className="text-[0.75rem] font-semibold text-maroon-700 hover:text-maroon-900">{t('Now')}</button>
+              <button type="button" onClick={() => emit(todayIST(), nowHHMM())} className="text-[0.75rem] font-semibold text-maroon-700 hover:text-maroon-900">{t('Now')}</button>
               <div className="flex items-center gap-3">
                 {!required && value && (
                   <button type="button" onClick={() => { emit('', ''); setOpen(false) }} className="text-[0.75rem] font-semibold text-gray-400 hover:text-red-600">{t('Clear')}</button>

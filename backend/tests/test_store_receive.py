@@ -17,6 +17,7 @@ from app.models import (Base, Donation, DonationCategory, HundiCollection, Hundi
                         StoreReceipt, CommitteeMember)
 from app.routers import misc, stores as r, stores_day as sd, stores_receive as sr
 from app.schemas import HundiStoreIn
+from tests.committee_fixture import approver
 
 
 def login(username, role):
@@ -64,6 +65,7 @@ class Receive(unittest.TestCase):
         return r.tag_items(r.TagIn(source_type="Donation", source_id=did, rows=rows), self.req, self.db, user or self.counter)
 
     def receive(self, did, qty, user=None, **kw):
+        kw.setdefault("committee_member_id", approver(self.db, self.committee))   # closes a shortage (2026-12-10)
         return sr.receive(did, sr.ReceiveIn(quantity=Decimal(str(qty)), **kw), self.req, self.db, user or self.officer)
 
     def pending(self):
@@ -237,6 +239,7 @@ class HundiReceive(unittest.TestCase):
     def receive(self, gold="10", silver="25", jewel=True, user=None, **kw):
         lines = [sr.HundiLineIn(line_id=11, quantity=Decimal(gold)), sr.HundiLineIn(line_id=12, quantity=Decimal(silver)),
                  sr.HundiLineIn(line_id=13, received=jewel)]
+        kw.setdefault("committee_member_id", approver(self.db, self.committee))   # closes a shortage (2026-12-10)
         return sr.receive_hundi(1, sr.HundiReceiveIn(lines=lines, **kw), self.req, self.db, user or self.officer)
 
     def state(self, ref="HUN-2026-00001"):

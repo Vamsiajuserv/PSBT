@@ -1,5 +1,6 @@
 """Devotee mobiles by role (client, 2026-12-07, app/privacy.py): Counter Staff and the Administrator see
-the full number; Poojari, Accountant, Committee and Stores Officer get "••••••4321" in every API answer.
+the full number, and since 2026-12-10 so do Committee, Stores Officer and Accountant; the Poojari gets
+"••••••4321" in every API answer.
 A masked number sent back on an auction save stands for the real one — never stored masked.
 Run from backend/:  python -m unittest discover -s tests -t .
 """
@@ -20,8 +21,8 @@ from app.routers import misc as r
 from app.schemas import AuctionResultIn, LotResultIn
 from tests import test_auction_rules as ar
 
-FULL = ["Administrator", "Admin", "Counter Staff"]
-MASKED = ["Poojari", "Accountant", "Committee", "Stores Officer"]
+FULL = ["Administrator", "Admin", "Counter Staff", "Committee", "Stores Officer", "Accountant"]   # 2026-12-10
+MASKED = ["Poojari"]
 
 
 class MaskingRules(unittest.TestCase):
@@ -132,7 +133,7 @@ class Middleware(unittest.TestCase):
         self.assertIn("9876543210", self.get("/api/export.csv", "Poojari").text)
 
     def test_headers_and_cookies_survive_the_rewrite(self):
-        res = self.get("/api/login-ish", "Committee")
+        res = self.get("/api/login-ish", "Poojari")
         self.assertEqual(res.json()["mobile"], "••••••3210")
         self.assertEqual(sorted(res.cookies.keys()), ["a", "b"])
         self.assertIn("application/json", res.headers["content-type"])
@@ -153,7 +154,7 @@ class Middleware(unittest.TestCase):
 
 
 class AuctionSavesWithAMaskedNumber(unittest.TestCase):
-    """The Committee records / corrects auction results but sees buyers' numbers masked."""
+    """A masked number sent back on a save (an older open page, or the Poojari-masked form) still stands for the real one."""
     setUp, tearDown, refused, lot, single, sell, approved = (
         ar.AuctionRules.setUp, ar.AuctionRules.tearDown, ar.AuctionRules.refused, ar.AuctionRules.lot,
         ar.AuctionRules.single, ar.AuctionRules.sell, ar.AuctionRules.approved)

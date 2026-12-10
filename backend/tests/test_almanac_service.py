@@ -17,8 +17,9 @@ from sqlalchemy.orm import sessionmaker                 # noqa: E402
 
 from app.models import AlmanacEvent, Setting, AuditLog, PoojaPlan, Festival   # noqa: E402
 from app.routers.almanac import (ensure_years, generate_year, generate_festivals,  # noqa: E402
-                                 assert_pournami, pending_review_count, ENGINE_USER,
+                                 assert_pournami, publish_provisional, ENGINE_USER,
                                  FESTIVALS_OFF_KEY, link_festival_master)
+from app.routers import public as pub                   # noqa: E402
 
 
 class AlmanacServiceTest(unittest.TestCase):
@@ -39,14 +40,23 @@ class AlmanacServiceTest(unittest.TestCase):
         return {r.rule_code: r for r in self.db.query(AlmanacEvent).filter(AlmanacEvent.event_type == "Festival")
                 if r.event_date.year == year}
 
-    def test_sure_days_publish_flagged_days_stay_provisional(self):
+    def test_every_day_is_published_close_calls_too(self):
+        # 2026-12-10: the review screen was removed — flagged (close-call) days are published by the
+        # engine as well, keeping needs_review only as a note
         ensure_years(self.db, [2026])
         rows = self.rows()
         self.assertEqual(len(rows), 13)
         self.assertEqual(rows[date(2026, 10, 26)].status, "PUBLISHED")
         self.assertEqual(rows[date(2026, 10, 26)].published_by, ENGINE_USER)
+        self.assertFalse(rows[date(2026, 10, 26)].needs_review)
         for flagged in (date(2026, 5, 31), date(2026, 6, 29), date(2026, 12, 24)):
-            self.assertEqual(rows[flagged].status, "DRAFT", flagged)
+            self.assertEqual((rows[flagged].status, rows[flagged].published_by), ("PUBLISHED", ENGINE_USER), flagged)
+            self.assertTrue(rows[flagged].needs_review, flagged)
+        self.assertEqual(self.db.query(AlmanacEvent).filter(AlmanacEvent.status != "PUBLISHED").count(), 0)
+
+    def test_flagged_day_is_bookable_without_review(self):
+        plan = PoojaPlan(plan_name="Monthly", tithi_type="Pournami")
+        assert_pournami(self.db, plan, date(2026, 12, 24))           # a close call, published by the engine
 
     def test_ensure_years_does_not_regenerate_an_existing_year(self):
         ensure_years(self.db, [2026])
@@ -73,13 +83,26 @@ class AlmanacServiceTest(unittest.TestCase):
         self.assertIn("26 Oct 2026", ctx.exception.detail)
         assert_pournami(self.db, PoojaPlan(plan_name="Daily"), date(2026, 10, 25))  # no tithi rule
 
-    def test_pending_review_counts_only_unconfirmed(self):
+    def test_old_draft_days_are_published_once(self):
+        # startup fix: rows left as DRAFT for the old review step become published, still engine-owned
         ensure_years(self.db, [2026])
-        before = pending_review_count(self.db)
-        row = self.rows()[date(2026, 12, 24)]
-        row.status = "PUBLISHED"
+        for r in self.db.query(AlmanacEvent).filter(AlmanacEvent.needs_review.is_(True)).all():
+            r.status, r.published_by, r.published_at = "DRAFT", None, None
         self.db.commit()
-        self.assertEqual(pending_review_count(self.db), max(before - 1, 0))
+        drafts = self.db.query(AlmanacEvent).filter(AlmanacEvent.status == "DRAFT").count()
+        self.assertGreater(drafts, 0)
+        self.assertEqual(publish_provisional(self.db), drafts)
+        self.assertEqual(self.db.query(AlmanacEvent).filter(AlmanacEvent.status != "PUBLISHED").count(), 0)
+        self.assertEqual(self.rows()[date(2026, 12, 24)].published_by, ENGINE_USER)
+        self.assertEqual(publish_provisional(self.db), 0)                 # idempotent
+        res = generate_year(self.db, 2026, "admin")                       # still recomputed like any engine row
+        self.assertEqual(res["Pournami"]["kept_reviewed"], 0)
+
+    def test_public_site_lists_upcoming_pournamis_only(self):
+        items = pub.public_almanac(db=self.db)["items"]
+        self.assertTrue(items)
+        self.assertEqual({i["type"] for i in items}, {"Pournami"})       # the festival-days list was removed
+        self.assertNotIn("provisional", items[0])
 
     def test_every_value_fits_its_column(self):
         # SQLite ignores VARCHAR lengths; PostgreSQL rejects the whole insert.
@@ -98,7 +121,7 @@ class AlmanacServiceTest(unittest.TestCase):
         rows = self.rows(event_type="Amavasya")
         self.assertEqual(len(rows), 12)
         self.assertEqual(rows[date(2026, 10, 10)].name, "Bhadrapada Amavasya")
-        self.assertEqual(rows[date(2026, 12, 8)].status, "DRAFT")
+        self.assertEqual(rows[date(2026, 12, 8)].status, "PUBLISHED")    # a close call, published too
 
     def test_festivals_generated_with_flags(self):
         ensure_years(self.db, [2026])
@@ -106,7 +129,8 @@ class AlmanacServiceTest(unittest.TestCase):
         self.assertEqual(len(fest), 11)
         self.assertEqual(fest["SRI_RAMA_NAVAMI"].event_date, date(2026, 3, 27))
         self.assertEqual(fest["SRI_RAMA_NAVAMI"].status, "PUBLISHED")
-        self.assertEqual(fest["UGADI"].status, "DRAFT")              # Pratipada kshaya → review
+        self.assertEqual(fest["UGADI"].status, "PUBLISHED")          # Pratipada kshaya: a close call, published
+        self.assertTrue(fest["UGADI"].needs_review)
         self.assertEqual(fest["MAKARA_SANKRANTI"].event_date, date(2026, 1, 15))
 
     def test_switching_a_festival_off_removes_it(self):

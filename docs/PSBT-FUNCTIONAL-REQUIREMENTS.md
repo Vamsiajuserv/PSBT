@@ -31,7 +31,7 @@ The portal has six roles. Each role sees only the menu items it may use. Opening
 
 **Administrator**
 - Full access to every module.
-- The only role that can open and change all Masters (Pooja Master, Poojari Master, Poojari Schedule, Donation Master, Hundi Item Master, Auction Item Master, Vendor Master, Other Material Master, Festival Master, Pournami and Festivals review), Settings, User Management, Role and Access, Backup and Restore, and SMS / Email Settings.
+- The only role that can open and change all Masters (Pooja Master, Poojari Master, Poojari Schedule, Donation Master, Hundi Item Master, Auction Item Master, Vendor Master, Other Material Master), Settings, User Management, Role and Access, Backup and Restore, and SMS / Email Settings.
 - The only role that can cancel a booking, void a donation, void an auction, void a hundi count, issue a refund, reopen a closed day, close a missed past day, and mark an auction winner as "did not pay".
 - Can override a hundi verification (see Hundi).
 - Cannot decide the Open Sale price; that decision belongs to the Committee alone.
@@ -62,7 +62,7 @@ The portal has six roles. Each role sees only the menu items it may use. Opening
 
 **Stores Officer**
 - Lands on Stores Overview. Works only in Stores and Inventory.
-- Receives and tags donated goods, places and moves stock, enters bought items, issues and returns items, uses consumables, does stock checks and manages Store Locations.
+- Receives and tags donated goods, places and moves stock, enters bought items, issues and returns items, uses consumables, does stock checks and views Store Locations (only the Administrator adds or edits them).
 - Never collects money (no Open Sale selling, no auction payment) and never approves anything. Approvals stay with the Committee.
 
 **Maker and checker principle.** The person who records something can never approve it. This is enforced for hundi counts, auctions, Other Sales, manual stock entries, stores shortages, write-offs, gold / silver changes and consumable shortages. Where the Committee approves, the person who made the entry is refused even if they hold the Committee role.
@@ -141,7 +141,7 @@ Only the clock closes a time (client decision 2026-11-20):
 - A Monthly or Life Long plan billed after its time today starts tomorrow in the same time.
 
 ### 5.7 Printing the lists
-- On the Bookings > Half-hour slots screen (and the Pooja Queue), any half-hour's list of devotees can be printed for the poojari, at any time and as often as needed. Printing records nothing and closes nothing: devotees booked after a print appear when it is printed again.
+- On the Bookings > Slot-wise screen (and the Pooja Queue), any half-hour's list of devotees can be printed for the poojari, at any time and as often as needed. Printing records nothing and closes nothing: devotees booked after a print appear when it is printed again.
 - Each list shows one status by the clock: Open, Open now (the current half-hour), or Over (its time has passed).
 - "Print and Send" and its Administrator Undo were removed on 2026-11-20.
 
@@ -168,10 +168,10 @@ Only the clock closes a time (client decision 2026-11-20):
 ### 5.11 Pooja History and Calendar
 - Pooja History lists performed poojas. Calendar shows the day's poojas and the Pournami and festival days.
 
-### 5.12 Festival Master, Committee prices, and the Pournami calendar
-- Festival Master (Administrator) holds each festival with its start date, number of days, status and the poojas attached to it. A festival pooja can be booked only inside these dates.
-- Festival pooja fees are decided by the Committee, not entered by the Administrator. Only a Committee member can set these prices (Committee Member Master > festival pricing). Fixed-price poojas are edited only in the Pooja Master.
-- The Pournami and festival dates are calculated by the application from astronomical data. The Administrator reviews them each year against the TTD calendar on the "Pournami and Festivals" screen. The application keeps the current year and the next two years ready.
+### 5.12 Festival poojas' seasons and prices, and the Pournami calendar
+- (2026-12-10) There is no Festival Master: staff take festival dates from outside calendars. In the Pooja Master, a Festival-category pooja (e.g. Karthika Masam Pooja) has "Season from" and "Season to" dates next to its plans. A festival pooja can be booked only inside its season. The day after "Season to" it switches off by itself; it can be switched on again only after the Administrator enters the new season dates (and price).
+- A festival pooja's price is its plan fee in the Pooja Master (a fixed amount; "Committee Decided" is not used for festival poojas). The Administrator enters the price the committee gives.
+- The Pournami and festival days are calculated by the application from astronomical data (TTD rules) and used as they are — there is no yearly review screen. The application keeps the current year and the next two years ready.
 
 ---
 
@@ -313,7 +313,7 @@ Only the clock closes a time (client decision 2026-11-20):
 - The Administrator is the only one who can undo a store count.
 
 ### 10.3 Store Locations
-- Managed by the Stores Officer and the Administrator. A name must be unique.
+- Only the Administrator adds or edits a location (name, type, custodian, active / inactive); the Stores Officer only views the list (2026-12-10). A name must be unique.
 - A location cannot be switched off while pieces are kept there, or while any of its pieces are out on issue, missing or waiting for write-off.
 
 ### 10.4 Stock Register and Item Tracker
@@ -441,7 +441,7 @@ Every value the temple may need to change is in Settings, with a plain explanati
 
 - User Management (Administrator): create a user with name, username, e-mail, mobile, role and a password (rules in section 2). A Poojari login must be linked to a Poojari Master record. A Committee login must be linked to a Committee Member Master record (one member, one login). The Administrator can switch a user off and switch 2FA on or off. The e-mail must be unique.
 - Role and Access (Administrator): shows the role to module matrix. Read access to a module is controlled by the role's modules. Write access is further limited as described in section 3.
-- Masters (Administrator): Pooja, Poojari, Poojari Schedule, Festival, Donation categories, Hundi items, Auction items, Vendors, Other Materials, Committee Members, Store Locations (Stores Officer too). An item that is in use is switched off rather than deleted.
+- Masters (Administrator): Pooja, Poojari, Poojari Schedule, Festival, Donation categories, Hundi items, Auction items, Vendors, Other Materials, Committee Members, Store Locations (the Stores Officer views them). An item that is in use is switched off rather than deleted.
 
 ---
 

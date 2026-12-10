@@ -8,7 +8,7 @@ import { BookingsAPI, ApiError, getErrorMessage } from '../../api/client.js'
 import { T, tr, clock12, personName, useLang, teText, stamp } from '../../i18n/LanguageContext.jsx'
 import { halfLabel } from '../../lib/halfSlots.js'
 import { useAuth } from '../../auth/AuthContext.jsx'
-import { canPrintMobile } from '../../components/admin/PrintMobile.jsx'
+import { canSeeMobile } from '../../components/admin/PrintMobile.jsx'
 
 const fmtDate = (iso) =>
   iso ? stamp(new Date(iso).toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' })) : ''
@@ -38,7 +38,7 @@ export default function VerifyTicket() {
   const { lang } = useLang()
   const { user } = useAuth()
   // Masked numbers (••••••3210) for a Poojari etc. are no use here — shown only to Admin / Counter Staff (2026-12-08)
-  const showMobile = canPrintMobile(user)
+  const showMobile = canSeeMobile(user)
   const [ticket, setTicket] = useState('')
   const [result, setResult] = useState(null)      // lookup response
   const [error, setError] = useState('')
@@ -78,7 +78,7 @@ export default function VerifyTicket() {
 
   return (
     <div className="max-w-2xl">
-      <PageHeader title={tr('Verify Ticket')} subtitle={tr("Scan or enter a devotee's ticket number to verify before performing the pooja")} />
+      <PageHeader title={tr('Verify Ticket')} />
 
       {/* Entry */}
       <form onSubmit={verify} className="card p-5">
@@ -99,7 +99,6 @@ export default function VerifyTicket() {
             <button type="button" onClick={reset} className="btn-outline" title={tr('Clear')}><RotateCcw size={16} /></button>
           )}
         </div>
-        <p className="text-[0.75rem] text-gray-600 mt-2"><T>Tip: a barcode/QR scanner types the number and submits automatically.</T></p>
       </form>
 
       {error && (
@@ -134,7 +133,7 @@ export default function VerifyTicket() {
               </button>
             ))}
           </div>
-          <p className="px-5 py-2.5 text-[0.75rem] text-gray-500 flex items-center gap-1.5 border-t border-gray-100"><Info size={13} /> <T>Ticket checked. It is marked performed automatically when its time slot ends.</T></p>
+          <p className="px-5 py-2.5 text-[0.75rem] text-gray-500 flex items-center gap-1.5 border-t border-gray-100"><Info size={13} /> <T>Marked performed when its slot ends.</T></p>
         </div>
       )}
 
@@ -198,7 +197,7 @@ export default function VerifyTicket() {
             {/* Scanning only checks the ticket (client, 2026-11-26) — the pooja is recorded as performed
                 automatically when its time slot ends, whether or not the devotee came. */}
             {ok && (
-              <div className="text-[0.75rem] text-gray-500 flex items-center gap-1.5"><Info size={13} /> <T>Ticket checked. It is marked performed automatically when its time slot ends.</T></div>
+              <div className="text-[0.75rem] text-gray-500 flex items-center gap-1.5"><Info size={13} /> <T>Marked performed when its slot ends.</T></div>
             )}
           </div>
         </div>

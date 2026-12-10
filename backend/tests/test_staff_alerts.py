@@ -5,7 +5,7 @@ Settings limit for big cash donations, and the stream itself. Run from backend/:
 import asyncio
 import json
 import unittest
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest import mock
@@ -94,7 +94,11 @@ class StaffAlerts(unittest.TestCase):
         for u in ("acc", "store", "counter1", "poojari"):
             self.assertEqual(got[u], [], u)
         a = sa.fetch(self.db, self.users["admin"])[0]
-        self.assertEqual((a["params"]["amount"], a["params"]["donor"], a["link"]), ("10,000", "Ravi", "/admin/donations"))
+        code = a["params"]["code"]
+        self.assertTrue(code)
+        # opens this donation itself, any date, and highlights its row (2026-12-10)
+        self.assertEqual((a["params"]["amount"], a["params"]["donor"], a["link"]),
+                         ("10,000", "Ravi", f"/admin/donations?q={code}&focus={code}&start=&end="))
 
     def test_big_amount_comes_from_settings_and_zero_switches_it_off(self):
         self.db.add(Setting(skey=sa.BIG_KEY, svalue="50000")); self.db.commit()
@@ -119,6 +123,9 @@ class StaffAlerts(unittest.TestCase):
         got = self.everyone()
         self.assertEqual((got["admin"], got["acc"]), (["medical"], ["medical"]))
         self.assertEqual((got["store"], got["counter1"], got["poojari"]), ([], [], []))
+        a = sa.fetch(self.db, self.users["acc"])[0]
+        code = a["params"]["code"]
+        self.assertEqual(a["link"], f"/admin/donations?q={code}&focus={code}&start=&end=")   # this donation (2026-12-10)
 
     def test_material_donation_alerts_the_stores_officer(self):
         self.give("Oil", "Material")
@@ -127,8 +134,10 @@ class StaffAlerts(unittest.TestCase):
         self.assertEqual(got["store"], ["material", "material"])
         self.assertEqual((got["admin"], got["acc"], got["counter1"]), ([], [], []))
         lamp, oil = sa.fetch(self.db, self.users["store"])
-        self.assertEqual((oil["link"], oil["params"]["tagged"], oil["params"]["qty"]), ("/admin/stores/pending", False, "5 Litre"))   # Receive & Tag (2026-12-08)
-        self.assertEqual((lamp["link"], lamp["params"]["tagged"]), ("/admin/stores/pending", True))
+        # Receive & Tag (2026-12-08), on this donation's row (2026-12-10)
+        self.assertEqual((oil["link"], oil["params"]["tagged"], oil["params"]["qty"]),
+                         (f"/admin/stores/pending?tab=tag&focus=Donation-{oil['entity_id']}", False, "5 Litre"))
+        self.assertEqual((lamp["link"], lamp["params"]["tagged"]), (f"/admin/stores/pending?tab=tag&focus=Donation-{lamp['entity_id']}", True))
 
     def test_gold_and_silver_alert_stores_officer_and_admin(self):
         self.give("Gold", "Material", unit="Grams", item_desc="Chain", purity="22K")
@@ -136,21 +145,60 @@ class StaffAlerts(unittest.TestCase):
         self.assertEqual((got["store"], got["admin"]), (["valuable"], ["valuable"]))
         self.assertEqual((got["acc"], got["counter1"]), ([], []))
         a = sa.fetch(self.db, self.users["store"])[0]
-        self.assertEqual((a["params"]["metal"], a["params"]["item"], a["link"]), ("Gold", "Chain", "/admin/stores/pending"))
+        self.assertEqual((a["params"]["metal"], a["params"]["item"], a["link"]), ("Gold", "Chain", f"/admin/stores/pending?tab=tag&focus=Donation-{a['entity_id']}"))
 
     def test_sponsorship_alerts_admin(self):
         self.give("Festival Sponsorship", "Sponsorship", amount=500)
         self.assertEqual(self.everyone()["admin"], ["sponsorship"])
         self.assertEqual(self.events_for("acc"), [])
+        a = sa.fetch(self.db, self.users["admin"])[0]
+        code = a["params"]["code"]
+        self.assertEqual(a["link"], f"/admin/donations?q={code}&focus={code}&start=&end=")
 
     def test_annadanam_sponsorship_alerts_admin(self):
         body = AnnadanamCreate(donor="Lakshmi", plates=100, rate=Decimal(50), amount=Decimal(1), mode="Cash", scheduled_on=date(2026, 11, 20))
-        misc.create_annadanam(body, self.req, db=self.db, user=self.users["counter1"])
+        # paid on 13 Nov for the 20th: the annadanam date is never before the payment day (2026-12-10),
+        # so the clock is frozen before it
+        paid = datetime(2026, 11, 13, 10, 0)
+        with mock.patch.object(misc, "ist_today", return_value=paid.date()), mock.patch.object(misc, "ist_now", return_value=paid), \
+                mock.patch("app.helpers.ist_today", return_value=paid.date()), mock.patch("app.helpers.ist_now", return_value=paid):
+            misc.create_annadanam(body, self.req, db=self.db, user=self.users["counter1"])
         got = self.everyone()
         self.assertEqual(got["admin"], ["annadanam"])
         self.assertEqual((got["acc"], got["store"], got["counter1"]), ([], [], []))
         a = sa.fetch(self.db, self.users["admin"])[0]
         self.assertEqual((a["params"]["persons"], a["params"]["date"], a["params"]["amount"]), (100, "2026-11-20", "5,000"))
+        code = a["params"]["receipt"]
+        self.assertTrue(code)
+        self.assertEqual(a["link"], f"/admin/annadanam?q={code}&focus={code}&start=&end=")   # this sponsorship (2026-12-10)
+
+    def test_alerts_saved_before_2026_12_10_open_their_record_too(self):
+        """Old rows kept only the module link: the bell works the record out from entity / params."""
+        from app.models import StaffAlert
+        def old(event, entity, eid, params, link):
+            a = StaffAlert(created_at=datetime(2026, 12, 9, 10), event=event, title="t", roles=",Administrator,",
+                           params=json.dumps(params), link=link, entity=entity, entity_id=eid)
+            self.db.add(a)
+            self.db.commit()
+            return sa.as_dict(a, False)["link"]
+        self.assertEqual(old("medical", "Donation", 7, {"code": "DON-7", "receipt": "R-7"}, "/admin/donations"),
+                         "/admin/donations?q=DON-7&focus=DON-7&start=&end=")
+        self.assertEqual(old("donation_big", "Donation", 8, {"code": None, "receipt": "R-8"}, "/admin/donations"),
+                         "/admin/donations?q=R-8&focus=R-8&start=&end=")              # no donation code → receipt no.
+        self.assertEqual(old("material", "Donation", 9, {"code": "DON-9"}, "/admin/stores/pending"),
+                         "/admin/stores/pending?tab=tag&focus=Donation-9")
+        self.assertEqual(old("hundi", "Hundi", 3, {"code": "HUN-3", "stage": "approve"},
+                             "/admin/hundi?verification=Pending%20Verification&start=&end="),
+                         "/admin/hundi?q=HUN-3&focus=HUN-3&start=&end=")
+        self.assertEqual(old("stores_approval", "MissingCase", 4, {"tag": "GLD/0001", "stage": "rejected"}, "/admin/stores/missing"),
+                         "/admin/stores/item/GLD%2F0001")                           # the piece's own page
+        self.assertEqual(old("stores_approval", "ConsumableUse", 5, {"code": "CNT-5", "stage": "rejected"}, "/admin/stores/consumables"),
+                         "/admin/stores/consumables?q=CNT-5&focus=CNT-5")           # no item id saved then
+        self.assertEqual(old("open_sale", "StockItem", 6, {"tags": "SLV-00002, SLV-00003"}, "/admin/stores/open-sale"),
+                         "/admin/stores/open-sale?focus=SLV-00002")
+        # nothing to find the record by → the saved link as it was
+        self.assertEqual(old("festival", None, None, {}, "/admin/festivals"), "/admin/festivals")
+        self.assertEqual(old("hundi", "Hundi", 3, {}, "/admin/hundi"), "/admin/hundi")
 
     def test_an_alert_failure_never_breaks_the_donation(self):
         from app.models import Donation

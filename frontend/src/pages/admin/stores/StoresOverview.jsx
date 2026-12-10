@@ -39,7 +39,7 @@ export default function StoresOverview() {
 
   return (
     <div>
-      <PageTitle title={tr('Stores Overview')} subtitle={tr('What needs attention in the store today, and where the stock stands.')}
+      <PageTitle title={tr('Stores Overview')} subtitle={tr('What needs attention today, and stock status.')}
         actions={<span className="inline-flex items-center gap-2">
           <button onClick={load} className="btn-outline !py-2.5" title={tr('Refresh')} aria-label={tr('Refresh')}><RotateCcw size={15} /></button>
           <Link to="/admin/stores/register" className="btn-maroon !py-2.5"><Boxes size={16} />{' '}<T>Stock Register</T></Link>
@@ -54,7 +54,7 @@ export default function StoresOverview() {
 
       {/* ── Needs attention ── */}
       <KpiGrid variant="cards" data-n={8}>
-        <StatTile icon={Tag} color="#b45309" bg="bg-amber-50" title={tr('Receive & Tag')} value={v(data?.pending)}
+        <StatTile icon={Tag} color="#b45309" bg="bg-amber-50" title={tr('Donation Items')} value={v(data?.pending)}
           sub={data?.shortages ? `${num(data.shortages)} ${tr('shortage(s) open')} ⚠` : tr('Receipts waiting for ID tags')} onClick={() => navigate(data?.shortages && !data?.pending ? '/admin/stores/pending?tab=short' : '/admin/stores/pending')} />
         {(by[AWAITING]?.count || 0) > 0 && (   // only pieces tagged before 2026-11-15 can still wait for a shelf
           <StatTile icon={MapPin} color="#c2410c" bg="bg-orange-50" title={tr('Awaiting Placement')} value={num(by[AWAITING].count)}

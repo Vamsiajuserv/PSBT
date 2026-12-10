@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import Booking, Donation, Refund
 from ..security import RequireModule, require_admin, log_action, client_ip
-from ..helpers import next_code_seq, assert_positive, assert_txn_date_open, ist_today
+from ..helpers import next_code_seq, assert_positive, assert_txn_date_open, ist_today, ist_date_of
 
 router = APIRouter(prefix="/api/refunds", tags=["refunds"])
 # Money-handling roles, and whoever opens Daily Closing (Reports — e.g. the Committee) can view
@@ -63,19 +63,28 @@ class RefundIn(BaseModel):
     refund_date: str | None = None
 
 
+def _day(v: str) -> date:
+    """A YYYY-MM-DD date from the request; 422 (not a server error) when it is not a real date."""
+    try:
+        return date.fromisoformat(str(v).strip()[:10])
+    except ValueError:
+        raise HTTPException(422, "Invalid date format. Use YYYY-MM-DD")
+
+
 @router.get("")
 def list_refunds(start: str = "", end: str = "", db: Session = Depends(get_db), user=Depends(read)):
     q = db.query(Refund)
     if start:
-        q = q.filter(Refund.refund_date >= date.fromisoformat(start))
+        q = q.filter(Refund.refund_date >= _day(start))
     if end:
-        q = q.filter(Refund.refund_date <= date.fromisoformat(end))
+        q = q.filter(Refund.refund_date <= _day(end))
     rows = q.order_by(Refund.id.desc()).limit(500).all()
     return {"items": [_dict(r) for r in rows], "total": len(rows)}
 
 
 def _refundable(db: Session, body: "RefundIn"):
-    """The paid record being refunded (locked) and how much of it can still be refunded."""
+    """The paid record being refunded (locked), how much of it can still be refunded and the (IST)
+    day it was paid."""
     if body.entity_type not in REFUNDABLE or not body.entity_id:
         raise HTTPException(422, "A refund must be for a specific paid booking or donation.")
     if body.entity_type == "Booking":
@@ -83,12 +92,14 @@ def _refundable(db: Session, body: "RefundIn"):
         if not rec or rec.payment_status != "Paid":
             raise HTTPException(404, "Paid booking not found.")
         paid, code, mode = rec.amount, rec.receipt_no or rec.booking_code, rec.payment_method
+        paid_day = ist_date_of(rec.created_at)          # a booking is paid when it is billed
     else:
         rec = db.query(Donation).filter(Donation.id == body.entity_id).with_for_update().first()
         if not rec or rec.voided or rec.donation_type == "Material":
             raise HTTPException(404, "Cash donation not found.")
         paid, code, mode = rec.amount, rec.receipt_no, rec.mode
-    return code, mode, Decimal(str(paid or 0)) - refunded_so_far(db, body.entity_type, body.entity_id)
+        paid_day = rec.donated_on or ist_date_of(rec.created_at)
+    return code, mode, Decimal(str(paid or 0)) - refunded_so_far(db, body.entity_type, body.entity_id), paid_day
 
 
 @router.post("", status_code=201)
@@ -97,10 +108,13 @@ def create_refund(body: RefundIn, request: Request, db: Session = Depends(get_db
     reason = (body.reason or "").strip()
     if len(reason) < 5:
         raise HTTPException(422, "Enter the reason for the refund (at least 5 characters).")
-    code, mode, left = _refundable(db, body)
+    code, mode, left, paid_day = _refundable(db, body)
     if Decimal(str(body.amount)) > left:
         raise HTTPException(422, f"Only ₹{left:,.2f} of {code} can still be refunded.")
-    on = date.fromisoformat(body.refund_date) if body.refund_date else ist_today()
+    on = _day(body.refund_date) if body.refund_date else ist_today()
+    # Money is paid back on or after the day it was paid (client, 2026-12-10)
+    if paid_day and on < paid_day:
+        raise HTTPException(422, f"The refund date cannot be before the payment date ({paid_day:%d %b %Y}).")
     assert_txn_date_open(db, on, label="refund date")
     r = record_refund(db, entity_type=body.entity_type, entity_id=body.entity_id,
                       entity_code=code, amount=body.amount, mode=body.mode or mode,

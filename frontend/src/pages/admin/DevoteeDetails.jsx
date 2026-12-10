@@ -477,6 +477,7 @@ function EditDevoteeModal({ data, original, onChange, onClose, onSaved }) {
     if (!nameCheck.valid) { setErr(nameCheck.error); return }
     if (/[A-Za-z]/.test(data.name_te || '')) { setErr(tr('Type the name in Telugu letters, or leave it blank.')); return }
     if (data.dob && data.dob > todayIST()) { setErr(tr('The date of birth cannot be in the future.')); return }
+    if (data.dob && data.dob < '1900-01-01') { setErr(tr('Check the year of the date of birth.')); return }
     // Mobile, email and PAN are all checked, so every wrong field shows together (client, 2026-11-26)
     const mobileTrimmed = (data.mobile || '').trim()
     const mob = mobileTrimmed.length !== 10 ? tr('Please Enter 10 digits Mobile Number')
@@ -583,7 +584,7 @@ function EditDevoteeModal({ data, original, onChange, onClose, onSaved }) {
           <div className="grid sm:grid-cols-2 gap-4">
             <div>
               <label className="label"><T>Date of Birth</T></label>
-              <input type="date" className="input" max={todayIST()} value={data.dob || ''} onChange={(e) => onChange({ ...data, dob: e.target.value })} />
+              <input type="date" className="input" min="1900-01-01" max={todayIST()} value={data.dob || ''} onChange={(e) => onChange({ ...data, dob: e.target.value })} />
             </div>
             <div>
               <label className="label"><T>PAN Number</T></label>

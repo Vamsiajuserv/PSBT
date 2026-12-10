@@ -6,8 +6,10 @@ import { Select, DateField, Combobox } from '../../../components/common/Field.js
 import { toast } from '../../../components/common/Dialog.jsx'
 import { T, tr, getLang, gramUnit } from '../../../i18n/LanguageContext.jsx'
 import { useTemple } from '../../../lib/SiteContext.jsx'
+import TempleHeading from '../../../components/common/TempleHeading.jsx'
 import { staffName, HowMany, BundleBadge, itemsText } from './shared.jsx'
 import ResetButton from '../../../components/common/ResetButton.jsx'
+import CommitteeMemberSelect from '../../../components/admin/CommitteeMemberSelect.jsx'
 
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
 const qty = (n) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 })
@@ -143,8 +145,7 @@ export function PieceIssueSlip({ slip, onClose }) {
       <div className="relative bg-white rounded-xl shadow-2xl w-full max-w-md max-h-[92vh] flex flex-col">
         <div id="print-area" className="px-6 py-5 relative overflow-y-auto">
           <div className="text-center border-b border-dashed border-gray-300 pb-3 mb-3">
-            <div className="font-serif text-lg font-bold text-maroon-800">{getLang() === 'te' ? (temple?.nameTelugu || 'శ్రీ షిర్డీ సాయిబాబా దేవస్థానం') : (temple?.name || 'Shri Shirdi Sai Baba Temple')}</div>
-            {getLang() !== 'te' && <div className="text-sm text-gray-600">{temple?.nameTelugu || 'శ్రీ షిర్డీ సాయిబాబా దేవస్థానం'}</div>}
+            <TempleHeading nameClass="font-serif text-lg font-bold text-maroon-800" placeClass="text-sm text-gray-600" />
             <div className="font-semibold text-gray-800 mt-2"><T>Store Issue Slip — Items</T></div>
           </div>
           <div className="space-y-2 text-[0.875rem]">
@@ -189,11 +190,13 @@ export function ReturnDialog({ slip, locations, onClose, onDone }) {
   const open = slip.lines.filter((l) => !l.returned_at)
   const [rows, setRows] = useState(() => Object.fromEntries(open.map((l) => [l.id, { tick: true, condition: 'Good', note: '', weight: '', kept: '' }])))
   const [locationId, setLocationId] = useState('')
+  const [member, setMember] = useState('')       // another weight: the ONE member who approves it (2026-12-10)
   const [saving, setSaving] = useState(false)
   const busy = useRef(false)                    // one click saves once
   const [err, setErr] = useState('')
   const set = (id, patch) => setRows((r) => ({ ...r, [id]: { ...r[id], ...patch } }))
   const ticked = open.filter((l) => rows[l.id]?.tick)
+  const reweighed = ticked.some((l) => l.weight_g != null && rows[l.id].weight !== '' && Math.abs(Number(rows[l.id].weight) - l.weight_g) > 0.01)
   // "Previous location" — named when every item came from the same place (client, 2026-11-27)
   const froms = [...new Set(open.map((l) => l.from_location || ''))]
   const prevLabel = froms.length === 1 && froms[0] ? `${tr('Previous location')} (${tr(froms[0])})` : tr('Previous location')
@@ -213,9 +216,11 @@ export function ReturnDialog({ slip, locations, onClose, onDone }) {
     if (badKept) { setErr(`${badKept.tag_id}: ${tr('choose Kept by poojari when every item was kept.')}`); return }
     const noWhy = ticked.find((l) => (rows[l.id].condition === 'Kept' || keptOf(l) > 0) && rows[l.id].note.trim().length < 3)
     if (noWhy) { setErr(`${noWhy.tag_id}: ${tr('write why the poojari kept it.')}`); return }
+    if (reweighed && !member) { setErr(tr('Another weight goes for approval — choose the committee member who will approve it.')); return }
     busy.current = true; setSaving(true); setErr('')
     try {
       const s = await StoresAPI.returnIssue(slip.id, { location_id: locationId ? Number(locationId) : null,
+        committee_member_id: reweighed ? Number(member) : null,
         lines: ticked.map((l) => ({ line_id: l.id, condition: rows[l.id].condition, note: rows[l.id].note.trim() || null,
           weight_g: l.weight_g != null ? Number(rows[l.id].weight) : null, kept: keptOf(l) || null })) })
       const kept = ticked.filter((l) => rows[l.id].condition === 'Kept').length
@@ -268,6 +273,7 @@ export function ReturnDialog({ slip, locations, onClose, onDone }) {
               <option value="">{prevLabel}</option>
               {locations.map((l) => <option key={l.id} value={l.id}>{tr(l.name)}</option>)}
             </Select></div>
+          {reweighed && <CommitteeMemberSelect value={member} onChange={setMember} />}
           {ticked.some((l) => rows[l.id].condition === 'Damaged') && (
             <div className="text-[0.75rem] text-amber-800 bg-amber-50 rounded-lg px-3 py-2"><T>Damaged items come back In Store with a note in their history. Write them off from the Stock Register if they cannot be used.</T></div>)}
         </div>

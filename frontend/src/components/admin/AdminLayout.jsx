@@ -17,6 +17,7 @@ import AlertBell from './AlertBell.jsx'
 import { useAlertUnread } from '../../lib/alerts.js'
 import { StoresAPI } from '../../api/client.js'
 import { PAGE_SCROLL_ID } from '../../lib/scrollTop.js'
+import { useTempleName } from '../../lib/templeName.js'
 import { storesSectionsFor, entryActive } from '../../lib/storesMenu.js'
 
 // Stores & Inventory badges: donations / custodies still waiting for ID tagging, and pieces
@@ -55,8 +56,8 @@ function useStoresBadges(user, pathname) {
 // Receive & Tag turns red while a receive shortage is open
 const isRed = (to, counts) => RED_BADGES.has(to) || (to === PENDING_TO && counts.shortages > 0)
 const badgeTitle = (to, t, counts = {}) => (to === PENDING_TO && counts.shortages > 0 ? `${counts.shortages} ${t('shortage(s) open')}` : to === UNSOLD_TO ? t('Unsold pieces in store') : to === OPEN_SALE_TO ? t('Pieces on Open Sale')
-  : to === REGISTER_TO ? t('Tagged pieces awaiting placement') : to === ISSUE_TO ? t('Issued pieces past their return date')
-  : to === MISSING_TO ? t('Waiting for the committee, or missing pieces to follow up') : to === CONSUMABLES_TO ? t('Batches expiring within 7 days')
+  : to === REGISTER_TO ? t('Awaiting placement') : to === ISSUE_TO ? t('Overdue returns')
+  : to === MISSING_TO ? t('Waiting for approval') : to === CONSUMABLES_TO ? t('Expiring soon')
   : t('Waiting to be tagged'))
 const Badge = ({ n, title, red }) => (n > 0
   ? <span title={title} className={`shrink-0 min-w-[1.25rem] h-5 px-1.5 rounded-full text-[0.6875rem] font-bold grid place-items-center ${red ? 'bg-red-500 text-white' : 'bg-gold-400 text-maroon-900'}`}>{n}</span>
@@ -86,8 +87,6 @@ const NAV = [
       { to: '/admin/poojari-master', label: tr('Poojari Master') },
       { to: '/admin/pooja-history', label: tr('Pooja History') },
       { to: '/admin/calendar', label: tr('Calendar') },
-      { to: '/admin/festivals', label: tr('Festival Master') },
-      { to: '/admin/almanac', label: tr('Pournami & Festivals') },
     ],
   },
   {
@@ -348,6 +347,7 @@ export default function AdminLayout() {
   const [marqueePaused, setMarqueePaused] = useState(false)
   const { user, logout } = useAuth()
   const { t, lang, setLang } = useLang()
+  const brand = useTempleName()
   const navigate = useNavigate()
   const liveTime = useLiveClock() // Live clock that updates every second
   const name = personName(user, lang) || tr('Administrator')
@@ -386,13 +386,13 @@ export default function AdminLayout() {
           {/* Logo - always centered */}
           <img
             src="/images/temple-logo.png"
-            alt={tr("Shri Shirdi Sai Baba Temple")}
+            alt={brand.title}
             className={`drop-shadow-md rounded-full bg-white object-contain mx-auto transition-all duration-700 ease-[cubic-bezier(0.22,0.61,0.36,1)] ${collapsed ? 'w-7 h-7 p-0.5' : 'w-20 h-20 p-1'}`}
           />
           {/* Temple name - hidden when collapsed */}
           <div className={`transition-all duration-700 ease-[cubic-bezier(0.22,0.61,0.36,1)] overflow-hidden ${collapsed ? 'max-h-0 opacity-0 mt-0' : 'max-h-24 opacity-100 mt-1'}`}>
-            <div className="font-serif font-bold text-gold-200 text-[0.9375rem] leading-tight"><T>Shri Shirdi Sai Baba Temple</T></div>
-            <div className="text-[0.65625rem] text-cream/55 leading-tight mt-1"><T>Dwarkapuri Colony, Punjagutta,</T><br /><T>Hyderabad, Telangana</T></div>
+            <div className="font-serif font-bold text-gold-200 text-[0.9375rem] leading-tight">{brand.title}</div>
+            <div className="text-[0.65625rem] text-cream/55 leading-tight mt-1">{brand.place}<br /><T>Hyderabad, Telangana</T></div>
           </div>
         </div>
 
@@ -419,7 +419,7 @@ export default function AdminLayout() {
           <div className="flex items-center gap-2 min-w-0 flex-1 mr-2">
             <button className="lg:hidden text-[#E5B94F] hover:text-[#FFF1C7] focus:outline-none focus:ring-2 focus:ring-[#D4AF37] focus:ring-offset-1 focus:ring-offset-[#5A071A] rounded p-1" title={tr("Menu")} aria-label={tr("Open navigation menu")}
               onClick={() => setOpen((o) => !o)}><Menu size={22} /></button>
-            <span className="font-serif font-bold text-gold-100 text-[1.0625rem] sm:text-[1.375rem] whitespace-nowrap truncate min-w-0 lg:ml-2" title={tr('Shri Shirdi Sai Baba Temple')}><T>Shri Shirdi Sai Baba Temple</T></span>
+            <span className="font-serif font-bold text-gold-100 text-[1.0625rem] sm:text-[1.375rem] whitespace-nowrap truncate min-w-0 lg:ml-2" title={brand.title}>{brand.title}</span>
           </div>
 
           {/* Right: All controls — never shrink; the less important ones hide on narrower screens */}

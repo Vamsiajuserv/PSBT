@@ -1,5 +1,6 @@
 import React from 'react'
 import { useTemple } from '../../lib/SiteContext.jsx'
+import { useTempleName } from '../../lib/templeName.js'
 import { useLang, tr } from '../../i18n/LanguageContext.jsx'
 
 // Number to words converter for Indian currency - supports English and Telugu
@@ -72,6 +73,7 @@ export function Receipt({
   showTerms = true
 }) {
   const temple = useTemple()
+  const brand = useTempleName()
   const { lang, t } = useLang()
   const te = lang === 'te'
   const L = (s) => (te ? t(s) : s)
@@ -83,10 +85,9 @@ export function Receipt({
     <div className={`receipt-a4 ${font}`}>
       {/* ═══════════════ TEMPLE HEADER ═══════════════ */}
       <header className="receipt-header">
-        <img src="/images/temple-logo.png" alt={tr("Shri Shirdi Sai Baba Temple")} className="temple-logo-img" />
-        <h1 className="temple-name">
-          {te ? (temple?.nameTelugu || t(temple?.name) || t('Shri Shirdi Sai Baba Temple')) : (temple?.name || 'Shri Shirdi Sai Baba Temple')}
-        </h1>
+        <img src="/images/temple-logo.png" alt={brand.title} className="temple-logo-img" />
+        <h1 className="temple-name">{brand.title}</h1>
+        <p className="temple-address temple-place">{brand.place}</p>
         <p className="temple-address">
           {te ? (temple?.addressTe || t(temple?.address || '')) : (temple?.address || '')}
         </p>

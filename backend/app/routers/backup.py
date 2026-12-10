@@ -21,7 +21,7 @@ from ..database import get_db, Base
 from ..models import Backup
 from ..security import require_admin, log_action, client_ip
 from ..schemas import BackupValidateIn, BackupRestoreIn
-from ..helpers import enforce_rate_limit, encrypt_backup_payload, decrypt_backup_payload
+from ..helpers import enforce_rate_limit, encrypt_backup_payload, decrypt_backup_payload, ist_now, ist_today
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/backups", tags=["backups"])
@@ -78,7 +78,7 @@ def _snapshot(db):
         tables[t.name] = [{k: _ser_value(v) for k, v in dict(r).items()} for r in rows]
         counts[t.name] = len(rows)
     return {"schema_version": SCHEMA_VERSION, "app": "PSBT-Portal",
-            "created_at": datetime.now().isoformat(), "tables": tables}, counts
+            "created_at": ist_now().isoformat(), "tables": tables}, counts
 
 
 @router.get("")
@@ -111,7 +111,7 @@ def create_backup(request: Request, db: Session = Depends(get_db), user=Depends(
     payload = json.dumps(snap, ensure_ascii=False)
     # Phase 1 Security (INF-001): Encrypt backup payload if key is configured
     encrypted_payload, is_encrypted = encrypt_backup_payload(payload)
-    fname = f"psbt-full-backup-{date.today().isoformat()}-{datetime.now().strftime('%H%M%S')}.json"
+    fname = f"psbt-full-backup-{ist_today().isoformat()}-{ist_now().strftime('%H%M%S')}.json"
     b = Backup(filename=fname, kind="Backup", schema_version=SCHEMA_VERSION, payload=encrypted_payload,
                encrypted=is_encrypted, record_counts=json.dumps(counts), size_kb=max(1, len(encrypted_payload) // 1024),
                created_by=user.username)
@@ -231,7 +231,7 @@ def restore_backup(body: BackupRestoreIn, request: Request, db: Session = Depend
         raise HTTPException(422, "Restore failed and nothing was changed. "
                                  "Check that the file is a backup taken from this app.")
     counts = {name: len(rows or []) for name, rows in payload_tables.items() if name in info["table_counts"]}
-    rec = Backup(filename=f"restore-{datetime.now().strftime('%Y%m%d-%H%M%S')}.json", kind="Restore",
+    rec = Backup(filename=f"restore-{ist_now().strftime('%Y%m%d-%H%M%S')}.json", kind="Restore",
                  schema_version=snap.get("schema_version"), record_counts=json.dumps(counts),
                  note=f"Restored {written} rows across {len(counts)} tables", created_by=user.username)
     db.add(rec); db.commit()

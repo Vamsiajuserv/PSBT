@@ -122,3 +122,15 @@ event-date poojas, Pournami, festivals, plans starting later, vehicles, devotees
 - Advance Booking asks for the 2nd and 3rd dates; the list, the ticket and Booking Details show the dates.
   Counter Billing sends Yearly Thrice to Advance Booking.
 - Tests: `test_counter_billing.py` (yearly cases). Browser: 8 checks (Counter redirect, dates, ticket, queue).
+
+## Decision 2026-12-10: festival seasons in Pooja Master (Festival Master and Almanac Review removed)
+- Client/TL: Festival Master and the "Pournami & Festivals" review screen are not needed — staff use outside
+  calendars. Both screens, their menu items, access keys and Dashboard alerts are gone (old links go to Pooja Master).
+- A Festival-category pooja has "Season from" / "Season to" in Pooja Master (`app/pooja_seasons.py`). Each season
+  is still a `festivals` row (name = pooja, one pooja per row) so `bookings.festival_id`, the Festival Collection
+  report, the booking window and `festival_expiry` work unchanged. A new season after the old one ended is a new
+  row (history kept); an old row shared by several poojas is split when one pooja's season is edited.
+- Active only with season dates that are not over and a fixed plan fee (422 otherwise). The price is the plan fee;
+  startup fix copies the committee's last known fee (`festivals.plan_fees`) onto "Committee Decided" festival plans.
+- The almanac engine publishes every day it computes, close calls too (startup fix publishes old DRAFT rows).
+  The public Festivals page lists upcoming Pournami days only (no festival dates).

@@ -1,6 +1,6 @@
-"""Dashboard "Important Alerts" (2026-12-08): the upcoming-festival line ("confirm committee
-prices in the Festival Master") is only for the Administrator, who alone enters those prices,
-and it links to the Festival Master. Run from backend/:
+"""Dashboard "Important Alerts". The upcoming-festival line ("confirm committee prices in the Festival
+Master") and the almanac review lines ("almanac date(s) to confirm against the TTD calendar") were removed
+with Festival Master and the Pournami & Festivals screen (2026-12-10) — for every role. Run from backend/:
     .venv/bin/python -m unittest discover -s tests -t .
 """
 import unittest
@@ -11,7 +11,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.helpers import IST_OFFSET, ist_today
-from app.models import Auction, AuctionSale, Base, Booking, Festival, HundiCollection
+from app.models import AlmanacEvent, Auction, AuctionSale, Base, Booking, Festival, HundiCollection
 from app.routers import dashboard as dash
 
 
@@ -31,18 +31,16 @@ class DashboardFestivalAlert(unittest.TestCase):
     def tearDown(self):
         self.db.close()
 
-    def festival_alerts(self, user):
+    def removed_alerts(self, user):
         out = dash.dashboard(start="", end="", day="", db=self.db, user=user)
-        return [a for a in out["alerts"] if a["key"] == "festival_upcoming"]
+        return [a for a in out["alerts"] if a["type"] in ("festival", "almanac")]
 
-    def test_administrator_sees_it_with_the_festival_master_link(self):
-        got = self.festival_alerts(login("Administrator", ""))
-        self.assertEqual(len(got), 1)
-        self.assertEqual((got[0]["link"], got[0]["params"]["festival"]), ("/admin/festivals", "Ugadi"))
-
-    def test_other_roles_do_not(self):
-        for role in ("Committee", "Accountant"):
-            self.assertEqual(self.festival_alerts(login(role)), [], role)
+    def test_no_festival_or_almanac_review_alerts_for_anyone(self):
+        self.db.add(AlmanacEvent(event_type="Pournami", event_date=ist_today() + timedelta(days=5),
+                                 name="Pournami", status="DRAFT", needs_review=True))
+        self.db.commit()
+        for user in (login("Administrator", ""), login("Committee"), login("Accountant")):
+            self.assertEqual(self.removed_alerts(user), [], user.role)
 
 
 

@@ -17,7 +17,7 @@ const errText = (ex, fallback) => tr(getErrorMessage(ex, fallback))
 const SOURCE_TONE = { Donation: 'blue', Hundi: 'violet', Manual: 'amber' }
 
 // The store's end of day: what came in, where it went, consumables, what is left to do,
-// and the Stores Officer's sign-off. Entries are never blocked after closing; a later
+// and the Stores Officer's sign-off. Entries are not blocked after closing (except a consumable use dated on it); a later
 // change shows as "changed after closing" against the signed-off figures.
 export default function StoresDayClosing() {
   const { user } = useAuth()
@@ -62,8 +62,8 @@ export default function StoresDayClosing() {
       title: `${tr('Close the store day')} — ${dateLabel}?`, confirmLabel: tr('Close the day'),
       tone: warn.length ? 'warning' : undefined,
       message: warn.length
-        ? `${warn.join(' ')} ${tr('Close the day anyway? The figures are saved as signed off; nothing is blocked afterwards.')}`
-        : tr('The figures are saved as signed off; nothing is blocked afterwards.'),
+        ? `${warn.join(' ')} ${tr('Close the day anyway? The figures are saved as signed off; a consumable use can no longer be dated on this day.')}`
+        : tr('The figures are saved as signed off; a consumable use can no longer be dated on this day.'),
     })
     if (!ok) return
     setClosing(true)
@@ -115,7 +115,7 @@ export default function StoresDayClosing() {
 
   return (
     <div>
-      <PageTitle title={tr('Stores Day Closing')} subtitle={tr('What came into the store today, where it went, and what is left to do.')}
+      <PageTitle title={tr('Stores Day Closing')} subtitle={tr("Today's store movements and what is left to do.")}
         actions={<span className="inline-flex items-center gap-2 no-print">
           <DateField value={day} max={today()} onChange={(e) => setDay(e.target.value > today() ? today() : e.target.value)}
             className="!w-48 !py-2.5 text-[0.8125rem] font-medium" />
@@ -233,7 +233,7 @@ export default function StoresDayClosing() {
                     </tr>
                   ))}
                 </tbody></table></div>
-              <div className="px-4 py-2.5 border-t border-gray-100 text-[0.6875rem] text-gray-500">{tr('Left store = sold, written off, put in an auction or missing at a stock check. Returned = back from an auction, a cancelled sale or found again.')}</div>
+              <div className="px-4 py-2.5 border-t border-gray-100 text-[0.6875rem] text-gray-500">{tr('Left store = sold, written off, auctioned or missing. Returned = back in store.')}</div>
             </Section>
 
             {/* 3. Consumables */}

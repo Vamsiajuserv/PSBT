@@ -75,15 +75,14 @@ export default function UnsoldItems() {
 
   return (
     <div>
-      <PageTitle middle={<StoresTabs group="sales" />} title={tr('Unsold Items')} subtitle={canAuction(user) ? tr('Pieces that came back unsold from an auction and are back in store. Tick them and re-auction in one step.')
-          : isCommitteeUser(user) ? tr('Pieces that came back unsold from an auction and are back in store. Tick them and move them to Open Sale at a price.')
-          : tr('Pieces that came back unsold from an auction and are back in store.')}
+      <PageTitle title={tr('Unsold Items')} subtitle={tr('Unsold auction pieces, back in store.')}
         actions={<span className="inline-flex flex-wrap gap-2">
           {isCommitteeUser(user) && <button disabled={!chosen.length} onClick={toOpenSale} className="btn-outline !py-2.5 disabled:opacity-50">
             <ShoppingBag size={16} />{' '}{tr('Move to Open Sale')} ({chosen.length})</button>}
           {canAuction(user) && <button disabled={!chosen.length || !oneType} onClick={reauction} className="btn-maroon !py-2.5 disabled:opacity-50">
             <Gavel size={16} />{' '}{tr('Re-auction selected')} ({chosen.length})</button>}
         </span>} />
+      <StoresTabs group="sales" />
       {!oneType && <div className="mb-3 text-[0.8125rem] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-4 py-2"><T>An auction holds one item type — pick pieces of the same type.</T></div>}
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
         <div className="px-5 py-4 flex flex-wrap items-end justify-between gap-3">
@@ -129,7 +128,7 @@ export default function UnsoldItems() {
       </div>
       <div className="mt-4 flex items-start gap-2 text-[0.8125rem] text-gray-600 bg-blue-50/60 border border-blue-100 rounded-lg px-4 py-3">
         <PackageX size={16} className="text-blue-500 shrink-0 mt-0.5" />
-        <T>Pieces unsold two or more times are marked red — these are the candidates for Open Sale.</T>
+        <T>Red = unsold two or more times.</T>
       </div>
       {preset && <StockAuctionDrawer preset={preset} onClose={() => setPreset(null)}
         onCreated={() => { setPreset(null); window.dispatchEvent(new Event('stores:changed')); load() }} />}

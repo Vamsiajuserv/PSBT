@@ -8,6 +8,7 @@ import unittest
 from datetime import date, timedelta
 from decimal import Decimal
 
+from app.helpers import ist_today
 from app.models import ConsumableMove, Donation, DonationCategory, StoreLocation, Setting
 from app.routers import consumables as c
 from app.routers import donations as dn
@@ -16,8 +17,9 @@ from app.routers import stores as s
 from app.routers import stores_receive as sr
 from app.schemas import DonationVoidIn
 from tests import test_consumables as tc
+from tests.committee_fixture import approver
 
-TODAY = date.today()
+TODAY = ist_today()             # the temple's day, as the server uses (CI runs on UTC)
 login = tc.login
 OFFICER = login("store1", "Stores Officer")
 
@@ -40,6 +42,7 @@ class ConsumablesReceived(unittest.TestCase):
         return d
 
     def receive(self, d, qty, loc=1, **kw):
+        kw.setdefault("committee_member_id", approver(self.db))     # used only when fewer arrived (2026-12-10)
         return sr.receive(d.id, sr.ReceiveIn(quantity=qty, location_id=loc, **kw), self.req, self.db, OFFICER)
 
     def oil(self):
@@ -226,6 +229,9 @@ class ConsumableHistory(unittest.TestCase):
         self.assertEqual(self.h(category_id=3)["totals"], [])
         self.assertEqual(refs(date_from=TODAY + timedelta(days=1)), [])
         self.assertEqual(refs(date_to=TODAY - timedelta(days=1)), ["R-1"])
+        self.assertEqual(self.status(422, lambda: self.h(date_from=TODAY, date_to=TODAY - timedelta(days=1))),
+                         "The To date cannot be before the From date.")      # From after To (2026-12-10)
+        self.assertEqual(len(refs(date_from=TODAY, date_to=TODAY)), 5)        # one day is fine
         page = self.h(page=2, size=4)
         self.assertEqual((page["total"], len(page["items"])), (6, 2))
 

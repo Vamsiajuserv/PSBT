@@ -10,7 +10,7 @@ const money2 = (n) => Number(n || 0).toLocaleString('en-IN', { minimumFractionDi
 
 export default function WasteMaterialMaster() {
   return <MasterScreen config={{
-    title: tr('Other Material Master'), subtitle: tr('Configure the other material types sold to vendors, with default unit and rate.'),
+    title: tr('Other Material Master'), subtitle: tr('Other material types, with unit and rate.'),
     api: WasteMaterialsAPI, entity: 'material', addLabel: tr('Add New Material'), searchPlaceholder: tr('Search by material name or material ID…'),
     statCards: [
       { key: 'total', icon: Recycle, color: '#8a1c1c', bg: 'bg-maroon-50', title: tr('Total Materials'), sub: tr('All other materials') },

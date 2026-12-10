@@ -13,13 +13,15 @@ from pydantic import ValidationError
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
+from app.helpers import ist_today
 from app.models import Base, DonationCategory, OpenSale, StockItem, StockMovement, StoreLocation
 from app.routers import daily_closing as dc
 from app.routers import open_sale as osr
 from app.routers import stock_report as rep
 from app.routers import stores as st
+from tests.committee_fixture import approver
 
-TODAY = date.today()
+TODAY = ist_today()             # the temple's day, as the server uses (CI runs on UTC)
 
 
 def login(username, role):
@@ -33,7 +35,10 @@ def approve_write_off(db, req, item_id, user=None):
     from app.models import MissingCase
     from app.routers import stores_issue
     case = db.query(MissingCase).filter(MissingCase.stock_item_id == item_id, MissingCase.status == "Write-off requested").one()
-    return stores_issue.approve_lost(case.id, req, db, user or _NS(username="committee9", name="Committee9", role="Committee"))
+    # 2026-12-10: the member chosen on the request approves it — this login is that member
+    user = user or _NS(username="committee9", name="Committee9", role="Committee")
+    user.committee_member_id = case.committee_member_id
+    return stores_issue.approve_lost(case.id, req, db, user)
 
 class OpenSaleTests(unittest.TestCase):
     def setUp(self):
@@ -140,13 +145,14 @@ class OpenSaleTests(unittest.TestCase):
         self.assertEqual((self.item(4).status, self.item(4).open_sale_price), ("In Store", None))
         # 2026-11-15: a priced Open Sale piece is never written off from Open Sale (no sale, no money) —
         # the Committee takes it back to the store, then a write-off is asked for and approved
-        self.assertIn("in Open Sale", self.status(409, lambda: st.write_off(1, st.ReasonIn(reason="Damaged by rain"), self.req, self.db, self.admin)))
+        ask = lambda reason: st.WriteOffIn(reason=reason, committee_member_id=approver(self.db))   # 2026-12-10
+        self.assertIn("in Open Sale", self.status(409, lambda: st.write_off(1, ask("Damaged by rain"), self.req, self.db, self.admin)))
         osr.back_to_store(1, self.req, self.db, self.committee)
-        st.write_off(1, st.ReasonIn(reason="Damaged by rain"), self.req, self.db, self.admin)
+        st.write_off(1, ask("Damaged by rain"), self.req, self.db, self.admin)
         self.status(409, lambda: osr.sell(1, osr.SellIn(buyer_name="X"), self.req, self.db, self.counter))
         approve_write_off(self.db, self.req, 1, self.committee)
         self.assertEqual(self.item(1).status, "Written Off")
-        st.write_off(4, st.ReasonIn(reason="Torn at the border"), self.req, self.db, self.admin)
+        st.write_off(4, ask("Torn at the border"), self.req, self.db, self.admin)
         self.assertEqual(self.item(4).status, st.WRITEOFF_REQ)
 
     def test_report_and_daily_closing(self):

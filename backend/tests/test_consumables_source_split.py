@@ -18,6 +18,7 @@ from app.routers import consumables as c
 from app.routers import stock_report as sr
 from app.routers import stores as s
 from app.routers import stores_day as sd
+from tests.committee_fixture import approver
 
 TODAY = ist_today()
 
@@ -44,7 +45,8 @@ class ConsumablesSourceSplit(unittest.TestCase):
         self.db.commit()
         # opening count (Opening & other), verified by the Committee
         m = s.create_manual(s.ManualIn(category_id=1, quantity=30, source="Opening balance (physical count)",
-                                       reason="Counted in Store Room B"), self.req, self.db, self.officer)
+                                       reason="Counted in Store Room B", committee_member_id=approver(self.db, self.committee)),
+                            self.req, self.db, self.officer)
         s.verify_manual(m["id"], self.req, self.db, self.committee)
         # two bills from the shop: 5 kg (no amount written) and 50 kg for ₹3,000
         for qty, bill, amt in ((5, "B-76", None), (50, "B-77", Decimal("3000"))):
@@ -76,7 +78,8 @@ class ConsumablesSourceSplit(unittest.TestCase):
         self.assertEqual(sorted(b["source"] for b in rows), ["Donated", "Opening & other", "Purchased", "Purchased"])
 
     def test_pending_or_rejected_entries_are_not_counted(self):
-        s.create_manual(s.ManualIn(category_id=1, quantity=999, source="Old stock in store", reason="Not checked yet"),
+        s.create_manual(s.ManualIn(category_id=1, quantity=999, source="Old stock in store", reason="Not checked yet",
+                                   committee_member_id=approver(self.db)),
                         self.req, self.db, self.officer)
         self.assertEqual((self.rice()["received_purchased"], self.rice()["received_other"]), (55, 30))
 

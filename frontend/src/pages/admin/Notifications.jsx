@@ -90,7 +90,7 @@ export default function Notifications() {
 
   return (
     <div>
-      <PageTitle title={tr("SMS / Email Settings")} subtitle={tr("Configure SMS, Email and WhatsApp channels and review delivery history.")} />
+      <PageTitle title={tr("SMS / Email Settings")} subtitle={tr("SMS, Email and WhatsApp settings and history.")} />
 
       {/* Stats */}
       {/* delivery counts are the status filter of the log below (2026-11-15) */}
@@ -116,7 +116,7 @@ export default function Notifications() {
           <div className="w-11 h-11 rounded-full bg-maroon-50 grid place-items-center text-maroon-700 shrink-0"><Languages size={20} /></div>
           <div className="min-w-0">
             <div className="font-serif text-[1rem] font-bold text-maroon-800"><T>Message language</T></div>
-            <div className="text-[0.75rem] text-gray-500"><T>Language of the SMS, WhatsApp and email messages sent to devotees. Telugu SMS use more credits per message.</T></div>
+            <div className="text-[0.75rem] text-gray-500"><T>Language of messages to devotees. Telugu SMS cost more.</T></div>
           </div>
         </div>
         <div className="sm:w-56">
@@ -193,7 +193,7 @@ export default function Notifications() {
                 return (
                   <th key={col.key} onClick={(e) => handleColumnClick(col.key, e)}
                     className={`group px-5 py-3 font-semibold whitespace-nowrap cursor-pointer select-none hover:bg-gray-100/80 transition-colors ${isSorted ? 'text-maroon-700 bg-maroon-50/50' : ''}`}
-                    title={tr("Click to sort (↓→↑→clear). Shift+Click for multi-column sort.")}>
+                    title={tr("Sort")}>
                     <span className="inline-flex items-center gap-0.5">
                       {tr(col.label)}
                       {isSorted ? (
@@ -221,7 +221,7 @@ export default function Notifications() {
                 return (
                   <th onClick={(e) => handleColumnClick(col.key, e)}
                     className={`group px-5 py-3 font-semibold whitespace-nowrap cursor-pointer select-none hover:bg-gray-100/80 transition-colors ${isSorted ? 'text-maroon-700 bg-maroon-50/50' : ''}`}
-                    title={tr("Click to sort (↓→↑→clear). Shift+Click for multi-column sort.")}>
+                    title={tr("Sort")}>
                     <span className="inline-flex items-center gap-0.5">
                       {tr('Status')}
                       {isSorted ? (

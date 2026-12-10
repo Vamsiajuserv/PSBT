@@ -48,7 +48,7 @@ class CountingCompletedOn(unittest.TestCase):
 
     def create(self, counted, collected=TODAY - timedelta(days=1)):
         # lines come from the Hundi Item Master (2026-11-15)
-        body = HundiCreate(collected_on=collected, counting_completed_on=counted, denomination="Mixed", committee_member_ids=[1, 2],
+        body = HundiCreate(collected_on=collected, counting_completed_on=counted, denomination="Mixed", committee_member_ids=[1, 2], officer_id=1,
                            items=[{"hundi_item_id": 1, "item_name": "Cash Notes", "value": 5000}])
         return r.create_hundi(body, self.req, self.db, self.user)
 

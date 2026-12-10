@@ -21,9 +21,10 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..helpers import ist_today, next_code_seq
 from ..models import (ConsumableMove, ConsumableUse, Donation, DonationCategory, ManualStockEntry, Setting,
-                      StoreLocation, StoreReceipt, User)
+                      StoreLocation, StoreReceipt, StoresDayClosing, User)
 from ..security import RequireModule, RequireRole, log_action, client_ip, require_admin, STORES_OFFICER
-from .stores import ReasonIn, _qty, _who, consumables_cutoff, consumable_needs_receiving
+from .stores import BACKDATE_DAYS, ReasonIn, _qty, _who, consumables_cutoff, consumable_needs_receiving
+from ..committee import member_out as _member_out   # the member chosen to approve (2026-12-10)
 
 router = APIRouter(prefix="/api/stores/consumables", tags=["consumables"])
 read = RequireModule("Stores")
@@ -81,6 +82,12 @@ SRC_DONATED, SRC_PURCHASED, SRC_OTHER = "Donated", "Purchased", "Opening & other
 
 def manual_source(m: ManualStockEntry) -> str:
     return SRC_PURCHASED if m.source == PURCHASE_SOURCE else SRC_OTHER
+
+
+def is_write_off(purpose: str | None) -> bool:
+    """A use entry that is not normal use: expired stock written off, or a count shortage. It still comes
+    out of the balance, but reports and History show it as "Written off" (2026-12-10)."""
+    return purpose in (EXPIRED_PURPOSE, COUNT_SHORT)
 
 
 def donation_arrivals(db: Session, cats: list[DonationCategory], start: date) -> list[dict]:
@@ -167,7 +174,16 @@ def _balance_of(cat: DonationCategory, rows: list[dict], used: Decimal) -> dict:
 
 
 @router.get("")
-def balances(db: Session = Depends(get_db), user=Depends(read)):
+def balances(db: Session = Depends(get_db), user=Depends(read), date_from: date | None = None, date_to: date | None = None):
+    """Each active item's balance now. With date_from + date_to (Consumable Stock's period, 2026-12-10) each
+    item also gets "period": opening · received by source · used · written off · closing for those dates —
+    the same figures as the Consumable Stock Report (stock_report._quantity_rows)."""
+    if (date_from is None) != (date_to is None):
+        raise HTTPException(422, "Pick both dates.")
+    if date_from and date_to < date_from:
+        raise HTTPException(422, "The To date cannot be before the From date.")
+    if date_from and (date_to - date_from).days > 3660:
+        raise HTTPException(422, "Choose a range of at most 10 years.")
     start = _start(db)
     cats = (db.query(DonationCategory).filter(DonationCategory.type == "Material", DonationCategory.tracking == "Quantity",
                                               DonationCategory.active.is_(True)).order_by(DonationCategory.name).all())
@@ -197,7 +213,16 @@ def balances(db: Session = Depends(get_db), user=Depends(read)):
         b["next_expiry"] = _batch_dict(dated[0], c, today) if dated else None
         b["expired_left"] = float(sum((x["left"] for x in dated if x["expiry"] < today), Decimal("0")))
         items.append(b)
-    return {"start_date": str(start), "items": items}
+    out = {"start_date": str(start), "items": items}
+    if date_from:
+        from .stock_report import _quantity_rows
+        rows = {r["category_id"]: r for r in _quantity_rows(db, date_from, date_to)}
+        keys = ("opening", "received", "received_donated", "received_purchased", "received_other", "used", "written_off", "closing")
+        for b in items:
+            r = rows.get(b["category_id"])        # no row = nothing ever came in or went out
+            b["period"] = {k: float(r[k]) if r else 0.0 for k in keys}
+        out["period"] = {"start": str(date_from), "end": str(date_to)}
+    return out
 
 
 @router.get("/{cid}/ledger")
@@ -242,7 +267,7 @@ def _ledger_entries(db: Session, cat: DonationCategory, start: date, names: dict
             detail += f" · cancelled by {u.cancelled_by}: {u.cancel_reason}"
         rows.append({"date": u.used_on, "at": u.created_at, "kind": "Use", "ref": u.code, "id": u.id, "detail": detail, "source": None,
                      "in": None, "out": Decimal(str(u.quantity)), "status": u.status, "by": u.created_by,
-                     "location": at_(u.location_id)})
+                     "location": at_(u.location_id), "written_off": is_write_off(u.purpose)})
     for mv in db.query(ConsumableMove).filter(ConsumableMove.category_id == cid).all():
         rows.append({"date": mv.moved_on, "at": mv.created_at, "kind": "Move", "ref": mv.code, "source": None,
                      "detail": f"{_qty(mv.quantity)} {cat.unit or ''}".strip() + f" · {at_(mv.from_location_id) or '—'} → "
@@ -255,20 +280,22 @@ def _ledger_entries(db: Session, cat: DonationCategory, start: date, names: dict
     for r in rows:
         if r["status"] == "Active":
             bal += (r["in"] or 0) - (r["out"] or 0)
-        out.append({**r, "date": str(r["date"]) if r["date"] else None, "at": r["at"].isoformat() if r["at"] else None,
+        out.append({**r, "what": _what(r), "date": str(r["date"]) if r["date"] else None, "at": r["at"].isoformat() if r["at"] else None,
                     "in": float(r["in"]) if r["in"] is not None else None,
                     "out": float(r["out"]) if r["out"] is not None else None, "balance": float(bal)})
     return out
 
 
 # History tab (client, design 1 picked 2026-12-08): every item's ledger in one list, newest first, with filters.
-# what: Donated | Purchased | Opening & other (came in) · Used · Moved · Waiting (donation not received yet)
-HISTORY_WHAT = (SRC_DONATED, SRC_PURCHASED, SRC_OTHER, "Used", "Moved", "Waiting")
+# what: Donated | Purchased | Opening & other (came in) · Used · Written off (expired stock, a count
+# shortage — 2026-12-10) · Moved · Waiting (donation not received yet)
+WRITTEN_OFF = "Written off"
+HISTORY_WHAT = (SRC_DONATED, SRC_PURCHASED, SRC_OTHER, "Used", WRITTEN_OFF, "Moved", "Waiting")
 
 
 def _what(e: dict) -> str:
     if e["kind"] == "Use":
-        return "Used"
+        return WRITTEN_OFF if e.get("written_off") else "Used"
     if e["kind"] == "Move":
         return "Moved"
     return "Waiting" if e["status"] == "Waiting" else e["source"]
@@ -279,12 +306,15 @@ def history(category_id: int | None = None, what: str = "", location_id: int | N
             date_from: date | None = None, date_to: date | None = None, q: str = "",
             page: int = 1, size: int = 50, db: Session = Depends(get_db), user=Depends(read)):
     """What came in, went out, moved or is waiting, for every consumable — newest first. Each row keeps its
-    item's balance after it. "totals" sums the whole filtered view per item (in · used · waiting); a
+    item's balance after it. "totals" sums the whole filtered view per item (in · used · written_off ·
+    waiting — used no longer includes what was written off, 2026-12-10); a
     cancelled or rejected use, or a shortage still waiting for the committee, is listed but not counted."""
     from ..helpers import validate_pagination
     page, size = validate_pagination(page, size, max_size=5000)
     if what and what not in HISTORY_WHAT:
         raise HTTPException(422, "Choose what happened from the list.")
+    if date_from and date_to and date_from > date_to:
+        raise HTTPException(422, "The To date cannot be before the From date.")
     cats = _quantity_categories(db) if not category_id else [_quantity_category(db, category_id)]
     start, names = _start(db), _location_names(db)
     place = names.get(location_id) if location_id else None
@@ -309,10 +339,10 @@ def history(category_id: int | None = None, what: str = "", location_id: int | N
     totals = {}
     for r in rows:
         t = totals.setdefault(r["category_id"], {"category_id": r["category_id"], "item": r["item"], "unit": r["unit"],
-                                                 "in": 0.0, "used": 0.0, "waiting": 0.0})
+                                                 "in": 0.0, "used": 0.0, "written_off": 0.0, "waiting": 0.0})
         if r["status"] == "Active":
             t["in"] += r["in"] or 0
-            t["used"] += r["out"] or 0
+            t["written_off" if r["what"] == WRITTEN_OFF else "used"] += r["out"] or 0
         t["waiting"] += r.get("waiting") or 0
     return {"items": rows[(page - 1) * size: page * size], "total": len(rows),
             "totals": sorted(totals.values(), key=lambda t: t["item"]), "what": list(HISTORY_WHAT), "start_date": str(start)}
@@ -631,8 +661,20 @@ def write_off_expired(cid: int, body: WriteOffIn, request: Request, db: Session 
     return {"id": u.id, "code": u.code, **_balance(db, cat, start), "slip": _slip(db, u)}
 
 
+def _check_use_day(db: Session, used_on: date) -> None:
+    """A use date picked on the screen (client, 2026-12-10): at most 30 days back, and never on a day
+    signed off in Stores Day Closing (locked, like cash Daily Closing — the Administrator reopens it)."""
+    if (ist_today() - used_on).days > BACKDATE_DAYS:
+        raise HTTPException(422, f"The date of use can be at most {BACKDATE_DAYS} days back.")
+    closed = db.query(StoresDayClosing).filter(StoresDayClosing.closing_date == used_on,
+                                               StoresDayClosing.status == "Closed").first()
+    if closed:
+        raise HTTPException(409, f"{used_on:%d %b %Y} is closed in Stores Day Closing — reopen it to record a use on that day.")
+
+
 @router.post("/use", status_code=201)
 def record_use(body: UseIn, request: Request, db: Session = Depends(get_db), user=Depends(write)):
+    _check_use_day(db, body.used_on)
     cat = _quantity_category(db, body.category_id, lock=True)
     start = _start(db)
     u = make_use(db, user, cat, body.quantity, body.purpose, body.used_on, body.issued_to, body.notes, start,
@@ -727,6 +769,8 @@ committee = RequireRole("Committee")
 class CountIn(BaseModel):
     counted: Decimal = Field(..., ge=0, le=1000000)
     note: str | None = Field(default=None, max_length=300)
+    # A difference (shortage, or an extra to verify) waits for this ONE committee member (2026-12-10)
+    committee_member_id: int | None = None
 
 
 @router.post("/{cid}/count", status_code=201)
@@ -748,9 +792,12 @@ def count_stock(cid: int, body: CountIn, request: Request, db: Session = Depends
         log_action(db, username=user.username, action="UPDATE", entity="ConsumableCount",
                    detail=f"{cat.name}: {said} — matches", ip=client_ip(request))
         return {"result": "Matches", "book": float(book), "counted": float(body.counted)}
+    from ..committee import pick_member
+    member = pick_member(db, body.committee_member_id,
+                         "The count does not match the book — choose the committee member who will approve it.")
     if diff < 0:
         u = make_use(db, user, cat, -diff, COUNT_SHORT, ist_today(), None, said, start)
-        u.status = PENDING
+        u.status, u.committee_member_id = PENDING, member.id
         db.commit(); db.refresh(u)
         log_action(db, username=user.username, action="CREATE", entity="ConsumableUse",
                    detail=f"{u.code} {cat.name} short {_qty(-diff)} — {said}", ip=client_ip(request))
@@ -759,10 +806,12 @@ def count_stock(cid: int, body: CountIn, request: Request, db: Session = Depends
     seq = next_code_seq(db, "manual_stock", db.query(func.max(ManualStockEntry.id)).scalar() or 0)
     m = ManualStockEntry(code=f"MSE-{seq:04d}", category_id=cat.id, item_name=cat.name, quantity=diff, unit=cat.unit,
                          source="Other", reason=f"Stock count: found more than the book — {said}"[:500],
-                         created_by=user.username)
+                         committee_member_id=member.id, created_by=user.username)
     db.add(m); db.commit(); db.refresh(m)
     log_action(db, username=user.username, action="CREATE", entity="ManualStockEntry",
                detail=f"{m.code} {cat.name} extra {_qty(diff)} — {said}", ip=client_ip(request))
+    from .stores import _manual_alert
+    _manual_alert(db, "manual", m, user)        # the chosen member verifies it (2026-12-10)
     return {"result": "Extra", "code": m.code, "id": m.id, "difference": float(diff), "book": float(book)}
 
 
@@ -772,14 +821,16 @@ def count_pending(db: Session = Depends(get_db), user=Depends(read)):
     cats = {c.id: c for c in db.query(DonationCategory).filter(DonationCategory.id.in_([u.category_id for u in rows] or [0])).all()}
     return {"items": [{"id": u.id, "code": u.code, "category_id": u.category_id, "item": cats[u.category_id].name if u.category_id in cats else None,
                        "unit": cats[u.category_id].unit if u.category_id in cats else None, "quantity": float(u.quantity),
-                       "notes": u.notes, "created_by": u.created_by, "used_on": str(u.used_on)} for u in rows],
+                       "notes": u.notes, "created_by": u.created_by, "used_on": str(u.used_on),
+                       **_member_out(db, u.committee_member_id)} for u in rows],
             "total": len(rows)}
 
 
 def _count_alert(db: Session, stage: str, u: ConsumableUse, cat, user, reason: str | None = None) -> None:
     from ..staff_alerts import stores_alert
     stores_alert(db, stage, entity="ConsumableUse", entity_id=u.id, actor=user,
-                 params={"code": u.code, "item": cat.name if cat else None, "qty": _qty(u.quantity),
+                 params={"code": u.code, "category_id": u.category_id,   # the alert opens this item's ledger
+                         "item": cat.name if cat else None, "qty": _qty(u.quantity),
                          "unit": cat.unit if cat else None, "what": "Stock count shortage", "reason": reason})
 
 
@@ -789,22 +840,27 @@ def _pending_use(db: Session, uid: int, user) -> ConsumableUse:
         raise HTTPException(404, "Use entry not found")
     if u.status != PENDING:
         raise HTTPException(409, "Nothing is waiting for approval on this entry.")
-    if u.created_by == user.username:
-        raise HTTPException(403, "The person who counted cannot decide on the shortage — another committee member must.")
-    return u
+    from ..committee import check_approver
+    # never the person who counted; only the member chosen (or the Administrator on their behalf);
+    # a shortage saved before 2026-12-10 (no member): any Committee member or the Administrator
+    on_behalf = check_approver(db, user, u.committee_member_id, recorded_by=u.created_by,
+                               self_msg="The person who counted cannot decide on the shortage — another committee member must.")
+    return u, on_behalf
 
 
 @router.post("/use/{uid}/approve")
 def approve_shortage(uid: int, request: Request, db: Session = Depends(get_db), user=Depends(committee)):
-    u = _pending_use(db, uid, user)
+    u, on_behalf = _pending_use(db, uid, user)
     cat = _quantity_category(db, u.category_id, lock=True)
     left = Decimal(str(_balance(db, cat, _start(db))["remaining"]))
     if Decimal(str(u.quantity)) > left:
         raise HTTPException(409, f"Only {_qty(left)} {cat.unit or ''} of {cat.name} is left now — ask for a new count.")
     u.status = "Active"
-    u.notes = f"{u.notes or ''} · approved by {_who(user)}".strip(" ·")
+    who = f"{_who(user)} on behalf of {on_behalf}" if on_behalf else _who(user)
+    u.notes = f"{u.notes or ''} · approved by {who}".strip(" ·")
     db.commit()
-    log_action(db, username=user.username, action="UPDATE", entity="ConsumableUse", detail=f"Approved {u.code} (count shortage)",
+    log_action(db, username=user.username, action="UPDATE", entity="ConsumableUse",
+               detail=f"Approved {u.code} (count shortage)" + (f" on behalf of {on_behalf}" if on_behalf else ""),
                ip=client_ip(request))
     _count_alert(db, "decided", u, cat, user)
     return {"id": u.id, "status": u.status}
@@ -812,11 +868,13 @@ def approve_shortage(uid: int, request: Request, db: Session = Depends(get_db), 
 
 @router.post("/use/{uid}/reject")
 def reject_shortage(uid: int, body: ReasonIn, request: Request, db: Session = Depends(get_db), user=Depends(committee)):
-    u = _pending_use(db, uid, user)
-    u.status, u.cancel_reason, u.cancelled_by = "Rejected", body.reason, _who(user)
+    u, on_behalf = _pending_use(db, uid, user)
+    who = f"{_who(user)} on behalf of {on_behalf}" if on_behalf else _who(user)
+    u.status, u.cancel_reason, u.cancelled_by = "Rejected", body.reason, who[:120]
     db.commit()
     log_action(db, username=user.username, action="UPDATE", entity="ConsumableUse",
-               detail=f"Rejected {u.code} (count shortage): {body.reason[:80]}", ip=client_ip(request))
+               detail=f"Rejected {u.code} (count shortage): {body.reason[:80]}" + (f" (on behalf of {on_behalf})" if on_behalf else ""),
+               ip=client_ip(request))
     _count_alert(db, "rejected", u, db.get(DonationCategory, u.category_id), user, reason=body.reason)
     return {"id": u.id, "status": u.status}
 

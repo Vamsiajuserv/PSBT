@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Boxes, Store, Gavel, BadgeIndianRupee, Archive, Search, RotateCcw, PackageOpen, XCircle, Tags, AlertTriangle, MapPin, Send, SearchX, MoreHorizontal, List, LayoutGrid, X } from 'lucide-react'
 import { PageTitle, StatTile, KpiGrid, FilterPanel, Pill, Pager, inr, num, fmtDate } from '../../../components/admin/ui.jsx'
+import TabBar from '../../../components/common/TabBar.jsx'
 import { StoresAPI, getErrorMessage } from '../../../api/client.js'
 import { canAccessKey } from '../../../auth/access.js'
 import { useAuth } from '../../../auth/AuthContext.jsx'
@@ -11,6 +12,7 @@ import { promptDialog, toast } from '../../../components/common/Dialog.jsx'
 import { T, tr, personName, useLang, gramUnit } from '../../../i18n/LanguageContext.jsx'
 import { itemPath, STATUS_TONE, STATUSES, AWAITING, ISSUED, MISSING, KEPT, WRITEOFF_REQ, StickerSheet, BundleBadge, canWriteStores, canPrintStickers, canDamageStock, canPlaceStock, canIssueStock, staffName, useStoresMeta, sourceRef, DeityBadge, StoresTabs } from './shared.jsx'
 import { IssueDrawer } from './issue.jsx'
+import { memberField } from '../../../components/admin/CommitteeMemberSelect.jsx'
 
 const SIZE = 25
 // Stock Register tabs (2026-11-16): what the temple holds / what has left for good
@@ -154,13 +156,15 @@ export default function StockRegister() {
       message: tr('A committee member approves it in Write-offs & Approvals. Until then the item stays in the register and cannot be issued or sold.'),
       // a bundle: only the damaged pieces (1 torn pancha of 8) — 2026-11-27
       fields: [...(item.bundle ? [{ k: 'pieces', label: `${tr('How many?')} (1 – ${item.pieces})`, type: 'number', prefix: '', required: true, defaultValue: '1' }] : []),
-        { k: 'reason', label: tr('Reason'), required: true, placeholder: tr('e.g. Torn, cannot be used') }],
+        { k: 'reason', label: tr('Reason'), required: true, placeholder: tr('e.g. Torn, cannot be used') },
+        await memberField(lang)],      // ONE member decides it (2026-12-10)
     })
     if (!res) return
     if (res.reason.trim().length < 5) { toast(tr('Enter the reason (at least 5 characters).'), 'error'); return }
+    if (!res.committee_member_id) { toast(tr('Choose the committee member who will approve the write-off.'), 'error'); return }
     const n = item.bundle ? Number(res.pieces) : null
     if (item.bundle && !(Number.isInteger(n) && n >= 1 && n <= item.pieces)) { toast(`${item.tag_id}: ${tr('enter how many pieces — 1 to')} ${item.pieces}.`, 'error'); return }
-    try { await StoresAPI.writeOff(item.id, res.reason.trim(), n); toast(tr('Sent to the committee for approval.')); load(); window.dispatchEvent(new Event('stores:changed')) }
+    try { await StoresAPI.writeOff(item.id, res.reason.trim(), n, Number(res.committee_member_id)); toast(tr('Sent to the committee for approval.')); load(); window.dispatchEvent(new Event('stores:changed')) }
     catch (ex) { toast(errText(ex, 'Could not write off this piece.'), 'error') }
   }
 
@@ -191,32 +195,27 @@ export default function StockRegister() {
 
   return (
     <div>
-      {/* 2026-12-08 (client): the Tagged Items | Consumables switch sits in the title row; the "Track item" box
-          went — the search below finds a piece by its ID (or a sticker scan), and its row opens the history */}
-      <PageTitle title={tr('Stock Register')} subtitle={tr('Every tagged piece the temple has received — where it is kept and where it went.')}
-        middle={<StoresTabs group="stock" />}
+      {/* 2026-12-08 (client): the "Track item" box went — the search below finds a piece by its ID (or a sticker
+          scan), and its row opens the history. 2026-12-10: the General Stock | Consumable Stock tabs moved to
+          their own centred row under the title, so they sit in the same place on both screens */}
+      <PageTitle title={tr('Stock Register')} subtitle={tr('Every tagged piece — where it is and where it went.')}
         actions={<span className="inline-flex flex-wrap items-center gap-2">
           {canPlace && pickedAwaiting.length > 0 && <button onClick={() => setPlaceFor({ items: pickedAwaiting, location_id: '', note: '' })} className="btn-outline !py-2.5 !border-orange-300 !text-orange-700"><MapPin size={15} />{' '}{tr('Place selected')} ({pickedAwaiting.length})</button>}
-          {canPrint && <button disabled={!pickedRows.length} onClick={() => setStickers(pickedRows)} title={pickedRows.length ? undefined : tr('Tick the pieces to print stickers for')} className="btn-outline !py-2.5 disabled:opacity-50 disabled:cursor-not-allowed"><Tags size={15} />{' '}{tr('Print stickers')}{pickedRows.length > 0 && ` (${pickedRows.length})`}</button>}
+          {canPrint && <button disabled={!pickedRows.length} onClick={() => setStickers(pickedRows)} title={pickedRows.length ? undefined : tr('Tick pieces first')} className="btn-outline !py-2.5 disabled:opacity-50 disabled:cursor-not-allowed"><Tags size={15} />{' '}{tr('Print stickers')}{pickedRows.length > 0 && ` (${pickedRows.length})`}</button>}
           {/* Issue items moved here from Items Lent Out; Manual Stock Entry went (Purchased Items is in the menu) — 2026-12-08 */}
           {/* one button: "Issue selected (3)" when pieces are ticked, else "Issue items" (search / scan in the drawer) */}
           {canIssue && <button onClick={() => setIssueFor(pickedInStore)} className="btn-maroon !py-2.5"><Send size={16} />{' '}
             {pickedInStore.length ? `${tr('Issue selected')} (${pickedInStore.length})` : tr('Issue items')}</button>}
         </span>} />
+      <StoresTabs group="stock" />
 
-      {/* In hand / Gone out (2026-11-16); the chips are that tab's statuses — click one to list just those pieces */}
-      <div className="flex flex-wrap items-center gap-2 mb-3">
-        <div role="tablist" className="inline-flex rounded-lg border border-gray-200 bg-white p-0.5">
-          {[['in', tr('In hand'), IN_HAND], ['out', tr('Gone out'), GONE_OUT]].map(([k, label, list]) => (
-            <button key={k} role="tab" aria-selected={view === 'pieces' && applied.held === k} onClick={() => showTab(k)}
-              className={`px-3.5 py-1.5 rounded-md text-[0.8125rem] font-semibold ${view === 'pieces' && applied.held === k ? 'bg-maroon-700 text-white' : 'text-gray-700 hover:bg-gray-50'}`}>
-              {label} <span className={`ml-1 tabular-nums ${view === 'pieces' && applied.held === k ? 'text-white/85' : 'text-gray-500'}`}>{sum ? num(tabTotal(list)) : '—'}</span></button>))}
-        </div>
-        <div className="inline-flex rounded-lg border border-gray-200 bg-white p-0.5 ml-auto">
-          {[['pieces', tr('Pieces'), List], ['byitem', tr('By item'), LayoutGrid]].map(([k, label, Icon]) => (
-            <button key={k} aria-pressed={view === k} aria-label={label} title={label} onClick={() => setView(k)}
-              className={`px-2.5 sm:px-3 py-1.5 rounded-md text-[0.8125rem] font-semibold inline-flex items-center gap-1.5 ${view === k ? 'bg-gray-800 text-white' : 'text-gray-700 hover:bg-gray-50'}`}><Icon size={14} /><span className="hidden sm:inline">{label}</span></button>))}
-        </div>
+      {/* In hand / Gone out (2026-11-16); the chips are that tab's statuses — click one to list just those pieces.
+          Both small bars are the shared TabBar, centred side by side (2026-12-10) */}
+      <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-2 mb-3">
+        <TabBar size="sm" align="start" label={tr('Show')} value={view === 'pieces' ? applied.held : null} onChange={showTab}
+          items={[['in', tr('In hand'), IN_HAND], ['out', tr('Gone out'), GONE_OUT]].map(([k, label, list]) => ({ value: k, label, count: sum ? num(tabTotal(list)) : '—' }))} />
+        <TabBar size="sm" align="start" iconOnlyOnPhone label={tr('View')} value={view} onChange={setView}
+          items={[['pieces', tr('Pieces'), List], ['byitem', tr('By item'), LayoutGrid]].map(([k, label, Icon]) => ({ value: k, label, icon: Icon }))} />
       </div>
       {view === 'pieces' && <KpiGrid variant="chips" label={tr('Pieces by status')}>
         <StatTile icon={Boxes} color="#8a1c1c" title={tr('All')} value={sum ? num(tabTotal(tabStatuses)) : '—'} active={!applied.status} onClick={() => showStatus('')} />
@@ -277,7 +276,7 @@ export default function StockRegister() {
                     {x.weighed && x.grams_in_hand > 0 && <span className="block text-[0.6875rem] font-normal text-gray-500">{num(x.grams_in_hand)} {gramUnit()}</span>}</td>
                   <td className={`px-4 py-3 text-right tabular-nums ${x.gone_out ? 'text-gray-600' : 'text-gray-300'}`}>{num(x.gone_out)}</td>
                 </tr>))}
-              {!(byItem || []).length && <TableStates colSpan={7} loading={byItem === null} empty={(canWrite ? tr('No pieces found. Tag items from Receive & Tag.') : tr('No pieces found.'))} />}
+              {!(byItem || []).length && <TableStates colSpan={7} loading={byItem === null} empty={(canWrite ? tr('No pieces found. Tag items from Donation Items.') : tr('No pieces found.'))} />}
             </tbody>
           </table>
         </div>
@@ -325,7 +324,7 @@ export default function StockRegister() {
                   </div></td>
                 </tr>)
               })}
-              {rows.length === 0 && <TableStates colSpan={7} loading={loading} error={loadErr} onRetry={load} empty={applied.held === 'out' ? tr('Nothing has gone out yet.') : (canWrite ? tr('No pieces found. Tag items from Receive & Tag.') : tr('No pieces found.'))} />}
+              {rows.length === 0 && <TableStates colSpan={7} loading={loading} error={loadErr} onRetry={load} empty={applied.held === 'out' ? tr('Nothing has gone out yet.') : (canWrite ? tr('No pieces found. Tag items from Donation Items.') : tr('No pieces found.'))} />}
             </tbody>
           </table>
         </div>

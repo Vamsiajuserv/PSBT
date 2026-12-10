@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { Printer, ChevronDown, ChevronRight, Clock, User } from 'lucide-react'
 import { PoojarisAPI } from '../../api/client.js'
-import { Select, DateField, Checkbox } from '../common/Field.jsx'
 import { T, tr, clock12, personName, getLang, useLang } from '../../i18n/LanguageContext.jsx'
 import { useTemple } from '../../lib/SiteContext.jsx'
+import { templeHeading } from '../../lib/templeName.js'
 import { halfLabel, halfIsOver, halfIsNow, todayIST, toMin, nowMinutesIST, HALF } from '../../lib/halfSlots.js'
 import { fmtDate } from './ui.jsx'
 
@@ -13,7 +13,7 @@ export { halfLabel, todayIST }
 // from the first to the last pooja time in the Pooja Master). Each list is PRINTED for the poojari,
 // as often as needed (client, 2026-11-20): printing closes nothing — only the clock does (a 5:30 PM
 // pooja can be booked until 5:30 PM). "Print & Send" and its Administrator Undo were removed.
-// Shown on Bookings ("Half-hour slots") and the Pooja Queue ("By half-hour").
+// Shown on the Pooja Queue ("By half-hour"); printHourSheet is also used by Bookings → "Slot-wise" / My Poojas.
 
 // "1 devotee", "3 devotees" (t: tr on screen, L on the printed sheet)
 const devotees = (n, t = tr) => t(Number(n) === 1 ? 'devotee' : 'devotees')
@@ -35,7 +35,7 @@ export function printHourSheet(block, { day, temple, poojariName }) {
   const b = { ...block, slots: block.slots.filter((s) => s.count > 0) }   // free slots are not printed
   const te = getLang() === 'te'
   const L = (s) => esc(tr(s))
-  const templeName = te ? (temple?.nameTelugu || tr(temple?.name || 'Shri Shirdi Sai Baba Temple')) : (temple?.name || 'Shri Shirdi Sai Baba Temple')
+  const brand = templeHeading(temple, te ? 'te' : 'en')
   const names = poojariName || [...new Set(b.slots.flatMap((s) => s.poojaris))].join(', ')
   const printed = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
   let n = 0
@@ -51,7 +51,7 @@ export function printHourSheet(block, { day, temple, poojariName }) {
       * { margin: 0; padding: 0; box-sizing: border-box; }
       body { font-family: ${te ? "'Noto Sans Telugu', " : ''}'Segoe UI', Arial, sans-serif; padding: 24px; color: #222; }
       .head { text-align: center; border-bottom: 2px solid #8b4513; padding-bottom: 10px; margin-bottom: 12px; }
-      .temple { font-size: 18px; font-weight: 700; color: #8b4513; } .title { font-size: 14px; font-weight: 600; margin-top: 4px; }
+      .temple { font-size: 18px; font-weight: 700; color: #8b4513; } .place { font-size: 11px; color: #555; margin-top: 1px; } .title { font-size: 14px; font-weight: 600; margin-top: 4px; }
       .meta { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 12px; flex-wrap: wrap; gap: 6px; }
       table { width: 100%; border-collapse: collapse; font-size: 12px; }
       th, td { border: 1px solid #ccc; padding: 5px 7px; text-align: left; vertical-align: top; } th { background: #f6efe6; }
@@ -61,7 +61,7 @@ export function printHourSheet(block, { day, temple, poojariName }) {
       .foot { margin-top: 16px; font-size: 10px; color: #888; border-top: 1px dashed #ccc; padding-top: 6px; }
       @media print { body { padding: 8mm; } tr { break-inside: avoid; } }
     </style></head><body>
-    <div class="head"><div class="temple">${esc(templeName)}</div><div class="title">${L('Pooja List')} — ${esc(fmtDate(day))} · ${esc(halfLabel(b.start))}</div></div>
+    <div class="head"><div class="temple">${esc(brand.title)}</div><div class="place">${esc(brand.place)}</div><div class="title">${L('Pooja List')} — ${esc(fmtDate(day))} · ${esc(halfLabel(b.start))}</div></div>
     <div class="meta"><span><b>${L('Pooja slot')}:</b> ${esc(halfLabel(b.start))}</span>
       <span><b>${L('Poojari')}:</b> ${esc(names || '—')}</span><span><b>${L('Total')}:</b> ${b.total} ${devotees(b.total, L)}</span></div>
     <table><thead><tr><th>#</th><th>${L('Ticket')}</th><th>${L('Devotee name')}</th><th>${L('Gothram')}</th><th>${L('Nakshatram')}</th></tr></thead>
@@ -174,116 +174,13 @@ function usePrint({ day, temple, poojariName, setErr }) {
   return (b) => { if (!printHourSheet(b, { day, temple, poojariName })) setErr(tr('Allow pop-ups to print the list.')) }
 }
 
-/** Half-hour slots. controls = Bookings → "Half-hour slots": filters + tiles. Without controls
- *  (Pooja Queue → "By half-hour") the caller passes `day` and the plain list is shown.
- *  mine = the signed-in poojari's poojas only. */
+/** Half-hour slots (Pooja Queue → "By half-hour"): the caller passes `day` and the plain list is shown.
+ *  mine = the signed-in poojari's poojas only. (Bookings → "Slot-wise" uses SankalpamSheet since 2026-12-10.) */
 export function HourlySlotsView(props) {
-  return props.controls ? <HalfBoardView poojas={props.poojas} /> : <HalfListView {...props} />
+  return <HalfListView {...props} />
 }
 
 const keyOf = (start) => start || 'any'
-
-/** Which group a half-hour list is in, by the clock only: Open (now or later) or Over (its time
- *  has passed — folded away, still printable). */
-const stateOf = (b, day) => (b.start && halfIsOver(b.start, day) ? 'over' : 'open')
-const GROUPS = [   // [state, heading, heading colour, dot colour]
-  ['open', 'Open', 'text-amber-800', 'bg-amber-500'],
-  ['over', 'Over', 'text-gray-500', 'bg-gray-400'],
-]
-const dotOf = (st) => GROUPS.find(([g]) => g === st)[3]
-
-/** One half-hour in the left list. Line 1: its time (the same "7:30 PM – 8:00 PM" as the panel
- *  on the right) · devotees; line 2: the poojas on it. The selected row
- *  is the only one with a maroon bar and an arrow. */
-function HalfRow({ b, day, on, onPick }) {
-  const st = stateOf(b, day)
-  const now = st === 'open' && b.start && halfIsNow(b.start, day)
-  const names = b.slots.filter((s) => s.count > 0).map((s) => tr(s.pooja))
-  return (
-    <button type="button" onClick={onPick} aria-pressed={on} aria-current={on ? 'true' : undefined}
-      className={`w-full text-left flex items-center gap-2 pl-3 pr-2 py-2 border-l-[3px] transition-colors
-        focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-maroon-500
-        ${on ? 'border-l-maroon-700 bg-maroon-50' : 'border-l-transparent hover:bg-gray-50'}`}>
-      <span className={`w-2 h-2 rounded-full shrink-0 ${dotOf(st)}`} aria-hidden="true" />
-      <span className="min-w-0 flex-1">
-        <span className="flex items-baseline gap-2">
-          <span className={`text-[0.8125rem] font-semibold whitespace-nowrap ${on ? 'text-maroon-800' : 'text-gray-800'}`}>{halfLabel(b.start)}</span>
-          {now && <span className="text-[0.625rem] font-bold uppercase tracking-wide rounded px-1.5 py-px bg-amber-100 text-amber-800">{tr('Now')}</span>}
-          <span className="ml-auto text-[0.75rem] text-gray-600 whitespace-nowrap"><b className="tabular-nums text-gray-900">{b.total}</b> {devotees(b.total)}</span>
-        </span>
-        <span className="block truncate text-[0.75rem] text-gray-500">
-          {names.length ? names.join(', ') : tr('No devotees')}</span>
-      </span>
-      <ChevronRight size={15} className={`shrink-0 ${on ? 'text-maroon-700' : 'text-gray-300'}`} aria-hidden="true" />
-    </button>
-  )
-}
-
-/** Bookings → "Half-hour slots": a toolbar (date · pooja · free times · total), the day's busy
- *  half-hours grouped Open / Over (Over folded), and the chosen list beside them
- *  (on a phone: right under its row). Default: the current half-hour, else the next open one. */
-function HalfBoardView({ poojas }) {
-  const temple = useTemple()
-  const [f, setF] = useState({ day: todayIST(), pooja_id: '', all: false })
-  const [sel, setSel] = useState(null)          // null = automatic: the current / next list
-  const [showOver, setShowOver] = useState(false)
-  const day = f.day
-  const today = day === todayIST()
-  const { data, loading, err, setErr } = useHalves({ day, pooja_id: f.pooja_id, all: f.all })
-  const print = usePrint({ day, temple, setErr })
-  const rows = (data?.hours || []).filter((b) => b.total > 0 || (f.all && b.slots.length))
-  const byGroup = Object.fromEntries(GROUPS.map(([g]) => [g, rows.filter((b) => stateOf(b, day) === g)]))
-  const nowRow = byGroup.open.find((b) => b.start && halfIsNow(b.start, day))
-  const auto = nowRow || byGroup.open.find((b) => b.total > 0) || byGroup.open[0] || byGroup.over[byGroup.over.length - 1]
-  const chosen = rows.find((b) => keyOf(b.start) === sel) || auto || null
-  const setFilter = (x) => { setF({ ...f, ...x }); setSel(null) }
-  const detail = chosen && <HalfDetail b={chosen} day={day} onPrint={print} />
-  const overOpen = showOver || (chosen && stateOf(chosen, day) === 'over')
-  return (
-    <div className="space-y-3">
-      <div className="bg-white rounded-xl border border-gray-100 shadow-sm px-4 py-3 flex flex-wrap items-center gap-x-3 gap-y-2">
-        <div className="w-[9.5rem]"><DateField className="input !py-1.5" aria-label={tr('Date')} value={f.day}
-          onChange={(e) => setFilter({ day: e.target.value || todayIST() })} /></div>
-        <div className="w-[12rem]"><Select className="input !py-1.5" aria-label={tr('Pooja')} value={f.pooja_id} onChange={(e) => setFilter({ pooja_id: e.target.value })}>
-          <option value="">{tr('All poojas')}</option>{(poojas || []).map((p) => <option key={p.id} value={p.id}>{tr(p.name)}</option>)}</Select></div>
-        <label className="inline-flex items-center gap-2 text-[0.8125rem] text-gray-700 cursor-pointer" title={tr('Also list free slots of every pooja, with 0 devotees')}>
-          <Checkbox checked={f.all} onChange={() => setFilter({ all: !f.all })} /><T>Show free times</T></label>
-        {!today && <button type="button" onClick={() => setFilter({ day: todayIST() })} className="text-[0.8125rem] font-semibold text-maroon-700 hover:underline"><T>Today</T></button>}
-        <span className="sm:ml-auto text-[0.8125rem] text-gray-600"><b className="tabular-nums text-gray-900">{data?.total ?? 0}</b> {devotees(data?.total ?? 0)} · {fmtDate(day)}</span>
-      </div>
-      {err && <div className="text-[0.8125rem] text-red-700 bg-red-50 border border-red-100 rounded-lg px-4 py-2.5">{err}</div>}
-      {loading && !data && <div className="text-sm text-gray-500 px-1"><T>Loading...</T></div>}
-      {data && (!rows.length
-        ? <div className="bg-white rounded-xl border border-gray-100 px-4 py-8 text-center text-[0.8125rem] text-gray-500">{tr('No poojas due in this period.')}</div>
-        : <div className="grid gap-3 lg:grid-cols-[minmax(19rem,24rem)_1fr] items-start">
-          <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden divide-y divide-gray-100">
-            {GROUPS.filter(([g]) => byGroup[g].length).map(([g, label, tone]) => {
-              const folded = g === 'over' && !overOpen
-              const head = <>{tr(label)} <span className="font-semibold text-gray-400">({byGroup[g].length})</span></>
-              return (
-                <div key={g}>
-                  {g === 'over'
-                    ? <button type="button" onClick={() => setShowOver(!overOpen)} aria-expanded={!folded}
-                        className={`w-full flex items-center gap-1.5 px-3 py-2 text-[0.6875rem] font-bold uppercase tracking-wider ${tone} hover:bg-gray-50`}>
-                        {folded ? <ChevronRight size={12} /> : <ChevronDown size={12} />}{head}
-                        <span className="ml-auto normal-case tracking-normal font-semibold text-gray-500">{tr(folded ? 'Show' : 'Hide')}</span></button>
-                    : <div className={`px-3 pt-2.5 pb-1 text-[0.6875rem] font-bold uppercase tracking-wider ${tone}`}>{head}</div>}
-                  {!folded && byGroup[g].map((b) => {
-                    const on = chosen === b
-                    return (
-                      <div key={keyOf(b.start)}>
-                        <HalfRow b={b} day={day} on={on} onPick={() => setSel(keyOf(b.start))} />
-                        {on && <div className="lg:hidden px-2 pb-2">{detail}</div>}
-                      </div>)
-                  })}
-                </div>)
-            })}
-          </div>
-          <div className="hidden lg:block lg:sticky lg:top-20">{detail}</div>
-        </div>)}
-    </div>
-  )
-}
 
 /** "Now: 6:30 – 7:00 AM — Archana All day — 3 devotees" */
 export function NextSlotBanner({ block }) {

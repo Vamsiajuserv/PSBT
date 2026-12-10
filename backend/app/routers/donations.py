@@ -174,8 +174,7 @@ def _check_material_qty(db: Session, data: dict) -> None:
 
 
 def _check_expiry(db: Session, data: dict) -> None:
-    """A best-before date is kept only for consumables (quantity items) and cannot be
-    before the day the goods were given."""
+    """A best-before date is kept only for consumables (quantity items) and is today or later."""
     from ..models import DonationCategory
     if not data.get("expiry_date"):
         return
@@ -184,8 +183,9 @@ def _check_expiry(db: Session, data: dict) -> None:
     if not cat or cat.tracking != "Quantity":
         data["expiry_date"] = None
         return
-    if data["expiry_date"] < (data.get("donated_on") or ist_today()):
-        raise HTTPException(422, "The best-before date cannot be before the donation date.")
+    # Today or later (client, 2026-12-10) — goods already past it are not taken in as a donation
+    if data["expiry_date"] < ist_today():
+        raise HTTPException(422, "The best-before date cannot be before today.")
 
 
 def _check_category(db: Session, data: dict) -> None:

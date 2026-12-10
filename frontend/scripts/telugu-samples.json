@@ -570,5 +570,15 @@
  {
   "en": "Rejected the result of AUC-2026-0012 by Rao Garu: Winner was Ramesh",
   "te": "AUC-2026-0012 ఫలితం రావు గరు ద్వారా తిరస్కరించబడింది: విన్నర్ వాజ్ రమేష్"
+ },
+ {
+  "mode": "audit",
+  "en": "SLV-00001: change approved (asked by Store1) — on behalf of Rao Garu",
+  "te": "SLV-00001: మార్పు ఆమోదించబడింది (Store1 అడిగారు) — రావు గరు తరపున"
+ },
+ {
+  "mode": "audit",
+  "en": "SLV-00004: written off as damaged (asked by Store1) — on behalf of Rao Garu",
+  "te": "SLV-00004: దెబ్బతిన్నందున రద్దు చేయబడింది (అభ్యర్థించినవారు: Store1) — రావు గరు తరపున"
  }
 ]

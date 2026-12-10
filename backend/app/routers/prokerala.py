@@ -27,6 +27,7 @@ import threading
 
 from ..config import settings
 from ..security import require_admin
+from ..helpers import ist_now, ist_today
 
 logger = logging.getLogger(__name__)
 
@@ -341,7 +342,7 @@ def get_panchang(
         except ValueError:
             raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD")
     else:
-        dt = date.today()
+        dt = ist_today()
 
     # Get data from API
     result = _get_panchang(dt)
@@ -371,7 +372,7 @@ def get_calendar(
             detail="Prokerala API not configured. Set PROKERALA_CLIENT_ID and PROKERALA_CLIENT_SECRET."
         )
 
-    now = datetime.now()
+    now = ist_now()
     year = year or now.year
     month = month or now.month
 
@@ -433,7 +434,7 @@ def get_today():
             detail="Prokerala API not configured. Set PROKERALA_CLIENT_ID and PROKERALA_CLIENT_SECRET."
         )
 
-    now = datetime.now()
+    now = ist_now()
     today = now.date()
 
     day_data = _get_panchang(today)

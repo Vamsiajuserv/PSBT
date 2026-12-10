@@ -19,6 +19,7 @@ from app.models import (Base, Donation, DonationCategory, HundiCollection, Hundi
                         StoreLocation)
 from app.routers import stores as r
 from app.routers import donations as dn
+from tests.committee_fixture import approver
 from app.security import WRITE_MATRIX, MODULES
 
 
@@ -33,7 +34,10 @@ def approve_write_off(db, req, item_id, user=None):
     from app.models import MissingCase
     from app.routers import stores_issue
     case = db.query(MissingCase).filter(MissingCase.stock_item_id == item_id, MissingCase.status == "Write-off requested").one()
-    return stores_issue.approve_lost(case.id, req, db, user or _NS(username="committee9", name="Committee9", role="Committee"))
+    # 2026-12-10: the member chosen on the request approves it — this login is that member
+    user = user or _NS(username="committee9", name="Committee9", role="Committee")
+    user.committee_member_id = case.committee_member_id
+    return stores_issue.approve_lost(case.id, req, db, user)
 
 class Stores(unittest.TestCase):
     def setUp(self):
@@ -176,7 +180,7 @@ class Stores(unittest.TestCase):
         # Manual entries: Stores Officer / Administrator since 2026-11-16 (Counter Staff no longer)
         self.officer = SimpleNamespace(username="store1", name="Store1", role="Stores Officer", modules="Stores")
         body = r.ManualIn(category_id=1, quantity=2, source="Old stock in store", location_id=1,
-                          reason="Found in October audit")
+                          reason="Found in October audit", committee_member_id=approver(self.db, self.committee))
         m = r.create_manual(body, self.req, self.db, self.officer)
         self.assertEqual(m["status"], "Pending Verification")
         self.assertIn("only after a committee", self.status(409, lambda: self.tag("Manual", m["id"], [{"location_id": 1}])))
@@ -202,7 +206,8 @@ class Stores(unittest.TestCase):
 
     def test_manual_reject(self):
         m = r.create_manual(r.ManualIn(category_id=1, quantity=1, source="Other", location_id=1,
-                                       reason="Gift from another temple"), self.req, self.db, self.counter)
+                                       reason="Gift from another temple", committee_member_id=approver(self.db, self.committee)),
+                            self.req, self.db, self.counter)
         m = r.reject_manual(m["id"], r.ReasonIn(reason="No such item in store"), self.req, self.db, self.committee)
         self.assertEqual((m["status"], m["rejection_reason"]), ("Rejected", "No such item in store"))
         self.status(409, lambda: self.tag("Manual", m["id"], [{"location_id": 1}]))
@@ -215,7 +220,7 @@ class Stores(unittest.TestCase):
         self.assertEqual(moved["location"], "Locker 1")
         with self.assertRaises(ValidationError):
             r.ReasonIn(reason="bad")
-        out = r.write_off(b["id"], r.ReasonIn(reason="Torn by rats"), self.req, self.db, self.admin)
+        out = r.write_off(b["id"], r.WriteOffIn(reason="Torn by rats", committee_member_id=approver(self.db)), self.req, self.db, self.admin)
         self.assertEqual(out["status"], r.WRITEOFF_REQ)                          # a request — not written off yet
         self.status(409, lambda: r.move_item(b["id"], r.MoveIn(location_id=2), self.req, self.db, self.counter))
         approve_write_off(self.db, self.req, b["id"])
@@ -254,24 +259,38 @@ class Stores(unittest.TestCase):
         self.assertIn("out on issue", self.status(409, lambda: r.update_location(
             1, r.LocationIn(name="Rack 2A", active=False), self.req, self.db, self.admin)))
 
-    def test_only_the_administrator_makes_a_location_active_or_inactive(self):
-        """Client, 2026-11-27: the Stores Officer adds and renames locations; Active / Inactive is the Administrator's."""
+    def test_only_the_administrator_adds_or_edits_locations(self):
+        """Client, 2026-12-10 (was 2026-11-27: the officer added and renamed, only Active / Inactive was the
+        Administrator's): the Stores Officer only views Store Locations; the Administrator adds and edits."""
+        from app.models import StoreLocation
         officer = login("store1", "Stores Officer")
-        loc = r.create_location(r.LocationIn(name="Back Room", loc_type="General"), self.req, self.db, officer)
-        self.assertIn("Only the Administrator", self.status(403, lambda: r.create_location(
-            r.LocationIn(name="Old Shed", active=False), self.req, self.db, officer)))
-        out = r.update_location(loc["id"], r.LocationIn(name="Back Room 1", custodian="Store1"), self.req, self.db, officer)
-        self.assertEqual((out["name"], out["active"]), ("Back Room 1", True))               # renamed, still active
-        self.assertIn("Only the Administrator", self.status(403, lambda: r.update_location(
-            loc["id"], r.LocationIn(name="Back Room 1", active=False), self.req, self.db, officer)))
-        self.assertFalse(r.update_location(loc["id"], r.LocationIn(name="Back Room 1", active=False),
+        # the officer may not add — active or not — and nothing is saved
+        for active in (True, False):
+            self.assertIn("Only the Administrator", self.status(403, lambda: r.create_location(
+                r.LocationIn(name="Back Room", loc_type="General", active=active), self.req, self.db, officer)))
+        self.assertEqual(self.db.query(StoreLocation).filter_by(name="Back Room").count(), 0)
+        # the Administrator adds, renames, sets the custodian, switches it off and on again
+        loc = r.create_location(r.LocationIn(name="Back Room", loc_type="General"), self.req, self.db, self.admin)
+        out = r.update_location(loc["id"], r.LocationIn(name="Back Room 1", custodian="Store1"), self.req, self.db, self.admin)
+        self.assertEqual((out["name"], out["custodian"], out["active"]), ("Back Room 1", "Store1", True))
+        self.assertFalse(r.update_location(loc["id"], r.LocationIn(name="Back Room 1", custodian="Store1", active=False),
                                            self.req, self.db, self.admin)["active"])
-        # an inactive location: the officer may still fix its name, but not switch it back on
-        r.update_location(loc["id"], r.LocationIn(name="Back Room (closed)", active=False), self.req, self.db, officer)
-        self.status(403, lambda: r.update_location(loc["id"], r.LocationIn(name="Back Room (closed)", active=True),
-                                                   self.req, self.db, officer))
-        self.assertTrue(r.update_location(loc["id"], r.LocationIn(name="Back Room", active=True),
+        self.assertTrue(r.update_location(loc["id"], r.LocationIn(name="Back Room 1", custodian="Store1", active=True),
                                           self.req, self.db, self.admin)["active"])
+        # the officer may not rename, change the custodian or switch it on / off — and nothing changes
+        for body in (r.LocationIn(name="Back Room 2"), r.LocationIn(name="Back Room 1", custodian="Other"),
+                     r.LocationIn(name="Back Room 1", active=False)):
+            self.assertIn("Only the Administrator", self.status(403, lambda: r.update_location(
+                loc["id"], body, self.req, self.db, officer)))
+        self.db.expire_all()
+        row = self.db.get(StoreLocation, loc["id"])
+        self.assertEqual((row.name, row.custodian, row.active), ("Back Room 1", "Store1", True))
+        # an unknown location: the officer is refused before anything else (403, not 404)
+        self.status(403, lambda: r.update_location(9999, r.LocationIn(name="X"), self.req, self.db, officer))
+        self.status(404, lambda: r.update_location(9999, r.LocationIn(name="X"), self.req, self.db, self.admin))
+        # …but the officer still sees the list
+        names = [l["name"] for l in r.list_locations(self.db, officer)["items"]]
+        self.assertIn("Back Room 1", names)
 
 
 if __name__ == "__main__":

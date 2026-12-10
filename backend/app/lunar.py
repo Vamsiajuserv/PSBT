@@ -46,6 +46,12 @@ except ImportError:
 # is computed for Tirumala (shared with the almanac engine). Shirdi was used before
 # and put Pournami a day early whenever the tithi ended just after Tirumala's sunrise.
 from .almanac import TTD_TIRUMALA
+
+
+def _today():
+    """The temple's day (IST), whatever timezone the server runs in."""
+    from .helpers import ist_today
+    return ist_today()
 TEMPLE_LAT = TTD_TIRUMALA.lat
 TEMPLE_LON = TTD_TIRUMALA.lon
 TEMPLE_ALT = 0        # sea-level horizon, as the almanac engine uses
@@ -262,7 +268,7 @@ def next_purnima(from_date: date = None) -> Optional[date]:
         return None
 
     if from_date is None:
-        from_date = date.today()
+        from_date = _today()
 
     # Search up to 35 days
     current = from_date
@@ -288,7 +294,7 @@ def next_amavasya(from_date: date = None) -> Optional[date]:
         return None
 
     if from_date is None:
-        from_date = date.today()
+        from_date = _today()
 
     # Search up to 35 days
     current = from_date
@@ -315,7 +321,7 @@ def get_upcoming_purnimas(from_date: date = None, count: int = 12) -> List[Dict]
         return []
 
     if from_date is None:
-        from_date = date.today()
+        from_date = _today()
 
     if count > 24:
         count = 24
@@ -329,7 +335,7 @@ def get_upcoming_purnimas(from_date: date = None, count: int = 12) -> List[Dict]
             break
 
         name = get_pournami_name(purnima_date)
-        days_away = (purnima_date - date.today()).days
+        days_away = (purnima_date - _today()).days
 
         results.append({
             "date": str(purnima_date),
@@ -357,7 +363,7 @@ def get_upcoming_amavasyas(from_date: date = None, count: int = 12) -> List[Dict
         return []
 
     if from_date is None:
-        from_date = date.today()
+        from_date = _today()
 
     if count > 24:
         count = 24
@@ -370,7 +376,7 @@ def get_upcoming_amavasyas(from_date: date = None, count: int = 12) -> List[Dict
         if not amavasya_date:
             break
 
-        days_away = (amavasya_date - date.today()).days
+        days_away = (amavasya_date - _today()).days
 
         results.append({
             "date": str(amavasya_date),
@@ -410,7 +416,7 @@ def next_tithi(tithi_type: str, from_date: date = None) -> Optional[Dict]:
         return None
 
     if from_date is None:
-        from_date = date.today()
+        from_date = _today()
 
     if tithi_type == "Pournami":
         tithi_date = next_purnima(from_date)

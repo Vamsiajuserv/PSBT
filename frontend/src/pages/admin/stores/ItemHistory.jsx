@@ -9,6 +9,7 @@ import { toast } from '../../../components/common/Dialog.jsx'
 import { useAuth } from '../../../auth/AuthContext.jsx'
 import { STATUS_TONE, staffName, storeDetail, canManageStores, sourceRef, DeityBadge, BundleBadge } from './shared.jsx'
 import { canAccessKey } from '../../../auth/access.js'
+import CommitteeMemberSelect from '../../../components/admin/CommitteeMemberSelect.jsx'
 
 export default function ItemHistory() {
   // :tag, plus anything after a raw "/" (an old link to PAN-00051/2 that was not encoded)
@@ -118,10 +119,13 @@ function CorrectDialog({ item, form, setForm, onDone }) {
     || (weight && Number(form.weight_g) !== Number(item.weight_g))
   const deityChanged = !!form.deity_used !== !!item.deity_used
   const busy = useRef(false)                    // one click saves once
+  // a lower gold / silver weight waits for ONE committee member, chosen here (2026-12-10)
+  const lower = weight && Number(form.weight_g) > 0 && Number(form.weight_g) < Number(item.weight_g)
   // every field checked here first (form rules, 2026-12-09); the server refuses the same
   const why = !detailsChanged && !deityChanged ? tr('Nothing was changed.')
     : weight && !(Number(form.weight_g) > 0) ? tr('Enter the weight (g).')
-    : form.reason.trim().length < 5 ? tr('Enter the reason for the correction (at least 5 characters).') : ''
+    : form.reason.trim().length < 5 ? tr('Enter the reason for the correction (at least 5 characters).')
+    : lower && !form.committee_member_id ? tr('Choose the committee member who will approve the lower weight.') : ''
   async function submit(e) {
     e.preventDefault()
     if (why || busy.current) return
@@ -133,6 +137,7 @@ function CorrectDialog({ item, form, setForm, onDone }) {
           description: form.description, details: form.details,
           weight_g: weight ? Number(form.weight_g) : null,      // the value comes from the receipt — not corrected here
           reason: form.reason.trim(),
+          committee_member_id: lower ? Number(form.committee_member_id) : null,
         })
       }
       if (deityChanged) {
@@ -156,6 +161,7 @@ function CorrectDialog({ item, form, setForm, onDone }) {
           {/* gold / silver: weight only, no purity (client, 2026-11-20) */}
           {weight && <div><label className="label"><T>Weight g *</T></label><NumberField required min="0.001" step="0.001" value={form.weight_g} onChange={(e) => set({ weight_g: e.target.value })} /></div>}
           {weight && <div className="text-[0.75rem] text-amber-800 bg-amber-50 rounded-lg px-3 py-2"><T>Gold / silver: a lower weight goes to a committee member for approval; it changes only after that.</T></div>}
+          {lower && <CommitteeMemberSelect value={form.committee_member_id || ''} onChange={(v) => set({ committee_member_id: v })} />}
           <div className="text-[0.75rem] text-gray-500">{tr('Value')}: <b>{item.est_value != null ? inr(item.est_value) : '—'}</b> — {tr('comes from the receipt; it is not changed here.')}</div>
           <div className="rounded-lg border border-amber-200 bg-amber-50/60 px-3 py-2.5 space-y-2">
             <label className="flex items-center gap-2 text-[0.8125rem] font-semibold text-amber-900">

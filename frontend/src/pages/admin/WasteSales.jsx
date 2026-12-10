@@ -1,5 +1,4 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react'
-import { useLocation, useNavigationType } from 'react-router-dom'
 import {
   Plus, X, Eye, Printer, Search, Minus, Check, User, RotateCcw,
   IndianRupee, CalendarDays, ShoppingCart, FileText, Calculator,
@@ -10,24 +9,29 @@ import { useFilterableSortableTable, SortFilterPanel, SortableFilterableTh, filt
 import { PageTitle, StatTile, KpiGrid, Pager, inr, num, fmtDate, FilterPanel } from '../../components/admin/ui.jsx'
 import { Receipt, amountInWords } from '../../components/common/Receipt.jsx'
 import { te } from '../../lib/telugu.js'
-import { WasteAPI, VendorsAPI, CommitteeAPI, DevoteesAPI, WasteMaterialsAPI, getErrorMessage } from '../../api/client.js'
+import { WasteAPI, VendorsAPI, CommitteeAPI, DevoteesAPI, WasteMaterialsAPI, SettingsAPI, getErrorMessage } from '../../api/client.js'
+import { addDaysISO } from '../../lib/planTerms.js'
 import { useAuth } from '../../auth/AuthContext.jsx'
 import { TableStates } from '../../components/common/states.jsx'
 import ExportButtons from '../../components/common/ExportButtons.jsx'
 import { colFilters } from '../../lib/exportGuard.js'
 import { monthStartISO, todayISO as periodToday } from '../../lib/period.js'
+import { nowLocalIST, todayIST } from '../../lib/slots.js'
 import ResetButton from '../../components/common/ResetButton.jsx'
+import CommitteeMemberSelect, { ApproverNote, canApprove } from '../../components/admin/CommitteeMemberSelect.jsx'
 import usePickList from '../../hooks/usePickList.js'
 import { Select, DateField, DateTimeField, NumberField, CountryCodeSelect, getCountryDigits, Combobox } from '../../components/common/Field.jsx'
 import { T, tr, trLocal, clock12, personName, useLang, getLang, staffName } from '../../i18n/LanguageContext.jsx'
 import { sanitizeName, sanitizePhone, validateName, validatePhone } from '../../lib/validation.js'
 import { PrintMobileToggle, usePrintMobile } from '../../components/admin/PrintMobile.jsx'
 import { useFilterParams } from '../../hooks/useUrlState.js'
+import { useFocusRow } from '../../hooks/useFocusRow.js'
 
 // Fallback only — the material list comes from the Waste Material Master.
 const DEFAULT_MATERIALS = ['Coconut Shells', 'Flowers', 'Banana Leaves', 'Cardboard', 'Plastic', 'Waste Oil', 'Metal Scrap', 'Old Cloth', 'Waste Papers']
 const UNITS = ['Kilogram (kg)', 'Tonne', 'Piece', 'Bundle']
-const nowLocal = () => { const d = new Date(); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}` }
+// The temple's clock (IST), whatever time zone the browser is set to (2026-12-10)
+const nowLocal = () => nowLocalIST()
 // Parse datetime as UTC (server returns naive ISO without 'Z')
 const parseUTC = (s) => (s && String(s).includes('T')) ? new Date(String(s) + (String(s).endsWith('Z') ? '' : 'Z')) : null
 // paid_at is the IST clock time typed in the form, so show it as-is; only the
@@ -46,9 +50,10 @@ const money2 = (n) => Number(n || 0).toLocaleString('en-IN', { minimumFractionDi
 // Amount in words, in the screen's language (shared with the receipt's amount box).
 const toWords = (n) => amountInWords(n, getLang() === 'te')
 
-const emptyForm = (mat) => ({ vendor_id: '', vendor_name: '', devotee_id: null, buyer_name: '', mobile: '', material: mat?.name || DEFAULT_MATERIALS[0], materialCustom: false, unit: mat?.unit || 'Kilogram (kg)', quantity: 1, rate: mat?.default_rate ? String(mat.default_rate) : '', mode: 'Cash', txn_ref: '', paid_at: nowLocal(), verified_by: '' })
+const emptyForm = (mat) => ({ vendor_id: '', vendor_name: '', devotee_id: null, buyer_name: '', mobile: '', material: mat?.name || DEFAULT_MATERIALS[0], materialCustom: false, unit: mat?.unit || 'Kilogram (kg)', quantity: 1, rate: mat?.default_rate ? String(mat.default_rate) : '', mode: 'Cash', txn_ref: '', paid_at: nowLocal(), committee_member_id: '' })
 
 export default function WasteSales() {
+  useFocusRow()                    // an alert's ?focus=<sale code> highlights its row (2026-12-10)
   const [showMobile] = usePrintMobile()   // "Show mobile number on print" — remembered on this computer
   const { lang } = useLang()
   const { user } = useAuth()
@@ -65,11 +70,16 @@ export default function WasteSales() {
   const [total, setTotal] = useState(0)
   const [stats, setStats] = useState(null)
   const [drawer, setDrawer] = useState(null)
+  // The Administrator's back-date limit — the donations setting (client, 2026-12-10)
+  const [backdays, setBackdays] = useState(7)
+  useEffect(() => {
+    if (!isAdmin) return
+    SettingsAPI.config().then((c) => { if (Number.isInteger(c?.donation_backdate_days)) setBackdays(c.donation_backdate_days) }).catch(() => {})
+  }, [isAdmin])
   const [printDoc, setPrintDoc] = useState(null)
   const [fieldErrors, setFieldErrors] = useState({})
   const [vendors, setVendors] = useState([])
   const [materials, setMaterials] = useState([])   // Waste Material Master (active + inactive)
-  const [committee, setCommittee] = useState([])
   const [verifyModal, setVerifyModal] = useState(null)
   const [rejectModal, setRejectModal] = useState(null)
   const [rejectReason, setRejectReason] = useState('')
@@ -89,10 +99,11 @@ export default function WasteSales() {
   // filters - persisted in URL for state preservation across navigation
   const {
     q, setQ, material, setMaterial, mode, setMode, verification,
-    start, setStart, end, setEnd, page, setPage, setFilters,
+    start, setStart, end, setEnd, page, setPage, setFilters, applied: A, appliedKey, apply,
   } = useFilterParams({
     q: '', material: '', mode: '', verification: '', start: monthStartISO(), end: periodToday(), page: 1,   // opens on this month (2026-11-26)
-  }, { blankable: ['start', 'end'] })
+  }, { blankable: ['start', 'end'], draft: ['q', 'material', 'mode', 'start', 'end'] })
+  // The fields are a draft until Apply; the list and Download use only the APPLIED filters (A) (2026-12-10)
 
   // Sortable table columns with filtering support
   const sortColumns = [
@@ -153,8 +164,8 @@ export default function WasteSales() {
     if (sale.status === 'Void') return false
     if (sale.verification_status === 'Verified') return false
     if (sale.verification_status === 'Rejected') return false   // decided — re-rejecting re-alerted (2026-12-08)
-    if (sale.created_by?.toLowerCase() === user?.username?.toLowerCase()) return false
-    return true
+    // only the member chosen on the sale (or the Administrator, on their behalf) — 2026-12-10
+    return canApprove(user, sale, sale.created_by)
   }
   const {
     filteredSortedRows,
@@ -186,33 +197,11 @@ export default function WasteSales() {
   }, [sorts, filters]) // eslint-disable-line react-hooks/exhaustive-deps
   const displayRows = filteredSortedRows
 
-  // Fetch ALL filtered records for export when date filter is applied
-  const fetchAllFiltered = useCallback(async () => {
-    if (!start && !end) {
-      setAllFilteredData([])
-      return
-    }
-    setLoadingExport(true)
-    try {
-      const d = await WasteAPI.sales({ q, material, mode, start, end, page: 1, size: 10000, col_filters: filtersToParam(filters) })
-      const items = d.items || []
-      // Sort by date ascending (oldest first)
-      items.sort((a, b) => (a.paid_at || '').localeCompare(b.paid_at || ''))
-      setAllFilteredData(items)
-    } catch (err) {
-      toast(tr('Failed to fetch all records'), 'error')
-      setAllFilteredData([])
-    } finally {
-      setLoadingExport(false)
-    }
-  }, [q, material, mode, start, end])
-
-  // Fetch all data for export ONLY when Apply button is clicked (reloadTrigger changes)
-  // User must click Apply to filter - no auto-fetch on date change
+  // Fetch all data for export when the filters are applied (Apply / Clear / a link) or a column filter changes
   useEffect(() => {
-    if (start || end) {
+    if (A.start || A.end) {
       setLoadingExport(true)
-      WasteAPI.sales({ q, material, mode, start, end, page: 1, size: 10000, col_filters: filtersToParam(filters) })
+      WasteAPI.sales({ q: A.q, material: A.material, mode: A.mode, start: A.start, end: A.end, page: 1, size: 10000, col_filters: filtersToParam(filters) })
         .then((d) => {
           const items = d.items || []
           items.sort((a, b) => (a.sale_date || '').localeCompare(b.sale_date || ''))
@@ -226,13 +215,13 @@ export default function WasteSales() {
     } else {
       setAllFilteredData([])
     }
-  }, [reloadTrigger]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [appliedKey, reloadTrigger]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const load = useCallback(async () => {
     setLoading(true); setLoadErr('')
     try {
       const [d, s] = await Promise.all([
-        WasteAPI.sales({ q, material, mode, start, end, page, size: SIZE, sort_by: sorts[0]?.key || 'paid_at', sort_dir: sorts[0]?.direction || 'desc', col_filters: filtersToParam(filters) }),
+        WasteAPI.sales({ q: A.q, material: A.material, mode: A.mode, start: A.start, end: A.end, page, size: SIZE, sort_by: sorts[0]?.key || 'paid_at', sort_dir: sorts[0]?.direction || 'desc', col_filters: filtersToParam(filters) }),
         WasteAPI.stats().catch(() => null),
       ])
       setRows(d.items); setTotal(d.total); if (s) setStats(s)
@@ -242,18 +231,10 @@ export default function WasteSales() {
     } finally {
       setLoading(false)
     }
-  }, [q, material, mode, start, end, page, sorts, filters])
-  // Load on initial mount, page changes, or reload trigger
-  useEffect(() => { load() }, [page, reloadTrigger, listTrigger]) // eslint-disable-line react-hooks/exhaustive-deps
-  // A link opened while already here (an alert, the sidebar) loads its filters at once; the
-  // filter fields themselves only replace the URL and still wait for Apply (2026-12-08)
-  const location = useLocation()
-  const navType = useNavigationType()
-  const firstNav = useRef(true)
-  useEffect(() => {
-    if (firstNav.current) { firstNav.current = false; return }
-    if (navType === 'PUSH') setReloadTrigger((t) => t + 1)
-  }, [location.key]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [A.q, A.material, A.mode, A.start, A.end, page, sorts, filters])
+  // Load on initial mount, page changes, applied filters, or reload trigger. A link opened while
+  // already here (an alert, the sidebar) changes appliedKey too, so it loads at once (useFilterParams).
+  useEffect(() => { load() }, [page, appliedKey, reloadTrigger, listTrigger]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     VendorsAPI.list()
@@ -262,9 +243,7 @@ export default function WasteSales() {
     WasteMaterialsAPI.list()
       .then((r) => { const arr = Array.isArray(r) ? r : (r.items || []); setMaterials(arr) })
       .catch(() => toast(tr('Failed to load other materials'), 'error'))
-    CommitteeAPI.list()
-      .then((r) => { const arr = Array.isArray(r) ? r : (r.items || []); setCommittee(arr.filter((c) => c.active)) })
-      .catch(() => toast(tr('Failed to load committee members'), 'error'))
+    // committee members for "Committee member to approve" come from <CommitteeMemberSelect> (2026-12-10)
   }, [])
 
   // Devotee search for registered devotees who can also buy waste materials (Item 33)
@@ -291,8 +270,6 @@ export default function WasteSales() {
 
   const setM = (patch) => setDrawer((d) => ({ ...d, ...patch }))
   const amount = drawer ? (Number(drawer.quantity) || 0) * (Number(drawer.rate) || 0) : 0
-  // DEF-009: Use language-aware names for committee members
-  const committeeNames = committee.map((c) => personName(c, lang))
   const selectedVendor = drawer && drawer.vendor_id ? vendors.find((v) => String(v.id) === String(drawer.vendor_id)) : null
   // Active master materials feed the sale form; the filter lists every master
   // material (incl. inactive) so older sales can still be filtered.
@@ -346,14 +323,18 @@ export default function WasteSales() {
     }
     setFieldErrors({})
     // Every field is checked before sending; the message shows above the buttons (FORM-RULES 2026-12-09)
-    const nowLocal = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)
     const err = !(m.buyer_name || m.vendor_name || '').trim() ? tr("Enter the buyer's name.")
       : !(m.material || '').trim() ? tr('Material type is required')
       : !(Number(m.quantity) > 0) ? tr('Quantity must be greater than zero.')
       : !(Number(m.rate) > 0) ? tr('Rate must be greater than zero.')
       // One UTR rule on every bill (2026-11-15)
       : m.mode === 'UPI/QR Code' && !/^[A-Za-z0-9]{6,40}$/.test((m.txn_ref || '').trim()) ? tr('The UTR must be 6–40 letters and digits.')
-      : isAdmin && m.paid_at && String(m.paid_at).slice(0, 10) > nowLocal.slice(0, 10) ? tr('The date cannot be in the future.')
+      : isAdmin && m.paid_at && String(m.paid_at).slice(0, 10) > nowLocal().slice(0, 10) ? tr('The date cannot be in the future.')
+      // Today: the time cannot be later than now either (2026-12-10)
+      : isAdmin && m.paid_at && String(m.paid_at).slice(0, 16) > nowLocal() ? tr('The payment time cannot be later than now.')
+      // Same back-date limit as donations (client, 2026-12-10)
+      : isAdmin && m.paid_at && String(m.paid_at).slice(0, 10) < addDaysISO(todayIST(), -backdays) ? tr('Administrator: up to {n} days back (Settings › Donations & Payments).').replace('{n}', backdays)
+      : !m.committee_member_id ? tr('Choose the committee member who will verify this sale.')
       : ''
     if (err) { setFormErr(err); return }
 
@@ -368,7 +349,7 @@ export default function WasteSales() {
         weight_kg: Number(m.quantity), rate: Number(m.rate), amount,
         mode: m.mode, txn_ref: m.mode === 'UPI/QR Code' ? (m.txn_ref.trim() || null) : null,
         paid_at: isAdmin ? (m.paid_at || null) : null,   // Counter Staff: the sale is recorded as paid now
-        verified_by: m.verified_by || null,
+        committee_member_id: Number(m.committee_member_id),
       })
       // The bill is printed only after the Committee verifies the sale (client, 2026-11-27)
       setDrawer(null); setDevQ(''); load()
@@ -384,7 +365,7 @@ export default function WasteSales() {
   // Hide money columns for non-finance roles
   const EXPORT_COLS = canSeeAmounts ? ALL_EXPORT_COLS : ALL_EXPORT_COLS.filter(c => c.type !== 'money')
   // Use allFilteredData when date filter applied (ALL records), otherwise use current page
-  const dataForExport = (start || end) ? allFilteredData : displayRows
+  const dataForExport = (A.start || A.end) ? allFilteredData : displayRows
   const labelled = dataForExport.map(r => ({ ...r, mode: r.mode === 'UPI/QR Code' ? 'Online' : r.mode }))
   const exportRows = canSeeAmounts ? labelled : labelled.map(r => ({ ...r, rate: null, amount: null }))
   const exportTotal = canSeeAmounts ? { code: 'Total', amount: dataForExport
@@ -393,9 +374,9 @@ export default function WasteSales() {
     .reduce((s, r) => s + Number(r.amount || 0), 0) } : null
   return (
     <div>
-      <PageTitle title={tr("Other Sales")} subtitle={tr("Record other material sales, accept payments and generate receipt.")}
+      <PageTitle title={tr("Other Sales")} subtitle={tr("Record other material sales and print receipts.")}
         actions={<span className="inline-flex items-center gap-2"><ExportButtons title={tr("Other Material Sales Register")} columns={EXPORT_COLS} rows={exportRows} total={exportTotal}
-          screen="Other Material Sales Register" start={start} end={end} available={total} filters={[['Search', q], ['Material', material], ['Payment mode', mode], ...colFilters(filters, sortColumns)]} />{canWrite ? <button onClick={openNewSale} className="btn-maroon !py-2.5"><Plus size={16} />{' '}<T>Record Other Material Sale</T></button> : <span className="px-2.5 py-1 rounded-full text-[0.6875rem] font-semibold bg-blue-50 text-blue-700"><T>View only</T></span>}</span>} />
+          screen="Other Material Sales Register" start={A.start} end={A.end} available={total} filters={[['Search', A.q], ['Material', A.material], ['Payment mode', A.mode], ...colFilters(filters, sortColumns)]} />{canWrite ? <button onClick={openNewSale} className="btn-maroon !py-2.5"><Plus size={16} />{' '}<T>Record Other Material Sale</T></button> : <span className="px-2.5 py-1 rounded-full text-[0.6875rem] font-semibold bg-blue-50 text-blue-700"><T>View only</T></span>}</span>} />
 
       {user?.role !== 'Counter Staff' && (
         <KpiGrid>
@@ -431,8 +412,8 @@ export default function WasteSales() {
             <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Payment Mode</T></label>
             <Select value={mode} onChange={(e) => setMode(e.target.value)} className="input"><option value="">{tr("All")}</option><option value="Cash">{tr("Cash")}</option><option value="UPI/QR Code">{tr("Online")}</option></Select>
           </div>
-          <button onClick={() => { setPage(1); setReloadTrigger(t => t + 1) }} className="btn-maroon !py-2.5 shrink-0"><Search size={14} />{' '}<T>Apply</T></button>
-          <button onClick={() => { setFilters({ q: '', material: '', mode: '', start: '', end: '', page: 1 }); setReloadTrigger(t => t + 1) }} className="btn-outline !py-2.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>
+          <button onClick={() => apply({ page: 1 })} className="btn-maroon !py-2.5 shrink-0"><Search size={14} />{' '}<T>Apply</T></button>
+          <button onClick={() => setFilters({ q: '', material: '', mode: '', start: '', end: '', page: 1 })} className="btn-outline !py-2.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>
         </div>
         </FilterPanel>
 
@@ -473,13 +454,14 @@ export default function WasteSales() {
             </tr></thead>
             <tbody className="divide-y divide-gray-100">
               {displayRows.map((s) => (
-                <tr key={s.id} className={`hover:bg-gray-50/60 ${s.status === 'Void' ? 'opacity-50' : ''}`}>
+                <tr key={s.id} data-focus-id={s.code} className={`hover:bg-gray-50/60 ${s.status === 'Void' ? 'opacity-50' : ''}`}>
                   <td className="px-4 py-3 whitespace-nowrap"><div className="font-mono text-[0.75rem] text-gray-500">{s.code}</div>
                     <div className="text-gray-700 text-[0.8125rem]">{fmtDate(s.paid_at || s.created_at)} <span className="text-[0.6875rem] text-gray-400">{fmtTime(s.paid_at, s.created_at)}</span></div></td>
                   <td className="px-4 py-3"><div className="font-semibold text-gray-800">{buyerLabel(s.buyer_name)}</div><div className="text-[0.6875rem] text-gray-400">{s.mobile || ''}</div></td>
                   <td className="px-4 py-3 text-gray-700">{matLabel(s.material)}<div className="text-[0.75rem] text-gray-500">{money2(s.weight_kg)} {tr(unitShort(s.unit))}</div></td>
                   <td className="px-4 py-3 font-semibold text-gray-800 whitespace-nowrap">{canSeeAmounts ? `₹${money2(s.amount)}` : '—'}<div className="text-[0.75rem] font-normal text-gray-500">{modeLabel(s.mode)}</div></td>
-                  <td className="px-4 py-3">{s.status === 'Void' ? <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.6875rem] font-semibold bg-gray-100 text-gray-500"><Ban size={12} /> {tr('Voided')}</span> : statusBadge(s.verification_status)}</td>
+                  <td className="px-4 py-3">{s.status === 'Void' ? <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.6875rem] font-semibold bg-gray-100 text-gray-500"><Ban size={12} /> {tr('Voided')}</span> : statusBadge(s.verification_status)}
+                    {s.status !== 'Void' && (s.verification_status || 'Pending') === 'Pending' && <ApproverNote row={s} className="mt-1" />}</td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-1.5 text-gray-800">
                       {/* One button — both opened the same bill: Print Bill once verified, else View (2026-12-08) */}
@@ -648,16 +630,12 @@ export default function WasteSales() {
                 )}
                 {isAdmin
                   ? <div className="mb-4"><label className="label"><T>Sale / Payment Date & Time *</T></label>
-                      <DateTimeField required value={drawer.paid_at} onChange={(e) => setM({ paid_at: e.target.value })} /></div>
+                      <DateTimeField required min={addDaysISO(todayIST(), -backdays)} max={todayIST()} value={drawer.paid_at} onChange={(e) => setM({ paid_at: e.target.value })} />
+                      <div className="text-[0.6875rem] text-gray-500 mt-1">{tr('Administrator: up to {n} days back (Settings › Donations & Payments).').replace('{n}', backdays)}</div></div>
                   : <div className="mb-4 text-[0.75rem] text-gray-500"><T>Recorded as paid now.</T></div>}
-                <div className="mb-4"><label className="label"><T>Verified By</T></label>
-                  <Combobox
-                    value={drawer.verified_by || ''}
-                    onChange={(e) => setM({ verified_by: e.target.value })}
-                    options={committeeNames}
-                    placeholder={tr("Select or type name")}
-                    className="input"
-                  /></div>
+                {/* ONE committee member, from the master, verifies it — only they (or the Administrator) can (2026-12-10) */}
+                <CommitteeMemberSelect className="mb-4" label="Committee member to approve *" value={drawer.committee_member_id}
+                  onChange={(v) => setM({ committee_member_id: v })} />
                 <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl px-4 py-3.5 flex items-center gap-3">
                   <div className="w-9 h-9 rounded-full bg-emerald-100 text-emerald-700 grid place-items-center shrink-0"><IndianRupee size={17} /></div>
                   <div className="flex-1">
@@ -736,6 +714,8 @@ export default function WasteSales() {
                 <div className="flex justify-between"><span className="text-gray-500"><T>Amount</T>:</span><span className="font-semibold text-gray-800">₹{money2(verifyModal.amount)} ({tr(verifyModal.mode)})</span></div>
                 <div className="flex justify-between"><span className="text-gray-500"><T>Recorded by</T>:</span><span className="text-gray-700">{staffName(verifyModal.created_by) || '—'}</span></div>
               </div>
+              {isAdmin && verifyModal.committee_member_id && String(user?.committee_member_id) !== String(verifyModal.committee_member_id) && (
+                <p className="text-[0.8125rem] text-amber-700 mt-3">{tr('You approve on behalf of {name}.').replace('{name}', personName({ name: verifyModal.committee_member_name, name_te: verifyModal.committee_member_name_te }, lang))}</p>)}
               <p className="text-[0.8125rem] text-gray-600 mt-4"><T>By verifying, you confirm that this sale transaction is accurate and complete.</T></p>
             </div>
             <div className="px-6 py-4 border-t border-gray-100 flex gap-3">

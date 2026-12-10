@@ -45,32 +45,32 @@ TEMPLATES = {
                   "body": "A devotee sent a message from the website Contact page.\n\nName: {name}\nMobile: {mobile}\nEmail: {email}\nSubject: {subject}\n\nMessage:\n{message}\n\n— PSBT Portal"},
     },
     "booking_confirmed": {
-        "SMS": {"body": "Om Sai Ram {devotee}! Your {pooja} booking ({ticket}) for {date} is confirmed. Amount Rs.{amount}. - Shri Shirdi Sai Baba Temple"},
-        "WhatsApp": {"body": "🙏 Om Sai Ram {devotee}!\nYour *{pooja}* booking is confirmed.\nTicket: {ticket}\nDate: {date}\nAmount: ₹{amount}\n— Shri Shirdi Sai Baba Temple"},
+        "SMS": {"body": "Om Sai Ram {devotee}! Your {pooja} booking ({ticket}) for {date} is confirmed. Amount Rs.{amount}. - {temple}"},
+        "WhatsApp": {"body": "🙏 Om Sai Ram {devotee}!\nYour *{pooja}* booking is confirmed.\nTicket: {ticket}\nDate: {date}\nAmount: ₹{amount}\n— {temple}"},
         "Email": {"subject": "Pooja Booking Confirmed — {ticket}",
-                  "body": "Dear {devotee},\n\nYour {pooja} ({plan}) booking is confirmed.\nTicket No: {ticket}\nDate: {date}\nAmount Paid: ₹{amount}\n\nPlease present this ticket at the counter.\n\nOm Sai Ram,\nShri Shirdi Sai Baba Temple"},
+                  "body": "Dear {devotee},\n\nYour {pooja} ({plan}) booking is confirmed.\nTicket No: {ticket}\nDate: {date}\nAmount Paid: ₹{amount}\n\nPlease present this ticket at the counter.\n\nOm Sai Ram,\n{temple}"},
     },
     "pooja_completed": {
-        "SMS": {"body": "Om Sai Ram {devotee}! Your {pooja} ({ticket}) has been performed. May Sai Baba bless you. - Shri Shirdi Sai Baba Temple"},
-        "WhatsApp": {"body": "🙏 Om Sai Ram {devotee}!\nYour *{pooja}* ({ticket}) has been performed.\nMay Sai Baba bless you.\n— Shri Shirdi Sai Baba Temple"},
+        "SMS": {"body": "Om Sai Ram {devotee}! Your {pooja} ({ticket}) has been performed. May Sai Baba bless you. - {temple}"},
+        "WhatsApp": {"body": "🙏 Om Sai Ram {devotee}!\nYour *{pooja}* ({ticket}) has been performed.\nMay Sai Baba bless you.\n— {temple}"},
         "Email": {"subject": "Pooja Completed — {ticket}",
-                  "body": "Dear {devotee},\n\nYour {pooja} (Ticket {ticket}) has been performed on {date}.\nMay Sai Baba bless you and your family.\n\nOm Sai Ram,\nShri Shirdi Sai Baba Temple"},
+                  "body": "Dear {devotee},\n\nYour {pooja} (Ticket {ticket}) has been performed on {date}.\nMay Sai Baba bless you and your family.\n\nOm Sai Ram,\n{temple}"},
     },
     "donation_received": {
-        "SMS": {"body": "Om Sai Ram {devotee}! Thank you for your {fund} donation of Rs.{amount}. Receipt: {receipt}. - Shri Shirdi Sai Baba Temple"},
-        "WhatsApp": {"body": "🙏 Om Sai Ram {devotee}!\nThank you for your *{fund}* donation.\nAmount: ₹{amount}\nReceipt: {receipt}\n— Shri Shirdi Sai Baba Temple"},
+        "SMS": {"body": "Om Sai Ram {devotee}! Thank you for your {fund} donation of Rs.{amount}. Receipt: {receipt}. - {temple}"},
+        "WhatsApp": {"body": "🙏 Om Sai Ram {devotee}!\nThank you for your *{fund}* donation.\nAmount: ₹{amount}\nReceipt: {receipt}\n— {temple}"},
         "Email": {"subject": "Donation Receipt — {receipt}",
-                  "body": "Dear {devotee},\n\nThank you for your generous {fund} donation.\nAmount: ₹{amount}\nReceipt No: {receipt}\n\nOm Sai Ram,\nShri Shirdi Sai Baba Temple"},
+                  "body": "Dear {devotee},\n\nThank you for your generous {fund} donation.\nAmount: ₹{amount}\nReceipt No: {receipt}\n\nOm Sai Ram,\n{temple}"},
     },
     "annadanam_received": {
-        "SMS": {"body": "Om Sai Ram {devotee}! Thank you for sponsoring Annadanam for {persons} persons (Rs.{amount}). Receipt: {receipt}. - Shri Shirdi Sai Baba Temple"},
-        "WhatsApp": {"body": "🙏 Om Sai Ram {devotee}!\nThank you for sponsoring *Annadanam* for {persons} persons.\nAmount: ₹{amount}\nReceipt: {receipt}\n— Shri Shirdi Sai Baba Temple"},
+        "SMS": {"body": "Om Sai Ram {devotee}! Thank you for sponsoring Annadanam for {persons} persons (Rs.{amount}). Receipt: {receipt}. - {temple}"},
+        "WhatsApp": {"body": "🙏 Om Sai Ram {devotee}!\nThank you for sponsoring *Annadanam* for {persons} persons.\nAmount: ₹{amount}\nReceipt: {receipt}\n— {temple}"},
         "Email": {"subject": "Annadanam Sponsorship Receipt — {receipt}",
-                  "body": "Dear {devotee},\n\nThank you for sponsoring Annadanam for {persons} persons.\nAmount: ₹{amount}\nReceipt No: {receipt}\n\nOm Sai Ram,\nShri Shirdi Sai Baba Temple"},
+                  "body": "Dear {devotee},\n\nThank you for sponsoring Annadanam for {persons} persons.\nAmount: ₹{amount}\nReceipt No: {receipt}\n\nOm Sai Ram,\n{temple}"},
     },
     "test": {
-        "SMS": {"body": "Test notification from Shri Shirdi Sai Baba Temple management system."},
-        "WhatsApp": {"body": "🙏 Test notification from Shri Shirdi Sai Baba Temple."},
+        "SMS": {"body": "Test notification from {temple} management system."},
+        "WhatsApp": {"body": "🙏 Test notification from {temple}."},
         "Email": {"subject": "Test Notification", "body": "This is a test notification from the temple management system."},
     },
 }
@@ -78,7 +78,9 @@ TEMPLATES = {
 
 # Telugu twins of the devotee-facing templates. Same events, channels and {slots}
 # as TEMPLATES; contact_inquiry has none because it goes to the temple office.
-TEMPLE_TE = "శ్రీ షిర్డీ సాయిబాబా ఆలయం"
+# The signature is the {temple} slot: Admin → Settings → Temple Name (Telugu: temple_name_te),
+# filled in by render_message — so a renamed temple signs every message with its new name.
+TEMPLE_TE = "{temple}"
 TEMPLATES_TE = {
     "booking_confirmed": {
         "SMS": {"body": "ఓం సాయి రామ్ {devotee}! మీ {pooja} బుకింగ్ ({ticket}) {date} తేదీకి నిర్ధారించబడింది. మొత్తం రూ.{amount}. - " + TEMPLE_TE},
@@ -213,6 +215,15 @@ def _render(tpl: dict, ctx: dict) -> dict:
     return {k: str(v).format_map(safe) for k, v in tpl.items()}
 
 
+def temple_ctx(db) -> dict:
+    """{temple, temple_te} — the message signature, from Settings (defaults: the new name)."""
+    from .routers.settings import TEMPLE_NAME, TEMPLE_NAME_TE
+    stored = {s.skey: s.svalue for s in db.query(Setting)
+              .filter(Setting.skey.in_(("temple_name", "temple_name_te"))).all()}
+    return {"temple": (stored.get("temple_name") or "").strip() or TEMPLE_NAME,
+            "temple_te": (stored.get("temple_name_te") or "").strip() or TEMPLE_NAME_TE}
+
+
 def render_message(db, event: str, channel: str, ctx: dict, lang: str | None = None) -> dict | None:
     """{subject?, body} for one event × channel in the configured language.
     Telugu falls back to English for an event without a Telugu template; Both puts
@@ -220,6 +231,7 @@ def render_message(db, event: str, channel: str, ctx: dict, lang: str | None = N
     tpl = TEMPLATES.get(event, {}).get(channel)
     if not tpl:
         return None
+    ctx = {**temple_ctx(db), **ctx}
     lang = lang or message_language(db)
     en = _render(tpl, ctx)
     tpl_te = TEMPLATES_TE.get(event, {}).get(channel)

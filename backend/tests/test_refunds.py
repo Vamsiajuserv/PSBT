@@ -4,7 +4,7 @@ Run from backend/:
     .venv/bin/python -m unittest discover -s tests -t .
 """
 import unittest
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest import mock
@@ -31,7 +31,8 @@ class Refunds(unittest.TestCase):
         self.db = sessionmaker(bind=engine)()
         self.db.add(Booking(id=1, booking_code="BK-1", ticket_no="TKT-1", receipt_no="RCPT-1", devotee_name="Ravi",
                             seva_name="Archana", plan_name="Daily", amount=1000, scheduled_date=TODAY,
-                            status="Confirmed", payment_status="Paid", payment_method="Cash"))
+                            status="Confirmed", payment_status="Paid", payment_method="Cash",
+                            created_at=datetime(2026, 12, 8, 4, 0)))   # paid the day before (UTC stored) — the clock is frozen
         self.db.commit()
         for target in ("app.routers.refunds.ist_today", "app.helpers.ist_today"):
             p = mock.patch(target, return_value=TODAY); p.start(); self.addCleanup(p.stop)

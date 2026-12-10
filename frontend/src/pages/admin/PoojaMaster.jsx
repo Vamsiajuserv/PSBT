@@ -6,14 +6,14 @@ import {
 import { PageTitle, StatTile, KpiGrid, SearchInput, Pill, num } from '../../components/admin/ui.jsx'
 import { PoojasAPI, getErrorMessage } from '../../api/client.js'
 import { useAuth } from '../../auth/AuthContext.jsx'
-import { Select, Toggle, NumberField, Combobox } from '../../components/common/Field.jsx'
+import { Select, Toggle, NumberField, Combobox, DateField } from '../../components/common/Field.jsx'
 import { confirmDialog, toast } from '../../components/common/Dialog.jsx'
 import { useSortableTable, SortPanel } from '../../components/common/SortableTable.jsx'
 import { T, tr, clock12, stamp } from '../../i18n/LanguageContext.jsx'
 
 const fmtDay = (iso) => (iso ? stamp(new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })) : '')
 import { sanitizeName, poojaFeeError } from '../../lib/validation.js'
-import { TEMPLE_HOURS, fromTimeInput, normalizeSlot, sortSlots, slotPeriod, isTempleHours } from '../../lib/slots.js'
+import { TEMPLE_HOURS, fromTimeInput, normalizeSlot, sortSlots, slotPeriod, isTempleHours, todayIST } from '../../lib/slots.js'
 
 const CAT_OPTIONS = [
   { value: 'Daily', label: 'Daily Pooja' }, { value: 'Monthly', label: 'Monthly Pooja' },
@@ -98,6 +98,19 @@ function PlanSlotsEditor({ slots, onChange }) {
   )
 }
 
+// A festival pooja's season (2026-12-10, Festival Master removed): the same rules the server checks —
+// both dates or none, Season to not before Season from, Active only with a season that is not over.
+function seasonError(d) {
+  const from = d.season_from || ''
+  const to = d.season_to || ''
+  if (from && !to) return { to: tr('Enter both season dates: Season from and Season to.') }
+  if (to && !from) return { from: tr('Enter both season dates: Season from and Season to.') }
+  if (from && to && to < from) return { to: tr('Season to cannot be before Season from.') }
+  if (d.active && !from) return { from: tr('Set the season dates (Season from and Season to) and the price before making this festival pooja Active.') }
+  if (d.active && to < todayIST()) return { to: tr("This pooja's season is over. Set the new season dates and price before making it Active.") }
+  return {}
+}
+
 // Committee Decided removed per Item 3 - all poojas have fixed rates now
 const emptyPlan = () => ({ plan_name: '', frequency: '', rate_type: 'Fixed', fee: '', validity_type: '', validity_value: '', validity_unit: '', time_slots: [], active: true })
 
@@ -128,6 +141,7 @@ export default function PoojaMaster() {
   const [status, setStatus] = useState('')
   const [page, setPage] = useState(1)
   const [drawer, setDrawer] = useState(null)
+  const [seasonErr, setSeasonErr] = useState({})   // Season from / to messages, under the fields
   const SIZE = 15
 
   const load = () => Promise.all([PoojasAPI.admin(), PoojasAPI.stats().catch(() => null)])
@@ -159,11 +173,12 @@ export default function PoojaMaster() {
   const pageCount = Math.max(1, Math.ceil(sortedRows.length / SIZE))
   const rows = sortedRows.slice((page - 1) * SIZE, page * SIZE)
 
-  function openCreate() { setDrawer({ mode: 'create', data: { name: '', code: '', category: 'Daily', description: '', active: true, plans: [emptyPlan()] } }) }
+  function openCreate() { setSeasonErr({}); setDrawer({ mode: 'create', data: { name: '', code: '', category: 'Daily', description: '', active: true, season_from: '', season_to: '', plans: [emptyPlan()] } }) }
   function openEdit(p) {
-    setDrawer({ mode: 'edit', data: {
+    setSeasonErr({})
+    setDrawer({ mode: 'edit', season: p.season || null, data: {
       id: p.id, name: p.name, code: p.code, category: p.category, description: p.description || '',
-      active: p.active,
+      active: p.active, season_from: p.season?.from || '', season_to: p.season?.to || '',
       plans: p.plans.map((pl) => ({ plan_name: pl.plan_name, frequency: pl.frequency || '', rate_type: pl.committee_decided ? 'Committee' : 'Fixed', fee: pl.fee ?? '', validity_type: pl.validity_type || '', validity_value: pl.validity_value ?? '', validity_unit: pl.validity_unit || '', time_slots: pl.time_slots || [], active: pl.active }))
     } })
   }
@@ -187,15 +202,24 @@ export default function PoojaMaster() {
     const d = drawer.data
     // Validate required fields
     if (!d.name?.trim()) { toast(tr('Pooja name is required.'), 'error'); return }
+    const festival = d.category === 'Festival'
+    // A festival pooja's season (2026-12-10): both dates or none; Active only with a season not over
+    if (festival) {
+      const se = seasonError(d)
+      setSeasonErr(se)
+      if (se.from || se.to) { document.getElementById('pooja-season')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); return }
+    }
     for (let i = 0; i < d.plans.length; i++) {
       const pl = d.plans[i]
       if (!pl.plan_name?.trim()) { toast(tr('Plan') + ` ${i + 1}: ` + tr('Plan name is required.'), 'error'); return }
       if (!pl.frequency?.trim()) { toast(tr('Plan') + ` ${i + 1}: ` + tr('Frequency / Type is required.'), 'error'); return }
-      if (pl.rate_type !== 'Committee' && (pl.fee === '' || pl.fee === null || pl.fee === undefined)) {
-        toast(tr('Plan') + ` ${i + 1}: ` + tr('Rate amount is required (or select Committee Decided).'), 'error'); return
+      // A festival pooja always has a fixed price — its season's price is the plan fee (2026-12-10)
+      const fixed = festival || pl.rate_type !== 'Committee'
+      if (fixed && (pl.fee === '' || pl.fee === null || pl.fee === undefined)) {
+        toast(tr('Plan') + ` ${i + 1}: ` + tr(festival ? 'Rate amount is required.' : 'Rate amount is required (or select Committee Decided).'), 'error'); return
       }
       // Paise / negative amounts: the message is under that plan's Rate Amount field.
-      if (pl.rate_type !== 'Committee' && poojaFeeError(pl.fee)) {
+      if (fixed && poojaFeeError(pl.fee)) {
         document.getElementById(`plan-fee-${i}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }); return
       }
       if (!pl.validity_type?.trim()) { toast(tr('Plan') + ` ${i + 1}: ` + tr('Validity Type is required.'), 'error'); return }
@@ -203,10 +227,11 @@ export default function PoojaMaster() {
     const payload = {
       name: d.name, code: d.code || undefined, category: d.category, description: d.description,
       active: d.active,
+      ...(festival ? { season_from: d.season_from || null, season_to: d.season_to || null } : {}),
       plans: d.plans.map((pl) => ({
         plan_name: pl.plan_name, frequency: pl.frequency,
-        committee_decided: pl.rate_type === 'Committee',
-        fee: pl.rate_type === 'Committee' ? null : (pl.fee === '' ? null : Number(pl.fee)),
+        committee_decided: !festival && pl.rate_type === 'Committee',
+        fee: !festival && pl.rate_type === 'Committee' ? null : (pl.fee === '' ? null : Number(pl.fee)),
         validity_type: pl.validity_type || null,
         validity_value: pl.validity_value === '' ? null : Number(pl.validity_value),
         validity_unit: pl.validity_unit || null, time_slots: pl.time_slots || [], active: pl.active,
@@ -225,8 +250,8 @@ export default function PoojaMaster() {
 
   return (
     <div>
-      <PageTitle title={tr("Pooja Master")} subtitle={tr("Configure and manage temple poojas, available plans, rates, and validity")}
-        help={tr('Category classifies the pooja type. Plans define how the pooja can be booked (e.g., Daily, Monthly, One-Time, Life Long).')}
+      <PageTitle title={tr("Pooja Master")} subtitle={tr("Poojas, plans, rates and validity.")}
+        help={tr('Plans are how a pooja can be booked (Daily, Monthly, One-Time…).')}
         actions={canWrite && <button onClick={openCreate} className="btn-maroon !py-2.5"><Plus size={16} />{' '}<T>Add New Pooja</T></button>} />
 
       <KpiGrid variant="note">
@@ -259,7 +284,7 @@ export default function PoojaMaster() {
                 return (
                   <th key={col.key} onClick={(e) => handleColumnClick(col.key, e)}
                     className={`group px-5 py-3 font-semibold whitespace-nowrap cursor-pointer select-none hover:bg-gray-100/80 transition-colors ${isSorted ? 'text-maroon-700 bg-maroon-50/50' : ''}`}
-                    title={tr("Click to sort (↓→↑→clear). Shift+Click for multi-column sort.")}>
+                    title={tr("Sort")}>
                     <span className="inline-flex items-center gap-0.5">
                       {tr(col.label)}
                       {isSorted ? (
@@ -285,7 +310,7 @@ export default function PoojaMaster() {
                 return (
                   <th onClick={(e) => handleColumnClick(col.key, e)}
                     className={`group px-5 py-3 font-semibold whitespace-nowrap cursor-pointer select-none hover:bg-gray-100/80 transition-colors ${isSorted ? 'text-maroon-700 bg-maroon-50/50' : ''}`}
-                    title={tr("Click to sort (↓→↑→clear). Shift+Click for multi-column sort.")}>
+                    title={tr("Sort")}>
                     <span className="inline-flex items-center gap-0.5">
                       {tr('Rate')}
                       {isSorted ? (
@@ -312,7 +337,7 @@ export default function PoojaMaster() {
                 return (
                   <th onClick={(e) => handleColumnClick(col.key, e)}
                     className={`group px-5 py-3 font-semibold whitespace-nowrap cursor-pointer select-none hover:bg-gray-100/80 transition-colors ${isSorted ? 'text-maroon-700 bg-maroon-50/50' : ''}`}
-                    title={tr("Click to sort (↓→↑→clear). Shift+Click for multi-column sort.")}>
+                    title={tr("Sort")}>
                     <span className="inline-flex items-center gap-0.5">
                       {tr('Status')}
                       {isSorted ? (
@@ -335,7 +360,12 @@ export default function PoojaMaster() {
               {rows.map((p) => (
                 <tr key={p.id} className="hover:bg-gray-50/60 align-top">
                   <td className="px-5 py-3.5"><div className="font-semibold text-gray-800">{tr(p.name)}</div><div className="text-[0.6875rem] font-mono text-gray-400">{p.code}</div></td>
-                  <td className="px-5 py-3.5"><div className="flex flex-wrap gap-1">{catsOf(p).map((c) => <span key={c} className="inline-flex px-2 py-0.5 rounded-md text-[0.6875rem] font-medium bg-maroon-50 text-maroon-700">{tr(c)}</span>)}</div></td>
+                  <td className="px-5 py-3.5"><div className="flex flex-wrap gap-1">{catsOf(p).map((c) => <span key={c} className="inline-flex px-2 py-0.5 rounded-md text-[0.6875rem] font-medium bg-maroon-50 text-maroon-700">{tr(c)}</span>)}</div>
+                    {/* A festival pooja's season (set in this form since 2026-12-10) */}
+                    {p.category === 'Festival' && (p.season
+                      ? <div className={`text-[0.6875rem] mt-1 whitespace-nowrap ${p.season.over ? 'text-gray-400' : 'text-gray-600'}`}>{tr('Season')}: {fmtDay(p.season.from)} – {fmtDay(p.season.to)}{p.season.over ? ` (${tr('over')})` : ''}</div>
+                      : <div className="text-[0.6875rem] mt-1 text-amber-700">{tr('No season dates')}</div>)}
+                  </td>
                   <td className="px-5 py-3.5"><div className="flex flex-wrap gap-1">
                     {p.plans.slice(0, 3).map((pl) => <span key={pl.id ?? pl.plan_name} className="inline-flex px-2 py-0.5 rounded-md text-[0.6875rem] font-medium bg-blue-50 text-blue-700">{tr(pl.plan_name)}</span>)}
                     {p.plans.length > 3 && <span className="inline-flex px-2 py-0.5 rounded-md text-[0.6875rem] font-medium bg-gray-100 text-gray-500">+{p.plans.length - 3} {tr('More')}</span>}
@@ -350,11 +380,11 @@ export default function PoojaMaster() {
                         <span className={`text-[0.8125rem] font-semibold ${p.active ? 'text-emerald-700' : 'text-gray-500'}`}>{p.active ? tr('Active') : tr('Inactive')}</span>
                       </label>
                     ) : <Pill tone={p.active ? 'green' : 'gray'}>{p.active ? tr('Active') : tr('Inactive')}</Pill>}
-                    {/* A festival pooja still Active after its festival: remind the Administrator to switch it off */}
-                    {p.season?.over && (
+                    {/* A festival pooja goes off by itself the day after its season (backend festival_expiry,
+                        every 5 minutes) — this shows only in the minutes before that run. */}
+                    {p.active && p.season?.over && (
                       <div className="mt-1.5 inline-flex flex-col rounded-md bg-amber-50 border border-amber-300 px-2 py-1 text-[0.6875rem] font-semibold text-amber-800">
                         <span>⚠ {tr('Festival over — still Active')}</span>
-                        {p.season.next_start && <span className="font-normal">{tr('Next festival')}: {fmtDay(p.season.next_start)}</span>}
                       </div>
                     )}
                   </td>
@@ -401,9 +431,31 @@ export default function PoojaMaster() {
                   <div><label className="label"><T>Status</T></label>
                     <div className="flex gap-2">
                       {['Active', 'Inactive'].map((s) => { const on = drawer.data.active === (s === 'Active'); return (
-                        <button type="button" key={s} onClick={() => setDrawer({ ...drawer, data: { ...drawer.data, active: s === 'Active' } })} className={`flex-1 py-2 rounded-lg text-sm font-semibold border ${on ? 'bg-maroon-700 text-cream border-maroon-700' : 'border-gray-200 text-gray-500'}`}>{tr(s)}</button>) })}
+                        <button type="button" key={s} onClick={() => { setSeasonErr({}); setDrawer({ ...drawer, data: { ...drawer.data, active: s === 'Active' } }) }} className={`flex-1 py-2 rounded-lg text-sm font-semibold border ${on ? 'bg-maroon-700 text-cream border-maroon-700' : 'border-gray-200 text-gray-500'}`}>{tr(s)}</button>) })}
                     </div>
                   </div>
+                  {/* Festival season (2026-12-10): the only place a festival pooja's dates are set */}
+                  {drawer.data.category === 'Festival' && (
+                    <div id="pooja-season" className="rounded-lg border border-amber-200 bg-amber-50/50 p-3">
+                      <div className="text-[0.8125rem] font-semibold text-maroon-700"><T>Festival Season</T></div>
+                      <p className="text-[0.6875rem] text-gray-500 mb-2"><T>Bookable only between these dates; switches off after.</T></p>
+                      <div className="grid grid-cols-2 gap-3">
+                        {[['season_from', 'Season from', 'from'], ['season_to', 'Season to', 'to']].map(([k, label, ek]) => (
+                          <div key={k}>
+                            <label className="label"><T>{label}</T>{drawer.data.active ? ' *' : ''}</label>
+                            <DateField className={`input ${seasonErr[ek] ? '!border-red-400 ring-1 ring-red-200' : ''}`}
+                              min={k === 'season_to' ? drawer.data.season_from || undefined : undefined}
+                              value={drawer.data[k] || ''}
+                              onChange={(e) => { const v = e.target.value; setSeasonErr({}); setDrawer((dr) => ({ ...dr, data: { ...dr.data, [k]: v } })) }} />
+                            {seasonErr[ek] && <div role="alert" className="text-[0.6875rem] text-red-600 mt-1">{seasonErr[ek]}</div>}
+                          </div>
+                        ))}
+                      </div>
+                      {drawer.season?.over && drawer.data.season_to === drawer.season.to && (
+                        <div className="text-[0.6875rem] text-amber-800 mt-2">⚠ <T>The last season is over — enter the new season dates and price.</T></div>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -432,7 +484,7 @@ export default function PoojaMaster() {
                         <div id={`plan-fee-${i}`}><label className="label"><T>Rate Amount (₹) *</T></label>
                           {(() => {
                             // Shown once something is typed; an empty fee keeps its own "required" message on save.
-                            const err = pl.rate_type !== 'Committee' && String(pl.fee ?? '').trim() !== '' ? poojaFeeError(pl.fee) : ''
+                            const err = (drawer.data.category === 'Festival' || pl.rate_type !== 'Committee') && String(pl.fee ?? '').trim() !== '' ? poojaFeeError(pl.fee) : ''
                             return (<>
                               <NumberField required prefix="₹" placeholder={tr("Amount")} value={pl.fee} onChange={(e) => setPlan(i, { fee: e.target.value, rate_type: 'Fixed' })}
                                 className={err ? '!border-red-400 ring-1 ring-red-200' : ''} />

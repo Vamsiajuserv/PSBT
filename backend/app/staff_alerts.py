@@ -33,9 +33,19 @@ Auctions (client decision 2026-12-10), category "auction" (`params.stage`):
 
 Other Sales (waste / scrap material, money already collected), category "other_sale":
 
-* Sale recorded              → Committee ("waiting for verification"; one member is enough)
-* Verified (or voided)       → no alert; the Committee's alert is marked read for every member
-* Rejected by the Committee  → Counter Staff + Administrator (with the reason)
+* Sale recorded              → the ONE committee member chosen on the form (their login) + Administrator
+  (client rule 2026-12-10, app/committee.py); a sale saved before that with no member → the whole Committee
+* Verified (or voided)       → no alert; the "waiting" alert is marked read for the member and the Administrators
+* Rejected                   → Counter Staff + Administrator (with the reason)
+
+Stores approvals (write-off, gold / silver change, count shortage, manual entry with no bill, fewer
+arrived) follow the same rule: the "waiting" alert goes to the chosen member's login + Administrator
+(`_approvers()`); only that member, or the Administrator on their behalf, decides it. Rows with no member
+(saved before 2026-12-10) still go to / may be decided by any Committee member or the Administrator.
+
+Every alert opens the record it is about (2026-12-10): `record_link()` builds the link from the alert's
+entity / params — a detail page, or the list filtered to that record with `focus=` (the screen scrolls
+to the row and highlights it). `as_dict()` applies it to older saved alerts too.
 
 Several app instances: each stream re-reads the table every few seconds, so an alert saved by
 another instance still arrives in seconds; on the same instance `bump()` wakes it at once.
@@ -125,6 +135,7 @@ def push_alert(db: Session, event: str, title: str, roles: list[str], *, body: s
     if not roles and not users:
         return None
     try:
+        link = record_link(event, entity, entity_id, params, link)     # the record itself (2026-12-10)
         a = StaffAlert(created_at=ist_now(), event=event, title=title, body=body,
                        roles="," + ",".join(dict.fromkeys(roles)) + ",",
                        users=("," + ",".join(map(str, users)) + ",") if users else None,
@@ -150,8 +161,12 @@ def as_dict(a, read: bool) -> dict:
         params = json.loads(a.params or "{}")
     except ValueError:
         params = {}
+    try:                                   # alerts saved before 2026-12-10 open their record too
+        link = record_link(a.event, a.entity, a.entity_id, params, a.link)
+    except Exception:
+        link = a.link
     return {"id": a.id, "event": a.event, "title": a.title, "body": a.body, "params": params,
-            "link": a.link, "entity": a.entity, "entity_id": a.entity_id, "created_by": a.created_by,
+            "link": link, "entity": a.entity, "entity_id": a.entity_id, "created_by": a.created_by,
             "created_at": a.created_at.isoformat(timespec="seconds") if a.created_at else None, "read": read}
 
 
@@ -372,6 +387,49 @@ def list_link(path: str, **params) -> str:
     return f"{path}?{urlencode({**params, 'start': '', 'end': ''}, quote_via=quote)}"
 
 
+def _url(path: str, **params) -> str:
+    from urllib.parse import urlencode, quote
+    params = {k: v for k, v in params.items() if v not in (None, "")}
+    return f"{path}?{urlencode(params, quote_via=quote)}" if params else path
+
+
+def record_link(event: str | None, entity: str | None, entity_id, params: dict | None,
+                link: str | None = None) -> str | None:
+    """Where an alert opens (2026-12-10): the exact record it is about, not just the module. A list screen
+    gets a filter that surely shows the record (its code, every date — the lists open on this month) and
+    `focus=<the row's data-focus-id>`, which the screen scrolls to and highlights (hooks/useFocusRow.js).
+    Worked out from the alert's entity / params, so alerts saved before this keep working too;
+    `link` (the saved one) is the fallback."""
+    p = params or {}
+    code, stage = p.get("code"), p.get("stage")
+    if entity == "Donation":
+        if event in ("valuable", "material"):              # received and tagged in Receive & Tag
+            return _url("/admin/stores/pending", tab="tag", focus=f"Donation-{entity_id}") if entity_id else link
+        ref = code or p.get("receipt")
+        return list_link("/admin/donations", q=ref, focus=ref) if ref else link
+    if entity == "Annadanam" and p.get("receipt"):
+        return list_link("/admin/annadanam", q=p["receipt"], focus=p["receipt"])
+    screens = {"Hundi": "/admin/hundi", "Auction": "/admin/auction", "WasteSale": "/admin/waste-sales"}
+    if entity in screens and code:
+        return list_link(screens[entity], q=code, focus=code)
+    if entity == "ManualStockEntry" and code:
+        return _url("/admin/stores/manual", q=code, focus=code)
+    if entity == "StoreReceipt" and code:
+        return _url("/admin/stores/pending", tab="short", focus=code)
+    if entity == "MissingCase" and p.get("tag"):
+        if stage == "rejected":                            # the piece's own history shows the decision
+            from urllib.parse import quote
+            return f"/admin/stores/item/{quote(p['tag'], safe='')}"
+        return _url("/admin/stores/missing", q=p["tag"], focus=p["tag"])
+    if entity == "ConsumableUse" and code:
+        if stage == "rejected":                            # recounted in Consumables: the item's ledger on it
+            return _url("/admin/stores/consumables", item=p.get("category_id"), q=code, focus=code)
+        return _url("/admin/stores/missing", focus=code)   # decided in Write-offs & Approvals
+    if entity == "StockItem" and event == "open_sale" and p.get("tags"):
+        return _url("/admin/stores/open-sale", focus=p["tags"].split(",")[0].strip())
+    return link
+
+
 def hundi_alert(db: Session, h, stage: str, *, actor=None, reason: str | None = None) -> None:
     """Hundi count alerts (see the module doc). stage: submitted | resubmitted | rejected | verified.
     Best effort — the count is already saved."""
@@ -387,12 +445,11 @@ def _hundi_alert(db: Session, h, stage: str, actor, reason) -> None:
     from .routers.misc import _assigned_ids
     p = {**_hundi_params(db, h), "stage": stage}
     who = (getattr(actor, "name", None) or getattr(actor, "username", None)) if actor else None
-    # Links open the list on this count whatever its date — the screen opens on this month (2026-12-08)
+    # Every stage opens this count itself, whatever its date (record_link — 2026-12-10)
     common = dict(params=p, link=list_link("/admin/hundi", q=h.code), entity="Hundi", entity_id=h.id,
                   created_by=getattr(actor, "username", None) or h.created_by)
     line = f"{h.code} · ₹{p['amount']}"
     if stage in ("submitted", "resubmitted"):
-        common["link"] = list_link("/admin/hundi", verification="Pending Verification")
         ids = _assigned_ids(db, h)
         approvers = [u for (u,) in db.query(User.id).filter(User.committee_member_id.in_(ids or [0]),
                                                            User.is_active.is_(True)).all()]
@@ -482,7 +539,7 @@ def _auction_alert(db: Session, au, stage, actor, reason, changed) -> None:
         settle_auction_result(db, au)                    # an earlier "waiting" alert of this result is replaced
         push_alert(db, "auction", "Auction result waiting for your approval", [ADMIN], users=_member_logins(db, au),
                    params=p, body=f"{line} · member present: {member or '—'} · recorded by {p['by'] or '—'}",
-                   **{**common, "link": list_link("/admin/auction", verification="Pending")})
+                   **common)
         return
     settle_auction_result(db, au)
     if stage == "result_approved":
@@ -492,6 +549,49 @@ def _auction_alert(db: Session, au, stage, actor, reason, changed) -> None:
         p["reason"] = reason
         push_alert(db, "auction", "Auction result rejected", [COUNTER, ADMIN], params=p,
                    body=f"{line} · rejected by {au.verified_by}: {reason}", **common)
+
+
+# ── Approvals addressed to ONE committee member (client rule 2026-12-10, app/committee.py) ──
+def _approvers(db: Session, member_id: int | None) -> tuple[list[str], list[int]]:
+    """(roles, user ids) for a "waiting for approval" alert: the chosen member's login(s) + the
+    Administrator (who may approve on the member's behalf). A request with no member (saved before
+    2026-12-10) still goes to the whole Committee."""
+    from .committee import member_logins
+    if not member_id:
+        return [COMMITTEE], []
+    return [ADMIN], member_logins(db, member_id)
+
+
+def _member_params(db: Session, member_id: int | None) -> dict:
+    from .models import CommitteeMember
+    m = db.get(CommitteeMember, member_id) if member_id else None
+    return {"member": m.name, "member_te": m.name_te} if m else {}
+
+
+def settle_approval(db: Session, entity: str, entity_id: int, member_id: int | None = None) -> None:
+    """The request was decided (or voided): its "waiting" alerts are marked read for the chosen member's
+    login(s), every Administrator and (older alerts addressed to the whole role) every Committee member."""
+    from .committee import member_logins
+    from .models import StaffAlert, StaffAlertRead
+    mark_entity_read_for_role(db, COMMITTEE, entity, entity_id)
+    mark_entity_read_for_role(db, ADMIN, entity, entity_id)
+    users = member_logins(db, member_id)
+    if not users:
+        return
+    try:
+        ids = [i for (i,) in db.query(StaffAlert.id).filter(StaffAlert.entity == entity, StaffAlert.entity_id == entity_id)]
+        done = set(db.query(StaffAlertRead.alert_id, StaffAlertRead.user_id).filter(
+            StaffAlertRead.alert_id.in_(ids or [0]), StaffAlertRead.user_id.in_(users)).all())
+        now = ist_now()
+        for a in ids:
+            for u in users:
+                if (a, u) not in done:
+                    db.add(StaffAlertRead(alert_id=a, user_id=u, read_at=now))
+        db.commit()
+        bump()
+    except Exception:
+        log.exception("settling %s %s approval alerts failed", entity, entity_id)
+        db.rollback()
 
 
 # ── Other Sales (waste / scrap material) ──
@@ -506,11 +606,14 @@ def other_sale_alert(db: Session, s, stage: str, *, actor=None, reason: str | No
         common = dict(params=p, link=list_link("/admin/waste-sales", q=s.code), entity="WasteSale", entity_id=s.id,
                       created_by=getattr(actor, "username", None) or s.created_by)
         line = f"{s.code} · {s.material} · ₹{p['amount']} · {s.vendor_name}"
+        mid = getattr(s, "committee_member_id", None)
         if stage == "verify":
-            push_alert(db, "other_sale", "Other sale waiting for verification", [COMMITTEE], body=line,
-                       **{**common, "link": list_link("/admin/waste-sales", verification="Pending")})
+            p.update(_member_params(db, mid))
+            roles, users = _approvers(db, mid)
+            push_alert(db, "other_sale", "Other sale waiting for verification", roles, users=users, body=line,
+                       **common)
         elif stage == "rejected":
-            mark_entity_read_for_role(db, COMMITTEE, "WasteSale", s.id)
+            settle_approval(db, "WasteSale", s.id, mid)
             p["reason"] = reason
             push_alert(db, "other_sale", "Other sale rejected by the committee", [COUNTER, ADMIN],
                        body=f"{line} · {reason}", **common)
@@ -536,10 +639,18 @@ STORES_TITLES = {
 STORES_LINKS = {"ManualStockEntry": "/admin/stores/manual", "StoreReceipt": "/admin/stores/pending?tab=short"}
 
 
+def _stores_member(db: Session, entity: str, entity_id: int) -> int | None:
+    from . import models
+    model = getattr(models, entity, None)
+    row = db.get(model, entity_id) if model is not None and entity_id else None
+    return getattr(row, "committee_member_id", None)
+
+
 def stores_alert(db: Session, stage: str, *, entity: str, entity_id: int, params: dict, actor=None) -> None:
-    """stage: write_off | change | count | manual (→ Committee) · shortage (→ Committee + Administrator) ·
-    decided (clears it for the Committee) · settled (clears a shortage for the Committee + Administrator) ·
-    rejected (→ Stores Officer + Administrator). params: tag / code, item, what, qty, unit, reason. Best effort."""
+    """stage: write_off | change | count | manual | shortage (→ the chosen committee member's login(s) +
+    Administrator, 2026-12-10; no member on an older request → the whole Committee) · decided / settled
+    (clears it for them) · rejected (→ Stores Officer + Administrator). params: tag / code, item, what,
+    qty, unit, reason. Best effort."""
     try:
         by = (getattr(actor, "name", None) or getattr(actor, "username", None)) if actor else None
         p = {"stage": stage, **{k: v for k, v in params.items() if v is not None}, "by": by}
@@ -552,15 +663,17 @@ def stores_alert(db: Session, stage: str, *, entity: str, entity_id: int, params
         common = dict(params=p, link=link,
                       entity=entity, entity_id=entity_id, created_by=getattr(actor, "username", None))
         line = " · ".join(str(x) for x in (p.get("tag") or p.get("code"), p.get("item"), p.get("what"), p.get("reason")) if x)
-        if stage in ("write_off", "change", "count", "manual"):
-            push_alert(db, "stores_approval", STORES_TITLES[stage], [COMMITTEE], body=line, **common)
-        elif stage == "shortage":
-            push_alert(db, "stores_approval", STORES_TITLES[stage], [COMMITTEE, ADMIN], body=line, **common)
-        elif stage == "settled":
-            mark_entity_read_for_role(db, COMMITTEE, entity, entity_id)
-            mark_entity_read_for_role(db, ADMIN, entity, entity_id)
-        elif stage in ("decided", "rejected"):
-            mark_entity_read_for_role(db, COMMITTEE, entity, entity_id)
+        # Addressed to the committee member chosen on the request (2026-12-10) + the Administrator;
+        # a request saved before then (no member) still goes to the whole Committee
+        mid = _stores_member(db, entity, entity_id)
+        if stage in ("write_off", "change", "count", "manual", "shortage"):
+            p.update(_member_params(db, mid))
+            roles, users = _approvers(db, mid)
+            if stage == "shortage" and ADMIN not in roles:
+                roles = roles + [ADMIN]
+            push_alert(db, "stores_approval", STORES_TITLES[stage], roles, users=users, body=line, **common)
+        elif stage in ("settled", "decided", "rejected"):
+            settle_approval(db, entity, entity_id, mid)
             if stage == "rejected":
                 push_alert(db, "stores_approval", STORES_TITLES["rejected"], [STORES, ADMIN], body=line, **common)
     except Exception:

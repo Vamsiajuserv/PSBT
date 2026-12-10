@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { useNavigate, useLocation, Link } from 'react-router-dom'
 import {
-  Search, UserPlus, User, ArrowLeft, Check, X, Calendar, Clock, Flame, CalendarDays, ShieldCheck,
+  Search, UserPlus, User, ArrowLeft, Check, X, Calendar, Clock, Flame, CalendarDays,
   IndianRupee, Printer, Plus, CreditCard, Ticket, Moon, Car, AlertTriangle, FileText, Loader2, ShoppingBag, Trash2,
 } from 'lucide-react'
 import PaymentQr from '../../components/common/PaymentQr.jsx'
@@ -31,6 +31,14 @@ import { halfLabel, halfRange, halfPeriod, PERIODS } from '../../lib/halfSlots.j
 // UTR. The poojari the Poojari Schedule will assign is shown before paying.
 
 const POOJA_CATS = ['Daily', 'Monthly', 'Long-Term', 'Occasion', 'Festival', 'Vehicle']   // groups in the pooja dropdown
+// The words staff type to find a group in the pooja search (2026-12-10): "lifelong" finds the
+// Long-Term poojas, "occasional" / "special" the Occasion ones (Pooja Master calls them Special Pooja).
+const CAT_SEARCH = {
+  'Long-Term': ['Long Term', 'Long-Term Pooja', 'Life Long', 'Lifelong'],
+  Occasion: ['Occasion', 'Occasional', 'Special', 'Special Pooja'],
+  Festival: ['Festival', 'Seasonal'],
+  Vehicle: ['Vehicle', 'Vahana'],
+}
 const todayIST = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
 const DEFAULT_MAX_DAYS = 90   // the server's default when Settings leaves it blank
 const money2 = (n) => Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -74,6 +82,20 @@ export default function NewBooking() {
   const [poojaris, setPoojaris] = useState([])
   const [pournamiDates, setPournamiDates] = useState([])
   const [cfg, setCfg] = useState({ maxDays: DEFAULT_MAX_DAYS })
+  // Poojas and festivals load again when the window is back in view (2026-12-10): a pooja switched
+  // off meanwhile (Pooja Master, or its festival season ending) leaves the list without a reload.
+  useEffect(() => {
+    let last = Date.now()
+    const reload = () => {
+      if (document.visibilityState === 'hidden' || Date.now() - last < 2000) return
+      last = Date.now()
+      PoojasAPI.list().then((d) => setPoojas(d.items || [])).catch(() => {})
+      FestivalsAPI.list().then((r) => setFestivals(r.items || r || [])).catch(() => {})
+    }
+    window.addEventListener('focus', reload)
+    document.addEventListener('visibilitychange', reload)
+    return () => { window.removeEventListener('focus', reload); document.removeEventListener('visibilitychange', reload) }
+  }, [])
   useEffect(() => {
     PoojasAPI.list().then((d) => setPoojas(d.items || [])).catch(() => toast(tr('Failed to load poojas'), 'error'))
     FestivalsAPI.list().then((r) => setFestivals(r.items || r || [])).catch(() => toast(tr('Failed to load festivals'), 'error'))
@@ -229,6 +251,28 @@ export default function NewBooking() {
     setPicked([...kept, ...added])
   }
   const optionLabel = (t) => poojaName(t.pooja)
+  // A ticked pooja that has been switched off since (list reloaded on focus) is dropped
+  useEffect(() => {
+    if (!poojas.length) return
+    const keys = new Set(tiles.map((t) => t.key))
+    const gone = picked.filter((x) => !keys.has(x.key))
+    if (!gone.length) return
+    if (curKey && !keys.has(curKey)) clearForm()
+    setPicked(picked.filter((x) => keys.has(x.key)))
+    toast(`${gone.map((x) => poojaName(x.pooja)).join(', ')}: ${tr('this pooja is no longer available and was removed.')}`, 'error')
+  }, [poojas])   // eslint-disable-line react-hooks/exhaustive-deps
+  // Sent here from Counter Billing for a pooja whose time is over today (2026-12-10): tick it (with its
+  // plan) once the devotee is chosen, so staff only pick the date.
+  const fromCounterDone = useRef(false)
+  useEffect(() => {
+    if (fromCounterDone.current || !navState.pooja_id || !devotee || !poojas.length) return
+    fromCounterDone.current = true
+    const t = tiles.find((x) => x.key === String(navState.pooja_id))
+    if (!t || picked.some((x) => x.key === t.key)) return
+    const pl = (t.pooja.plans || []).find((p) => String(p.id) === String(navState.plan_id)) || t.plan
+    setPicked((ps) => [...ps, { ...t, plan: pl }])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [devotee, poojas])
   useEffect(() => {   // nothing open in the form: open the next ticked tile
     if (!curKey && picked.length) openPick(picked[0])
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -630,7 +674,7 @@ export default function NewBooking() {
       <div className="flex flex-wrap items-start justify-between gap-4 mb-4">
         <div className="min-w-0">
           <h1 className="font-serif text-2xl font-bold text-maroon-700"><T>Advance Pooja Booking</T></h1>
-          <p className="text-[0.78125rem] text-gray-500 mt-0.5"><T>Book poojas for chosen dates — add several to one booking and pay once. For today's walk-ins use Counter Billing.</T></p>
+          <p className="text-[0.78125rem] text-gray-500 mt-0.5"><T>Today's walk-ins: use Counter Billing.</T></p>
         </div>
         <button onClick={leave} className="btn-outline !py-2.5"><ArrowLeft size={15} />{' '}{tr(back.label)}</button>
       </div>
@@ -723,7 +767,7 @@ export default function NewBooking() {
                 {qaErr && <div className="text-[0.75rem] text-red-600 mt-2" role="alert">{qaErr}</div>}
                 <div className="flex flex-wrap items-center gap-2 mt-3">
                   <button type="button" onClick={saveQuickAdd} disabled={qaBusy} className="btn-maroon !py-2 disabled:opacity-60"><Check size={15} aria-hidden="true" /> {qaBusy ? tr('Saving…') : tr('Add & Select')}</button>
-                  <span className="text-[0.65rem] sm:text-[0.71875rem] text-gray-400 ml-1"><T>One devotee per mobile number. You can complete the full profile later from Devotee Management.</T></span>
+                  <span className="text-[0.65rem] sm:text-[0.71875rem] text-gray-400 ml-1"><T>One devotee per mobile number.</T></span>
                 </div>
               </div>
             )}
@@ -755,7 +799,11 @@ export default function NewBooking() {
                   chips flagged={flaggedKeys} doneButton className="!h-auto min-h-[2.625rem]">
                   {POOJA_CATS.map((c) => {
                     const group = tiles.filter((t) => t.pooja.category === c)
-                    return group.length > 0 && <optgroup key={c} label={tr(c)}>{group.map((t) => <option key={t.key} value={t.key}>{optionLabel(t)}</option>)}</optgroup>
+                    return group.length > 0 && (
+                      <optgroup key={c} label={tr(c)} data-search={[c, ...(CAT_SEARCH[c] || [])]}>
+                        {group.map((t) => <option key={t.key} value={t.key} data-search={(t.pooja.plans || []).map((pl) => pl.plan_name)}>{optionLabel(t)}</option>)}
+                      </optgroup>
+                    )
                   })}
                 </MultiSelect>
                 {/* No tags in the list itself (client, 2026-11-26): a pooja the devotee already holds a plan for is
@@ -813,7 +861,7 @@ export default function NewBooking() {
                       <div className="flex flex-wrap gap-1.5 mt-1">
                         {pournamiChoices.slice(0, 8).map((d) => (
                           <button key={d.event_date} type="button" onClick={() => setSchedDate(d.event_date)}
-                            title={`${lang === 'te' && d.name_te ? d.name_te : tr(d.name)}${d.provisional ? ` · ${tr('Provisional — awaiting confirmation against TTD')}` : ''}`}
+                            title={`${lang === 'te' && d.name_te ? d.name_te : tr(d.name)}${d.provisional ? ` · ${tr('Provisional')}` : ''}`}
                             className={`px-2.5 py-1.5 rounded-lg text-[0.75rem] font-medium border ${d.provisional ? 'border-dashed' : ''} ${schedDate === d.event_date ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-blue-700 border-blue-200 hover:bg-blue-50'}`}>{fmtDate(d.event_date)}{d.provisional ? ' *' : ''}</button>
                         ))}
                       </div>
@@ -959,10 +1007,6 @@ export default function NewBooking() {
             </div>
           </div>
         </div>
-      </div>
-
-      <div className="mt-4 flex items-center gap-2 text-[0.8125rem] text-gray-500 bg-blue-50/60 border border-blue-100 rounded-lg px-4 py-2.5">
-        <ShieldCheck size={15} className="text-blue-500" />{' '}<T>All bookings are subject to temple rules and availability.</T>
       </div>
     </div>
   )

@@ -1,5 +1,5 @@
 import React, { useMemo, useState, useCallback, useRef, useEffect } from 'react'
-import { ArrowUp, ArrowDown, ChevronsUpDown, X, Info, Filter, Check } from 'lucide-react'
+import { ArrowUp, ArrowDown, ChevronsUpDown, X, Filter, Check } from 'lucide-react'
 import { T, tr } from '../../i18n/LanguageContext.jsx'
 
 /**
@@ -187,7 +187,7 @@ export function SortableTh({ colKey, label, type, onSort, sortIndex, sortDirecti
       role="columnheader"
       aria-sort={isSorted ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
       className={`group px-4 py-3 font-semibold whitespace-nowrap cursor-pointer select-none hover:bg-gray-100/80 transition-colors focus:outline-none focus:ring-2 focus:ring-inset focus:ring-gold-400 ${isNumeric ? 'text-right' : ''} ${isSorted ? 'text-maroon-700 bg-maroon-50/50' : ''} ${className}`}
-      title={tr("Click to sort (↓→↑→clear). Shift+Click for multi-column sort.")}
+      title={tr("Sort")}
     >
       <span className="inline-flex items-center gap-0.5">
         {label}
@@ -225,10 +225,6 @@ export function SortPanel({ sorts, columns, onToggle, onRemove, onClear }) {
         </span>
       ))}
       <button onClick={onClear} className="text-[0.75rem] text-gray-500 hover:text-red-600 ml-2 transition-colors"><T>Clear All</T></button>
-      <span className="ml-auto text-[0.6875rem] text-gray-400 hidden sm:flex items-center gap-1">
-        <Info size={12} />
-        <T>Shift+Click column headers for multi-sort</T>
-      </span>
     </div>
   )
 }
@@ -630,7 +626,7 @@ export function SortableFilterableTh({
       role="columnheader"
       aria-sort={isSorted ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
       className={`group relative px-4 py-3 font-semibold whitespace-nowrap cursor-pointer select-none hover:bg-gray-100/80 transition-colors focus:outline-none focus:ring-2 focus:ring-inset focus:ring-gold-400 ${isNumeric ? 'text-right' : ''} ${isSorted || isFiltered ? 'text-maroon-700 bg-maroon-50/50' : ''} ${className}`}
-      title={filterable ? tr("Click to sort and filter") : tr("Click to sort (↓→↑→clear). Shift+Click for multi-column sort.")}
+      title={filterable ? tr("Sort and filter") : tr("Sort")}
     >
       <span className="inline-flex items-center gap-0.5">
         {label}
@@ -778,12 +774,6 @@ export function SortFilterPanel({
       >
         <T>Clear All</T>
       </button>
-
-      {/* Hint */}
-      <span className="text-[0.6875rem] text-gray-400 hidden lg:flex items-center gap-1 ml-2">
-        <Info size={11} />
-        <T>Shift+Click headers for multi-sort</T>
-      </span>
     </div>
   )
 }

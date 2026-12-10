@@ -14,18 +14,18 @@ from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..models import (Setting, Pooja, PoojaPlan, DonationCategory, Auction, Annadanam,
-                      Festival, ContactMessage)
+                      ContactMessage)
 from ..site_content import DEFAULT_CONTENT, TEMPLE_EXTRAS
 from ..routers.settings import DEFAULTS as SETTINGS_DEFAULTS
 from ..helpers import ist_today, ist_day
-from .almanac import almanac_days, POURNAMI, FESTIVAL
+from .almanac import almanac_days, POURNAMI
 from ..helpers import clean_mobile, clean_email  # mobile / email format (2026-11-26)
 
 router = APIRouter(prefix="/api/public", tags=["public"])
 
 # Settings keys safe to expose publicly (temple profile / contact / timings).
 PUBLIC_SETTING_KEYS = {
-    "temple_name", "short_name", "established_year", "registration_number",
+    "temple_name", "temple_name_te", "temple_place", "temple_place_te", "short_name", "established_year", "registration_number",
     "trust_name", "about", "address_line", "city", "state", "pincode", "address_te",
     "phone", "email", "website", "timings_morning", "timings_evening",
     "social_facebook", "social_instagram", "social_youtube",
@@ -71,7 +71,10 @@ def _temple(db: Session, content: dict) -> dict:
                                      f"{cfg.get('state') or ''} {cfg.get('pincode') or ''}".strip()] if p])
     return {
         "name": cfg.get("temple_name"),
-        "nameTelugu": content.get("nameTelugu") or TEMPLE_EXTRAS["nameTelugu"],
+        "nameTelugu": cfg.get("temple_name_te") or content.get("nameTelugu") or TEMPLE_EXTRAS["nameTelugu"],
+        # The small place line printed under the name (2026-12-10)
+        "locality": cfg.get("temple_place") or SETTINGS_DEFAULTS["temple_place"],
+        "localityTe": cfg.get("temple_place_te") or SETTINGS_DEFAULTS["temple_place_te"],
         "short": cfg.get("short_name"),
         "tagline": content.get("tagline") or TEMPLE_EXTRAS["tagline"],
         "trust": cfg.get("trust_name"),
@@ -141,7 +144,7 @@ def site(db: Session = Depends(get_db)):
 
     # Donation impact — live, non-voided counters for the public donations page.
     from ..models import Donation
-    year_start = date.today().replace(month=1, day=1)
+    year_start = ist_today().replace(month=1, day=1)
     dq = db.query(Donation).filter(Donation.voided.is_(False))
     year_amount = dq.filter(Donation.donated_on >= year_start,
                             Donation.donation_type.in_(("Cash", "Sponsorship")))\
@@ -194,30 +197,22 @@ def site(db: Session = Depends(get_db)):
         "sevas": sevas,
         "funds": funds,
         "donations_impact": donations_impact,
-        # Live festival dates from the Festival Master — the public Festivals page
-        # matches these to its content cards by name and shows real dates/countdown.
-        "festival_dates": [
-            {"name": f.name, "start": str(f.start_date) if f.start_date else None,
-             "end": str(f.end_date) if f.end_date else None, "status": f.status,
-             "almanac_code": f.almanac_code}
-            for f in db.query(Festival).filter(Festival.status == "Active").order_by(Festival.start_date).all()
-        ],
         "donations_impact": donations_impact,
         "auctions": auctions,
     }
 
 
-# ── Pournami & festival days (almanac engine, TTD panchangam) ───────────────
+# ── Pournami days (almanac engine, TTD panchangam) ──────────────────────────
 @router.get("/almanac")
 def public_almanac(db: Session = Depends(get_db)):
-    """Upcoming Pournami and festival days for the devotee site: today to a year
-    ahead, fixed range (the years are generated at startup, so an anonymous
-    request never triggers a calculation beyond them). Provisional = still to be
-    confirmed against the TTD calendar."""
+    """Upcoming Pournami days for the devotee site: today to a year ahead, fixed range (the years are
+    generated at startup, so an anonymous request never triggers a calculation beyond them). The
+    festival-days list was removed on 2026-12-10 — the temple takes festival dates from outside
+    calendars; every Pournami the engine computes is published."""
     today = ist_today()
-    rows = almanac_days(db, today, today + timedelta(days=365), (POURNAMI, FESTIVAL))
-    return {"items": [{"date": str(r.event_date), "type": r.event_type, "name": r.name, "name_te": r.name_te,
-                       "rule_code": r.rule_code, "provisional": r.status != "PUBLISHED"} for r in rows]}
+    rows = almanac_days(db, today, today + timedelta(days=365), (POURNAMI,))
+    return {"items": [{"date": str(r.event_date), "type": r.event_type, "name": r.name, "name_te": r.name_te}
+                      for r in rows]}
 
 
 # ── Contact-us inquiries ─────────────────────────────────────────────────────

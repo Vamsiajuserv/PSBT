@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
+import { useFocusRow, usePushKey } from '../../../hooks/useFocusRow.js'
 import { SearchX, Hourglass, CheckCircle2, XCircle, Info, Search, RotateCcw, X } from 'lucide-react'
 import { PageTitle, StatTile, KpiGrid, Pill, Pager, inr, fmtDate, fmtStamp, num, FilterPanel, parseAsUTC } from '../../../components/admin/ui.jsx'
+import TabBar from '../../../components/common/TabBar.jsx'
 import { StoresAPI, getErrorMessage } from '../../../api/client.js'
 import { useAuth } from '../../../auth/AuthContext.jsx'
 import { TableStates } from '../../../components/common/states.jsx'
@@ -9,6 +11,7 @@ import { Select, DateField } from '../../../components/common/Field.jsx'
 import { promptDialog, confirmDialog, toast } from '../../../components/common/Dialog.jsx'
 import { T, tr, personName, useLang, gramUnit } from '../../../i18n/LanguageContext.jsx'
 import ShortageApprovals from './ShortageApprovals.jsx'
+import { ApproverNote, canApprove, memberField } from '../../../components/admin/CommitteeMemberSelect.jsx'
 import { itemPath, canFollowMissing, canDecideLost, staffName, useStoresMeta, piecesText } from './shared.jsx'
 
 const qty = (n) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 })
@@ -35,10 +38,20 @@ export default function MissingItems() {
   const rowActs = canFollow || canDecide        // no empty Actions column for a view-only role (2026-12-08)
   const { categories, locations, activeLocations } = useStoresMeta()
   const tagged = categories.filter((c) => c.tracking === 'Tagged')
+  // An alert opens its piece: ?q=<piece ID>&focus=<piece ID> (or ?focus=<count no.> for a consumable count
+  // shortage above the list) — also when clicked while already here (2026-12-10)
+  useFocusRow()
+  const pushKey = usePushKey()
+  const [params] = useSearchParams()
+  const fromUrl = () => ({ ...NO_FILTER, q: params.get('q') || '' })
   const [tab, setTab] = useState('open')
-  const [f, setF] = useState(NO_FILTER)
-  const [applied, setApplied] = useState(NO_FILTER)
+  const [f, setF] = useState(fromUrl)
+  const [applied, setApplied] = useState(fromUrl)
   const [page, setPage] = useState(1)
+  useEffect(() => {
+    if (!pushKey) return
+    const z = fromUrl(); setTab('open'); setF(z); setPage(1); setApplied(z)
+  }, [pushKey]) // eslint-disable-line react-hooks/exhaustive-deps
   const [total, setTotal] = useState(0)
   const [rows, setRows] = useState([])
   const [sum, setSum] = useState(null)
@@ -75,10 +88,12 @@ export default function MissingItems() {
   async function reportLost(c) {
     const res = await promptDialog({ title: `${tr('Report lost')} — ${c.tag_id}`, tone: 'danger', confirmLabel: tr('Send to committee'),
       message: tr('The committee decides. The piece stays Missing until they approve the write-off.'),
-      fields: [{ k: 'reason', label: tr('Reason'), required: true, placeholder: tr('e.g. Not found after 2 checks') }] })
+      fields: [{ k: 'reason', label: tr('Reason'), required: true, placeholder: tr('e.g. Not found after 2 checks') },
+        await memberField(lang)] })      // ONE member decides it (2026-12-10)
     if (!res) return
     if (res.reason.trim().length < 5) { toast(tr('Enter the reason (at least 5 characters).'), 'error'); return }
-    try { await StoresAPI.reportLost(c.id, res.reason.trim()); done(`${c.tag_id}: ${tr('write-off sent to the committee.')}`) }
+    if (!res.committee_member_id) { toast(tr('Choose the committee member who will approve the write-off.'), 'error'); return }
+    try { await StoresAPI.reportLost(c.id, res.reason.trim(), Number(res.committee_member_id)); done(`${c.tag_id}: ${tr('write-off sent to the committee.')}`) }
     catch (ex) { toast(errText(ex, 'Could not send the write-off.'), 'error') }
   }
   async function approve(c) {
@@ -99,14 +114,11 @@ export default function MissingItems() {
     catch (ex) { toast(errText(ex, 'Could not reject.'), 'error') }
   }
 
-  const tabBtn = (k, label) => (
-    <button onClick={() => { setTab(k); setPage(1) }} className={`px-4 py-2 rounded-lg text-[0.8125rem] font-semibold ${tab === k ? 'bg-maroon-700 text-cream' : 'text-gray-600 hover:bg-gray-100'}`}>{tr(label)}</button>
-  )
 
   return (
     <div>
-      <PageTitle title={tr('Write-offs & Approvals')} subtitle={tr('Items asked to be written off, and gold / silver weight changes — the Committee approves or rejects each one.')}
-        help={<span>{tr('An item comes here when the Stores Officer asks to write it off (Stock Register), or when a gold / silver weight is changed.')} <b>{tr('Committee')}:</b> {tr('approves or rejects every write-off.')}</span>} />
+      <PageTitle title={tr('Write-offs & Approvals')} subtitle={tr('Write-offs and gold / silver changes for approval.')}
+        help={tr('The Committee approves or rejects each one.')} />
       <KpiGrid>
         <StatTile icon={Hourglass} color="#b45309" bg="bg-amber-50" title={tr('Awaiting committee')} value={sum ? num(sum.awaiting_committee + (sum.shortages_waiting || 0)) : '—'}
           sub={tr('Write-offs, gold / silver changes, count shortages')} onClick={() => openList('open', NO_FILTER)} />
@@ -120,7 +132,8 @@ export default function MissingItems() {
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
         {/* Open / Closed sit in the filter row (2026-12-08); on a phone the filters fold away beside them */}
         <div className="px-5 py-4 flex flex-wrap items-end gap-3 border-b border-gray-100">
-        <div className="flex gap-1 shrink-0">{tabBtn('open', 'Open')}{tabBtn('closed', 'Closed')}</div>
+        <TabBar size="sm" align="start" className="shrink-0" label={tr('Show')} value={tab} onChange={(k) => { setTab(k); setPage(1) }}
+          items={[{ value: 'open', label: tr('Open') }, { value: 'closed', label: tr('Closed') }]} />
         <FilterPanel className="w-full md:w-auto md:flex-1 min-w-0">
         <form onSubmit={(e) => { e.preventDefault(); apply(f) }} className="flex flex-wrap items-end gap-3">
           <div className="flex-1 min-w-[12rem]"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Search ID, item or donor</T></label>
@@ -149,7 +162,7 @@ export default function MissingItems() {
             </tr></thead>
             <tbody className="divide-y divide-gray-100">
               {rows.map((c) => (
-                <tr key={c.id} className="hover:bg-gray-50/60 align-top">
+                <tr key={c.id} data-focus-id={c.tag_id} className="hover:bg-gray-50/60 align-top">
                   <td className="px-3 py-3 font-mono text-[0.78rem] whitespace-nowrap"><Link className="text-maroon-700 font-semibold hover:underline" to={itemPath(c.tag_id)}>{c.tag_id}</Link></td>
                   <td className="px-3 py-3"><div className="font-semibold text-gray-800">{tr(c.description || c.item_name)}{piecesText(c)}</div>
                     <div className="text-[0.6875rem] text-gray-500">{[tr(c.item_name), c.weight_g != null ? `${qty(c.weight_g)} ${gramUnit()}` : '', personName({ name: c.donor_name }, lang)].filter(Boolean).join(' · ')}</div></td>
@@ -160,7 +173,7 @@ export default function MissingItems() {
                   <td className="px-3 py-3 tabular-nums">{isMissing(c) && c.status === 'Missing' ? (c.days ?? '—') : '—'}</td>
                   <td className="px-3 py-3 tabular-nums">{c.est_value != null ? inr(c.est_value) : '—'}</td>
                   <td className="px-3 py-3"><Pill tone={CASE_TONE[c.status] || 'gray'}>{tr(statusLabel(c))}</Pill>
-                    {['Write-off requested', 'Change requested'].includes(c.status) && <div className="text-[0.6875rem] text-gray-600 mt-1">{tr(c.report_reason)} — {staffName(c.reported_by)}</div>}
+                    {['Write-off requested', 'Change requested'].includes(c.status) && <><div className="text-[0.6875rem] text-gray-600 mt-1">{tr(c.report_reason)} — {staffName(c.reported_by)}</div><ApproverNote row={c} /></>}
                     {c.status === 'Approved' && <div className="text-[0.6875rem] text-gray-600 mt-1">{tr(c.report_reason)} — {tr('Approved by')} {staffName(c.decided_by)}</div>}
                     {c.status === 'Missing' && c.decision_note && <div className="text-[0.6875rem] text-amber-700 mt-1">{tr('Write-off rejected')}: {tr(c.decision_note)} — {staffName(c.decided_by)}</div>}
                     {c.status === 'Found' && <div className="text-[0.6875rem] text-gray-600 mt-1">{tr(c.found_location || '')} · {staffName(c.found_by)} · {fmtStamp(c.found_at)}{c.found_note ? ` · ${tr(c.found_note)}` : ''}</div>}
@@ -172,7 +185,7 @@ export default function MissingItems() {
                       <button onClick={() => setFoundFor({ case: c, location_id: c.location_id ? String(c.location_id) : '', note: '' })} className="h-8 px-2.5 inline-flex items-center gap-1 rounded-lg border border-emerald-300 text-emerald-700 hover:bg-emerald-50 text-[0.75rem] font-semibold whitespace-nowrap"><CheckCircle2 size={14} />{tr('Found')}</button>)}
                     {canFollow && c.status === 'Missing' && (
                       <button onClick={() => reportLost(c)} className="h-8 px-2.5 inline-flex items-center gap-1 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 text-[0.75rem] font-semibold whitespace-nowrap"><XCircle size={14} />{tr('Report lost')}</button>)}
-                    {canDecide && ['Write-off requested', 'Change requested'].includes(c.status) && c.reported_by_user !== user?.username && (<>
+                    {canDecide && ['Write-off requested', 'Change requested'].includes(c.status) && canApprove(user, c, c.reported_by_user) && (<>
                       <button onClick={() => approve(c)} className="h-8 px-2.5 rounded-lg border border-red-300 text-red-700 hover:bg-red-50 text-[0.75rem] font-semibold">{tr('Approve')}</button>
                       <button onClick={() => reject(c)} className="h-8 px-2.5 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 text-[0.75rem] font-semibold">{tr('Reject')}</button>
                     </>)}

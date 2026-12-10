@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Send, AlertTriangle, PackageMinus, Undo2, Search, RotateCcw, Receipt as ReceiptIcon } from 'lucide-react'
 import { PageTitle, StatTile, KpiGrid, Pager, fmtDate, fmtStamp, num, parseAsUTC } from '../../../components/admin/ui.jsx'
+import TabBar from '../../../components/common/TabBar.jsx'
 import { StoresAPI, getErrorMessage } from '../../../api/client.js'
 import { useAuth } from '../../../auth/AuthContext.jsx'
 import { TableStates } from '../../../components/common/states.jsx'
@@ -43,15 +44,11 @@ export default function IssueReturn() {
   const search = (v) => { setQ(v); setApplied(v); setPage(1) }
   useEffect(() => { load() }, [load])
 
-  const tabBtn = (k, label) => (
-    <button onClick={() => showTab(k)} className={`px-4 py-2 rounded-lg text-[0.8125rem] font-semibold ${tab === k ? 'bg-maroon-700 text-cream' : 'text-gray-600 hover:bg-gray-100'}`}>{tr(label)}</button>
-  )
 
   return (
     <div>
       {/* Issuing moved to the Stock Register (client, 2026-12-08): this screen tracks who has what and takes returns */}
-      <PageTitle title={tr('Items Lent Out')} subtitle={canIssue ? tr('Items lent out of the store for poojas, alankaram and festivals — who has them and when they come back. Issue pieces from the Stock Register.')
-        : tr('Items lent out of the store for poojas, alankaram and festivals — who has them and when they come back.')} />
+      <PageTitle title={tr('Items Lent Out')} subtitle={tr('Who has lent-out items and when they come back.')} />
 
       <KpiGrid>
         <StatTile icon={PackageMinus} color="#8a1c1c" bg="bg-maroon-50" title={tr('Out now')} value={sum ? `${num(sum.out_now)} ${tr('item(s)')}` : '—'} sub={tr('Issued, not yet back')} onClick={() => showTab('out')} />
@@ -62,7 +59,8 @@ export default function IssueReturn() {
 
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
         <div className="px-5 py-4 flex flex-wrap items-center gap-3 border-b border-gray-100">
-          <div className="flex gap-1">{tabBtn('out', 'Out now')}{tabBtn('overdue', 'Overdue')}{tabBtn('history', 'History')}</div>
+          <TabBar size="sm" align="start" label={tr('Show')} value={tab} onChange={showTab}
+            items={[['out', 'Out now'], ['overdue', 'Overdue'], ['history', 'History']].map(([k, l]) => ({ value: k, label: tr(l) }))} />
           <form onSubmit={(e) => { e.preventDefault(); search(q) }} className="ml-auto flex w-full sm:w-auto items-center gap-2">
             <div className="relative flex-1 sm:w-72"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
               <input className="input !pl-9" value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr('ISS-0004, SLV-00002, name…')} /></div>

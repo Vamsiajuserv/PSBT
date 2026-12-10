@@ -23,8 +23,8 @@
  *   setFilters({ q: '', status: '', start: '', end: '', page: 1 })
  */
 
-import { useCallback, useMemo, useRef } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useLocation, useNavigationType, useSearchParams } from 'react-router-dom'
 
 /**
  * Custom hook for URL-based state persistence
@@ -116,8 +116,43 @@ export function useUrlState(defaults, { blankable = [] } = {}) {
  *     end: '',
  *   })
  */
-export function useFilterParams(defaults, opts) {
+//
+// Draft / applied filters (2026-12-10) — pass `{ draft: ['q', 'start', 'end', …] }` for a screen with an
+// Apply button. Then:
+//   • the URL holds the APPLIED filters only (shareable, survives Back);
+//   • `q`, `start`, … and their setters (setQ, setStart) are the DRAFT the fields are bound to — typing
+//     changes nothing on the list until apply();
+//   • `applied` is the applied values (all keys) — use it for the list, Download, Print and file names;
+//   • `appliedKey` changes on apply(), setFilters()/resetFilters() (Clear), Back, and whenever a link is
+//     opened while already on the page (a PUSH navigation, e.g. an alert link — even to the same URL):
+//     put it in the list's load effect;
+//   • keys not in `draft` (page, sort, tabs) still go straight to the URL;
+//   • `pending` = how many draft fields differ from the applied ones.
+// URL params the hook does not know (e.g. ?focus=<id>) are left as they are.
+export function useFilterParams(defaults, opts = {}) {
   const [state, setState, resetState] = useUrlState(defaults, opts)
+  const draftKeys = opts?.draft || []
+  const draftRef = useRef(draftKeys)
+  draftRef.current = draftKeys
+  const pick = (obj) => Object.fromEntries(draftRef.current.map((k) => [k, obj[k]]))
+
+  const appliedDraftKey = JSON.stringify(pick(state))
+  const [draft, setDraft] = useState(() => pick(state))
+  // Back / a link / Clear changed the applied filters → the fields show them again
+  useEffect(() => { setDraft(JSON.parse(appliedDraftKey)) }, [appliedDraftKey])
+
+  // Bumped whenever the filters are (re)applied, so the same values still reload the list
+  const [tick, setTick] = useState(0)
+  const location = useLocation()
+  const navType = useNavigationType()
+  const firstNav = useRef(true)
+  useEffect(() => {
+    if (firstNav.current) { firstNav.current = false; return }
+    if (navType === 'PUSH') { setDraft(JSON.parse(appliedDraftKey)); setTick((t) => t + 1) }
+  }, [location.key]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const draftLatest = useRef(draft)
+  draftLatest.current = draft
 
   // Create individual setters for each key
   const setters = useMemo(() => {
@@ -128,18 +163,60 @@ export function useFilterParams(defaults, opts) {
       result[setterName] = (value) => {
         // Handle both direct values and event objects
         const newValue = value?.target !== undefined ? value.target.value : value
-        setState({ [key]: newValue })
+        if (draftRef.current.includes(key)) {
+          draftLatest.current = { ...draftLatest.current, [key]: newValue }
+          setDraft((d) => ({ ...d, [key]: newValue }))
+        } else setState({ [key]: newValue })
       }
     }
     return result
   }, [defaults, setState])
 
+  // Writes straight to the URL (applies at once) — e.g. Clear, a quick "Today" chip
+  const setFilters = useCallback((updates) => {
+    const d = {}
+    for (const k of draftRef.current) if (k in updates) d[k] = updates[k] ?? ''
+    if (Object.keys(d).length) {
+      draftLatest.current = { ...draftLatest.current, ...d }
+      setDraft((cur) => ({ ...cur, ...d }))
+    }
+    setState(updates)
+    if (draftRef.current.length) setTick((t) => t + 1)
+  }, [setState])
+
+  // Apply Filters: the draft becomes the applied filters (plus `extra`, e.g. { page: 1 })
+  const apply = useCallback((extra = {}) => {
+    const d = { ...draftLatest.current }
+    for (const k of Object.keys(d)) if (typeof d[k] === 'string') d[k] = d[k].trim()
+    draftLatest.current = d
+    setDraft(d)
+    setState({ ...d, ...extra })
+    setTick((t) => t + 1)
+  }, [setState])
+
+  const resetFilters = useCallback(() => {
+    const d = Object.fromEntries(draftRef.current.map((k) => [k, defaultsBlank(defaults, k)]))
+    draftLatest.current = d
+    setDraft(d)
+    resetState()
+    setTick((t) => t + 1)
+  }, [defaults, resetState])
+
+  const pending = draftKeys.filter((k) => String(draft[k] ?? '').trim() !== String(state[k] ?? '')).length
+
   return {
     ...state,
+    ...(draftKeys.length ? draft : {}),
     ...setters,
-    setFilters: setState,
-    resetFilters: resetState,
+    applied: state,
+    appliedKey: `${appliedDraftKey}#${tick}`,
+    apply,
+    pending,
+    setFilters,
+    resetFilters,
   }
 }
+
+const defaultsBlank = (defaults, k) => defaults[k] ?? ''
 
 export default useUrlState

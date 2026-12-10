@@ -1,5 +1,5 @@
+import { nowTimeIST, auctionNotBegun } from '../../lib/slots.js'
 import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react'
-import { useLocation, useNavigationType } from 'react-router-dom'
 import {
   Plus, X, Eye, Search, RotateCcw, Trash2,
   Gavel, CalendarClock, Users, CheckCircle2, User,
@@ -19,8 +19,10 @@ import { monthStartISO, todayISO as periodToday } from '../../lib/period.js'
 import { Select, DateField, TimeField, NumberField, Combobox } from '../../components/common/Field.jsx'
 import { confirmDialog, promptDialog, toast } from '../../components/common/Dialog.jsx'
 import { T, tr, clock12, personName, useLang, staffName, auditDetail } from '../../i18n/LanguageContext.jsx'
+import TempleHeading from '../../components/common/TempleHeading.jsx'
 import { sanitizeName } from '../../lib/validation.js'
 import { useFilterParams } from '../../hooks/useUrlState.js'
+import { useFocusRow } from '../../hooks/useFocusRow.js'
 import { MOBILE_OK } from '../../components/admin/BuyerField.jsx'
 
 const STATUS_TONE = { Scheduled: 'blue', 'In Progress': 'amber', Completed: 'green', Unsold: 'orange', Void: 'gray' }
@@ -66,6 +68,7 @@ const errText = (ex, fallback) => tr(getErrorMessage(ex, fallback)).replace(/^Va
 const emptyForm = () => ({ mode: 'create', itemChoice: '', item: '', base_amount: '', devotee: null, winner: '', description: '', auction_date: '', start_time: '', notes: '' })
 
 export default function Auction() {
+  useFocusRow()                    // an alert's ?focus=<auction code> highlights its row (2026-12-10)
   const { lang } = useLang()
   const { user } = useAuth()
   const isAdmin = ['Admin', 'Administrator'].includes(user?.role)
@@ -118,10 +121,12 @@ export default function Auction() {
   // filters - persisted in URL for state preservation across navigation
   const {
     q, setQ, status, setStatus, verification, approval,
-    payment, start, setStart, end, setEnd, page, setPage, setFilters,
+    payment, start, setStart, end, setEnd, page, setPage, setFilters, applied: A, appliedKey, apply,
   } = useFilterParams({
     q: '', status: '', verification: '', approval: '', payment: '', start: monthStartISO(), end: periodToday(), page: 1,   // opens on this month (2026-11-26)
-  }, { blankable: ['start', 'end'] })
+  }, { blankable: ['start', 'end'], draft: ['q', 'start', 'end'] })
+  // Search and dates are a draft until Apply (the status chips apply at once); the list and Download
+  // use only the APPLIED filters (A) (2026-12-10)
   const [saving, setSaving] = useState(false)
   // FORM-RULES 2026-12-09: the drawer's / popup's problem in one line above its buttons (not a toast)
   const [formErr, setFormErr] = useState('')
@@ -159,38 +164,16 @@ export default function Auction() {
   // filter). "Waiting Approval" = results waiting for the member present; a Committee login sees its own.
   const chip = verification === 'Pending' ? 'approval' : payment === 'Paid' ? 'paid' : status
   const pickChip = (k) => {
-    setFilters({ q, start, end, verification: k === 'approval' ? 'Pending' : '', status: ['approval', 'paid'].includes(k) ? '' : k,
+    // A chip applies at once — with the APPLIED search and dates, not half-typed ones
+    setFilters({ verification: k === 'approval' ? 'Pending' : '', status: ['approval', 'paid'].includes(k) ? '' : k,
       approval: '', payment: k === 'paid' ? 'Paid' : '', page: 1 })
-    setReloadTrigger((t) => t + 1)
   }
 
-  // Fetch ALL filtered records for export when date filter is applied
-  const fetchAllFiltered = useCallback(async () => {
-    if (!start && !end) {
-      setAllFilteredData([])
-      return
-    }
-    setLoadingExport(true)
-    try {
-      const d = await AuctionAPI.list({ q, status, verification, approval, payment, start, end, page: 1, size: 10000, col_filters: filtersToParam(filters) })
-      const items = d.items || []
-      // Sort by date ascending (oldest first)
-      items.sort((a, b) => (a.auction_date || '').localeCompare(b.auction_date || ''))
-      setAllFilteredData(items)
-    } catch (err) {
-      toast(tr('Failed to fetch all records'), 'error')
-      setAllFilteredData([])
-    } finally {
-      setLoadingExport(false)
-    }
-  }, [q, status, verification, approval, payment, start, end])
-
-  // Fetch all data for export ONLY when Apply button is clicked (reloadTrigger changes)
-  // User must click Apply to filter - no auto-fetch on date change
+  // Fetch all data for export when the filters are applied (Apply / Clear / chip / a link) or a column filter changes
   useEffect(() => {
-    if (start || end) {
+    if (A.start || A.end) {
       setLoadingExport(true)
-      AuctionAPI.list({ q, status, verification, approval, payment, start, end, page: 1, size: 10000, col_filters: filtersToParam(filters) })
+      AuctionAPI.list({ q: A.q, status, verification, approval, payment, start: A.start, end: A.end, page: 1, size: 10000, col_filters: filtersToParam(filters) })
         .then((d) => {
           const items = d.items || []
           items.sort((a, b) => (a.auction_date || '').localeCompare(b.auction_date || ''))
@@ -204,7 +187,7 @@ export default function Auction() {
     } else {
       setAllFilteredData([])
     }
-  }, [reloadTrigger]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [appliedKey, reloadTrigger]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // master auction items for the item dropdown
   const [items, setItems] = useState([])
@@ -235,7 +218,7 @@ export default function Auction() {
     setLoading(true); setLoadErr('')
     try {
       const [d, s] = await Promise.all([
-        AuctionAPI.list({ q, status, verification, approval, payment, start, end, page, size: SIZE, sort_by: sorts[0]?.key || 'auction_date', sort_dir: sorts[0]?.direction || 'desc', col_filters: filtersToParam(filters) }),
+        AuctionAPI.list({ q: A.q, status, verification, approval, payment, start: A.start, end: A.end, page, size: SIZE, sort_by: sorts[0]?.key || 'auction_date', sort_dir: sorts[0]?.direction || 'desc', col_filters: filtersToParam(filters) }),
         AuctionAPI.stats().catch(() => null),
       ])
       setRows(d.items); setTotal(d.total); if (s) setStats(s)
@@ -245,18 +228,10 @@ export default function Auction() {
     } finally {
       setLoading(false)
     }
-  }, [q, status, verification, approval, payment, start, end, page, sorts, filters])
-  // Load on initial mount, page changes, or reload trigger
-  useEffect(() => { load() }, [page, reloadTrigger, listTrigger]) // eslint-disable-line react-hooks/exhaustive-deps
-  // A link opened while already here (an alert, the sidebar) loads its filters at once; the
-  // filter fields themselves only replace the URL and still wait for Apply (2026-12-08)
-  const location = useLocation()
-  const navType = useNavigationType()
-  const firstNav = useRef(true)
-  useEffect(() => {
-    if (firstNav.current) { firstNav.current = false; return }
-    if (navType === 'PUSH') setReloadTrigger((t) => t + 1)
-  }, [location.key]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [A.q, status, verification, approval, payment, A.start, A.end, page, sorts, filters])
+  // Load on initial mount, page changes, applied filters, or reload trigger. A link opened while
+  // already here (an alert, the sidebar) changes appliedKey too, so it loads at once (useFilterParams).
+  useEffect(() => { load() }, [page, appliedKey, reloadTrigger, listTrigger]) // eslint-disable-line react-hooks/exhaustive-deps
 
   async function save(e) {
     e.preventDefault()
@@ -273,6 +248,11 @@ export default function Auction() {
     else if ((d.mode !== 'edit' || d.auction_date !== d.orig?.auction_date) && d.auction_date < todayISO()) err = tr('Auction date cannot be in the past. Please select today or a future date.')
     else if (d.mode !== 'edit' && d.auction_date > maxDate) err = tr('An auction can be planned at most {days} days ahead.').replace('{days}', maxDays)
     else if (!d.start_time) err = tr('Select the start time.')
+    // An auction today must start later than now (2026-12-10) — checked when the date or time is new and the
+    // auction is not held yet
+    else if (d.auction_date === todayISO() && d.start_time <= nowTimeIST()
+      && (d.mode !== 'edit' || (d.orig?.status === 'Scheduled' && (d.auction_date !== d.orig?.auction_date || d.start_time !== to24h(d.orig?.start_time)))))
+      err = tr('The start time has already passed — pick a later time for today.')
     else if (d.mode === 'edit' && d.orig.status === 'Completed' && !d.orig.from_stock && !(d.winner || '').trim()) err = tr('A sold auction must record the winning bidder.')
     else if (d.mode === 'edit' && d.orig.status === 'Completed' && !d.orig.from_stock && Number(d.current_amount) < Number(d.base_amount)) err = tr('The highest/winning bid cannot be below the base amount.')
     else if (d.mode === 'edit' && (d.reason || '').trim().length < 5) {
@@ -366,8 +346,8 @@ export default function Auction() {
     if (saving || savingRef.current) return
     const m = resultModal, a = m.a
     let err = ''
-    if (RESULT_STATES.includes(m.outcome) && a.auction_date && a.auction_date > todayISO()) {
-      err = tr('Cannot record results for future auctions. Please wait until the auction date.')
+    if (RESULT_STATES.includes(m.outcome) && auctionNotBegun(a.auction_date, a.start_time)) {
+      err = tr(auctionNotBegun(a.auction_date, a.start_time))
     } else if (m.outcome === 'Completed' && !(Number(m.amount) >= Number(a.base_amount || 0))) {
       err = tr('The highest/winning bid cannot be below the base amount.')
     } else if (m.outcome === 'Completed' && !(m.winner || '').trim()) {
@@ -511,7 +491,7 @@ export default function Auction() {
   // Hide money columns for non-finance roles
   const EXPORT_COLS = canSeeAmounts ? ALL_EXPORT_COLS : ALL_EXPORT_COLS.filter(c => c.type !== 'money')
   // Use allFilteredData when date filter applied (ALL records), otherwise use current page
-  const dataForExport = ((start || end) ? allFilteredData : displayRows)
+  const dataForExport = ((A.start || A.end) ? allFilteredData : displayRows)
     .map((r) => ({ ...r, result_approval: RESULT_STATES.includes(r.status) ? tr(resultLabel(r.verification_status)) : '',
       payment_mode_label: r.from_stock
       // a lot: each buyer pays on their own — list the modes used
@@ -523,9 +503,9 @@ export default function Auction() {
     <div>
       {/* The workflow note moved from under the table into the ⓘ (2026-12-08) */}
       <PageTitle title={tr("Auction Management")} subtitle={tr("Record temple auctions and their winning devotees.")}
-        help={tr("Auction workflow: Auction from Stock (Counter Staff) — each item with its base price, a date from today and the committee member who will be present → Record result (Sold with the winner's mobile, or Unsold) → that member approves the result (or the administrator, on their behalf) or rejects it with a reason, and Counter Staff correct it → Sold: collect payment and print receipt · Unsold: re-auction the item. Nothing is paid, re-auctioned or moved in stock before the result is approved. If a winner does not pay, the administrator marks it — the item goes back for auction. Only the administrator can edit details, before payment.")}
+        help={tr("Auction from Stock → record the result → the committee member present approves it → collect payment, or re-auction if unsold. Nothing moves before approval.")}
         actions={<span className="inline-flex items-center gap-2"><ExportButtons title={tr("Auction Register")} columns={EXPORT_COLS} rows={exportRows} total={exportTotal}
-          screen="Auction Register" start={start} end={end} available={total} filters={[['Search', q], ['Status', status], ['Verification', verification], ['Approval', approval], ['Payment', payment], ...colFilters(filters, SORT_COLUMNS)]} />{canCreate ? <button onClick={() => setStockDrawer(true)} className="btn-maroon !py-2.5"><Boxes size={16} />{' '}<T>Auction from Stock</T></button> : !canWrite && <span className="px-2.5 py-1 rounded-full text-[0.6875rem] font-semibold bg-blue-50 text-blue-700"><T>View only</T></span>}</span>} />
+          screen="Auction Register" start={A.start} end={A.end} available={total} filters={[['Search', A.q], ['Status', status], ['Verification', verification], ['Approval', approval], ['Payment', payment], ...colFilters(filters, SORT_COLUMNS)]} />{canCreate ? <button onClick={() => setStockDrawer(true)} className="btn-maroon !py-2.5"><Boxes size={16} />{' '}<T>Auction from Stock</T></button> : !canWrite && <span className="px-2.5 py-1 rounded-full text-[0.6875rem] font-semibold bg-blue-50 text-blue-700"><T>View only</T></span>}</span>} />
 
       {(
         // Status counts are the status filter (2026-11-15): click one to list just those
@@ -541,7 +521,7 @@ export default function Auction() {
       )}
 
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
-        <FilterPanel active={[q, start, end, verification, payment].filter(Boolean).length}>
+        <FilterPanel active={[A.q, A.start, A.end, verification, payment].filter(Boolean).length}>
         <div className="px-5 py-4 flex flex-wrap items-end gap-3">
           <div className="flex-1 min-w-[10rem]">
             <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Search by Auction ID / Item / Winner</T></label>
@@ -557,8 +537,8 @@ export default function Auction() {
             <DateField value={end} onChange={(e) => setEnd(e.target.value)} min={start} className="input" />
           </div>
           {/* Committee Approval / Payment selects removed — the status chips above filter them (2026-12-08) */}
-          <button onClick={() => { setPage(1); setReloadTrigger(t => t + 1) }} className="btn-maroon !py-2.5 shrink-0"><Search size={14} />{' '}<T>Apply</T></button>
-          <button onClick={() => { setFilters({ q: '', status: '', verification: '', approval: '', payment: '', start: '', end: '', page: 1 }); setReloadTrigger(t => t + 1) }} className="btn-outline !py-2.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>
+          <button onClick={() => apply({ page: 1 })} className="btn-maroon !py-2.5 shrink-0"><Search size={14} />{' '}<T>Apply</T></button>
+          <button onClick={() => setFilters({ q: '', status: '', verification: '', approval: '', payment: '', start: '', end: '', page: 1 })} className="btn-outline !py-2.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>
         </div>
         </FilterPanel>
         <SortFilterPanel
@@ -583,7 +563,7 @@ export default function Auction() {
                 return (
                   <th key={col.key} onClick={(e) => handleColumnClick(col.key, e)}
                     className={`group px-2.5 py-3 font-semibold whitespace-nowrap cursor-pointer select-none hover:bg-gray-100/80 transition-colors ${isSorted ? 'text-maroon-700 bg-maroon-50/50' : ''}`}
-                    title={tr("Click to sort (↓→↑→clear). Shift+Click for multi-column sort.")}>
+                    title={tr("Sort")}>
                     <span className="inline-flex items-center gap-0.5">
                       {col.key === 'current_amount' ? tr('Highest Bid (₹)') : tr(col.label)}
                       {isSorted ? (
@@ -608,7 +588,7 @@ export default function Auction() {
                 return (
                   <th onClick={(e) => handleColumnClick(col.key, e)}
                     className={`group px-2.5 py-3 font-semibold whitespace-nowrap cursor-pointer select-none hover:bg-gray-100/80 transition-colors ${isSorted ? 'text-maroon-700 bg-maroon-50/50' : ''}`}
-                    title={tr("Click to sort (↓→↑→clear). Shift+Click for multi-column sort.")}>
+                    title={tr("Sort")}>
                     <span className="inline-flex items-center gap-0.5">
                       {tr('Highest Bid (₹)')}
                       {isSorted ? (
@@ -634,7 +614,7 @@ export default function Auction() {
                 return (
                   <th onClick={(e) => handleColumnClick(col.key, e)}
                     className={`group px-2.5 py-3 font-semibold whitespace-nowrap cursor-pointer select-none hover:bg-gray-100/80 transition-colors ${isSorted ? 'text-maroon-700 bg-maroon-50/50' : ''}`}
-                    title={tr("Click to sort (↓→↑→clear). Shift+Click for multi-column sort.")}>
+                    title={tr("Sort")}>
                     <span className="inline-flex items-center gap-0.5">
                       {tr('Status')}
                       {isSorted ? (
@@ -657,7 +637,7 @@ export default function Auction() {
             </tr></thead>
             <tbody className="divide-y divide-gray-100">
               {displayRows.map((a) => (
-                <tr key={a.id} className="hover:bg-gray-50/60">
+                <tr key={a.id} data-focus-id={a.code} className="hover:bg-gray-50/60">
                   <td className="px-2.5 py-3 font-mono text-[0.75rem] text-gray-500 whitespace-nowrap">{a.code}</td>
                   <td className="px-2.5 py-3 font-semibold text-gray-800">{tr(a.item)}
                     {a.from_stock && <div className="text-[0.6875rem] font-normal font-mono text-violet-700">{tagRange(a.pieces.map((p) => p.tag_id))}</div>}
@@ -971,13 +951,20 @@ export default function Auction() {
             <form onSubmit={submitResult} className="relative bg-white rounded-xl shadow-2xl w-full max-w-md">
               <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
                 <div><h3 className="font-serif text-lg font-bold text-maroon-800"><T>Record Result</T></h3>
-                  <div className="text-[0.75rem] text-gray-500">{m.a.code} · {tr(m.a.item)} · {tr('Base')} {inr(m.a.base_amount)}</div></div>
+                  <div className="text-[0.75rem] text-gray-500">{m.a.code}</div></div>
                 <button type="button" onClick={() => setResultModal(null)} className="text-gray-400 hover:text-maroon-700"><X size={18} /></button>
               </div>
               <div className="px-5 py-4 space-y-4">
                 {m.a.verification_status === 'Rejected' && m.a.rejection_reason && (
                   <div className="bg-red-50 border border-red-100 rounded-lg px-3 py-2 text-[0.75rem] text-red-700"><b><T>Rejected</T>:</b> {tr(m.a.rejection_reason)}</div>
                 )}
+                {/* 1) the item first, then the buyer, then the amount (client, 2026-12-10) */}
+                <div className="rounded-lg border border-maroon-200 bg-maroon-50/50 px-3 py-2.5">
+                  <div className="text-[0.6875rem] uppercase tracking-wide text-gray-500"><T>Item</T></div>
+                  <div className="font-semibold text-[0.9375rem] text-gray-800">{tr(m.a.item)}</div>
+                  {m.a.description && <div className="text-[0.75rem] text-gray-600 mt-0.5">{m.a.description}</div>}
+                  <div className="text-[0.75rem] text-gray-600 mt-0.5">{tr('Base')} <b>{inr(m.a.base_amount)}</b></div>
+                </div>
                 <div className="grid gap-2">
                   {OUTCOMES.map(([v, label, hint]) => (
                     <label key={v} className={`flex items-start gap-2.5 border rounded-lg px-3 py-2 cursor-pointer ${m.outcome === v ? 'border-maroon-400 bg-maroon-50/40' : 'border-gray-200'}`}>
@@ -987,9 +974,6 @@ export default function Auction() {
                   ))}
                 </div>
                 {m.outcome !== 'Unsold' && (<>
-                  <div><label className="label">{m.outcome === 'Completed' ? <T>Winning Bid (₹) *</T> : <T>Highest Bid So Far (₹)</T>}</label>
-                    <NumberField required={m.outcome === 'Completed'} min={String(Number(m.a.base_amount) || 0)} step="1" prefix="₹" value={m.amount} onChange={(e) => set({ amount: e.target.value })} />
-                    <div className="text-[0.6875rem] text-gray-500 mt-1">{tr('Base amount ₹{amount} — the bid cannot be below it.').replace('{amount}', Number(m.a.base_amount).toLocaleString('en-IN'))}</div></div>
                   <div><label className="label">{m.outcome === 'Completed' ? <T>Winning Bidder *</T> : <T>Highest Bidder</T>}</label>
                     <input required={m.outcome === 'Completed'} maxLength={120} className="input" value={m.winner} onChange={(e) => set({ winner: sanitizeName(e.target.value) })} placeholder={tr("Enter Winner / Highest Bidder Name")} /></div>
                   {m.outcome === 'Completed' && (
@@ -997,6 +981,9 @@ export default function Auction() {
                       <input required inputMode="numeric" maxLength={10} pattern="(\d{10}|•{6}\d{4})" className="input" value={m.mobile} onChange={(e) => set({ mobile: e.target.value.replace(/\D/g, '') })} placeholder={tr('10-digit mobile')} />
                       <div className="text-[0.6875rem] text-gray-500 mt-1"><T>To contact the winner for payment; the devotee is linked on this number.</T></div></div>
                   )}
+                  <div><label className="label">{m.outcome === 'Completed' ? <T>Winning Bid (₹) *</T> : <T>Highest Bid So Far (₹)</T>}</label>
+                    <NumberField required={m.outcome === 'Completed'} min={String(Number(m.a.base_amount) || 0)} step="1" prefix="₹" value={m.amount} onChange={(e) => set({ amount: e.target.value })} />
+                    <div className="text-[0.6875rem] text-gray-500 mt-1">{tr('Base amount ₹{amount} — the bid cannot be below it.').replace('{amount}', Number(m.a.base_amount).toLocaleString('en-IN'))}</div></div>
                 </>)}
                 <div><label className="label"><T>No. of Bidders</T></label>
                   <NumberField min="0" step="1" value={m.bids} onChange={(e) => set({ bids: e.target.value })} /></div>
@@ -1072,10 +1059,9 @@ export default function Auction() {
               {/* Temple header */}
               <div className="text-center border-b border-dashed border-gray-300 pb-4 mb-4">
                 <div className="flex items-center justify-center gap-3 mb-2">
-                  <img src="/images/temple-logo.png" alt={tr("Shri Shirdi Sai Baba Temple")} className="w-12 h-12 rounded-full object-cover" onError={(e) => e.target.style.display = 'none'} />
+                  <img src="/images/temple-logo.png" alt={tr("Shri Shirdi Sai Prem Samaj")} className="w-12 h-12 rounded-full object-cover" onError={(e) => e.target.style.display = 'none'} />
                   <div>
-                    <div className="font-serif text-lg font-bold text-maroon-800">{tr('Shri Shirdi Sai Baba Temple')}</div>
-                    <div className="text-sm text-gray-600">శ్రీ షిర్డీ సాయిబాబా దేవస్థానం</div>
+                    <TempleHeading nameClass="font-serif text-lg font-bold text-maroon-800" placeClass="text-sm text-gray-600" />
                   </div>
                 </div>
                 <div className="text-base font-semibold text-gray-800 mt-3"><T>Auction Payment Receipt</T></div>

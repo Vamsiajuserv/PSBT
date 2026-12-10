@@ -18,6 +18,7 @@ from app.models import Base, DailyClosing, Donation, StockItem, StoreLocation, U
 from app.routers import stock_report as sr
 from app.routers import waste as w
 from app.schemas import DonationVoidIn
+from tests.committee_fixture import approver
 
 
 class OtherSaleMoney(unittest.TestCase):
@@ -46,7 +47,8 @@ class OtherSaleMoney(unittest.TestCase):
         return cm.exception.detail
 
     def sell(self, user=None, **kw):
-        body = {"material": "Old Paper", "weight_kg": 10, "rate": 20, "buyer_name": "Raju Scrap", "mode": "Cash", **kw}
+        body = {"material": "Old Paper", "weight_kg": 10, "rate": 20, "buyer_name": "Raju Scrap", "mode": "Cash",
+                "committee_member_id": approver(self.db), **kw}
         return w.create_sale(body, self.req, self.db, user or self.counter)
 
     def test_mode_and_the_one_utr_rule(self):

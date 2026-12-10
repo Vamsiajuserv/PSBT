@@ -19,7 +19,10 @@ import { toast } from '../../components/common/Dialog.jsx'
 import ResetButton from '../../components/common/ResetButton.jsx'
 import usePickList from '../../hooks/usePickList.js'
 import { useTemple } from '../../lib/SiteContext.jsx'
+import { templeHeading } from '../../lib/templeName.js'
+import TempleHeading from '../../components/common/TempleHeading.jsx'
 import { useFilterParams } from '../../hooks/useUrlState.js'
+import { PrintMobileToggle, usePrintMobile } from '../../components/admin/PrintMobile.jsx'
 import { todayIST } from '../../lib/slots.js'
 
 const EMPTY = { name: '', mobile: '', email: '', city: '', gothram: '', nakshatram: '', pan_number: '', address: '', preferred_language: 'English', dob: '', status: 'Active', notes: '' }
@@ -73,7 +76,8 @@ const escapeHtml = (str) => {
 }
 
 // Print devotee data based on selected section
-function printDevoteeSection(dev, stats, temple, tab, data, canSeeAmounts = true, lang = 'en') {
+// showMobile: only when an admin ticked "Include mobile numbers" (2026-12-10)
+function printDevoteeSection(dev, stats, temple, tab, data, canSeeAmounts = true, lang = 'en', showMobile = false) {
   // Labels go through tr(); free-text values through esc(tr(..)) so known
   // vocabulary (poojas, funds, statuses) prints in the active language too.
   const L = (s) => escapeHtml(tr(s))
@@ -119,20 +123,19 @@ function printDevoteeSection(dev, stats, temple, tab, data, canSeeAmounts = true
   `
 
   // In Telugu the temple's Telugu name is the heading (no English line above it).
-  const templeTitle = lang === 'te'
-    ? (temple?.nameTelugu || tr(temple?.name || 'Shri Shirdi Sai Baba Temple'))
-    : (temple?.name || 'Shri Shirdi Sai Baba Temple')
+  const brand = templeHeading(temple, lang)
+  const templeTitle = brand.title
   const headerHtml = `
     <div class="header">
       <img src="/images/temple-logo.png" alt="${escapeHtml(templeTitle)}" style="width: 60px; height: 60px; border-radius: 50%; margin-bottom: 8px; object-fit: cover;" onerror="this.style.display='none'" />
       <div class="temple-name">${escapeHtml(templeTitle)}</div>
-      ${lang === 'te' ? '' : '<div class="temple-name-te">శ్రీ షిర్డీ సాయిబాబా దేవస్థానం</div>'}
+      <div class="temple-name-te">${escapeHtml(brand.place)}</div>
       <div class="temple-address">${escapeHtml((lang === 'te' && temple?.addressTe) || temple?.address || tr('Dwarkapuri Colony, Punjagutta, Hyderabad, Telangana'))}</div>
     </div>
     <div class="devotee-info">
       <div><strong>${L('Name')}:</strong> ${escapeHtml(personName(dev, lang))}</div>
       <div><strong>${L('ID')}:</strong> ${escapeHtml(dev.code)}</div>
-      <div><strong>${L('Phone')}:</strong> ${escapeHtml(dev.mobile)}</div>
+      ${showMobile ? `<div><strong>${L('Phone')}:</strong> ${escapeHtml(dev.mobile)}</div>` : ''}
       <div><strong>${L('Status')}:</strong> ${V(dev.status)}</div>
     </div>
   `
@@ -307,10 +310,10 @@ export default function Devotees() {
 
   // filters - persisted in URL for state preservation across navigation
   const {
-    q, setQ, city, setCity, status, setStatus, page, setPage, setFilters,
+    q, setQ, city, setCity, status, setStatus, page, setPage, setFilters, applied: A, appliedKey, apply,
   } = useFilterParams({
     q: '', city: '', status: '', page: 1,
-  })
+  }, { draft: ['q', 'city', 'status'] })   // fields wait for Apply; the list uses A (2026-12-10)
   const [saving, setSaving] = useState(false)
   const [saveErr, setSaveErr] = useState('')
   const [fieldErrors, setFieldErrors] = useState({})
@@ -379,7 +382,7 @@ export default function Devotees() {
     try {
       const [s, list] = await Promise.all([
         DevoteesAPI.stats().catch(() => null),
-        DevoteesAPI.list({ q, city, status, page, size: PAGE_SIZE, sort_by: sorts[0]?.key || '', sort_dir: sorts[0]?.direction || 'desc' }),
+        DevoteesAPI.list({ q: A.q, city: A.city, status: A.status, page, size: PAGE_SIZE, sort_by: sorts[0]?.key || '', sort_dir: sorts[0]?.direction || 'desc' }),
       ])
       if (s) setStats(s)
       setRows(Array.isArray(list?.items) ? list.items : [])
@@ -387,11 +390,11 @@ export default function Devotees() {
     } catch (ex) {
       setLoadErr(getErrorMessage(ex, LOAD_ERROR)); setRows([]); setTotal(0)
     } finally { setLoading(false) }
-  }, [q, city, status, page, sorts])
+  }, [A.q, A.city, A.status, page, sorts])
   // Apply starts the new search from page 1 (it used to stay on e.g. page 5 of the old results)
-  const applyFilters = () => { if (page !== 1) setPage(1); else setReloadTrigger((t) => t + 1) }
-  // Load on initial mount, page changes, or reload trigger
-  useEffect(() => { load() }, [page, reloadTrigger]) // eslint-disable-line react-hooks/exhaustive-deps
+  const applyFilters = () => apply({ page: 1 })
+  // Load on initial mount, page changes, applied filters (Apply / Clear / a link), or reload trigger
+  useEffect(() => { load() }, [page, appliedKey, reloadTrigger]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const [allCities, setAllCities] = useState([])
   useEffect(() => { DevoteesAPI.list({ size: 500 }).then((r) => setAllCities([...new Set((r?.items || []).map((d) => d.city).filter(Boolean))].sort())).catch(() => toast(tr('Failed to load cities'), 'error')) }, [])
@@ -417,6 +420,7 @@ export default function Devotees() {
     if (!panResult.valid) errors.pan_number = panResult.error
     // a date of birth cannot be in the future (FORM-RULES 2026-12-09; the server checks the same)
     if (modal.data.dob && modal.data.dob > todayIST()) errors.dob = tr('The date of birth cannot be in the future.')
+    else if (modal.data.dob && modal.data.dob < '1900-01-01') errors.dob = tr('Check the year of the date of birth.')
 
     if (Object.keys(errors).length > 0) {
       setFieldErrors(errors)
@@ -459,7 +463,7 @@ export default function Devotees() {
 
   return (
     <div>
-      <PageTitle title={tr("Devotee Management")} subtitle={tr("Maintain devotee master and view their activity history across temple services.")}
+      <PageTitle title={tr("Devotee Management")} subtitle={tr("Devotee records and their activity.")}
         actions={canWrite && <button onClick={() => { setSaveErr(''); setModal({ mode: 'create', data: { ...EMPTY } }) }} className="btn-maroon !py-2.5"><Plus size={16} />{' '}<T>Add New Devotee</T></button>} />
 
       {user?.role !== 'Counter Staff' && (
@@ -526,7 +530,7 @@ export default function Devotees() {
             <Select value={status} onChange={(e) => setStatus(e.target.value)} className="input" aria-label={tr("Filter by status")}><option value="">{tr("All Status")}</option><option value="Active">{tr("Active")}</option><option value="Inactive">{tr("Inactive")}</option></Select>
           </div>
           <button onClick={applyFilters} className="btn-maroon !py-2.5 shrink-0"><Search size={14} />{' '}<T>Apply</T></button>
-          <button onClick={() => { setFilters({ q: '', city: '', status: '', page: 1 }); setReloadTrigger(t => t + 1) }} className="btn-outline !py-2.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>
+          <button onClick={() => setFilters({ q: '', city: '', status: '', page: 1 })} className="btn-outline !py-2.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>
         </div>
         </FilterPanel>
 
@@ -541,7 +545,7 @@ export default function Devotees() {
                 return (
                   <th key={col.key} onClick={(e) => handleColumnClick(col.key, e)}
                     className={`group px-4 py-3 font-semibold whitespace-nowrap cursor-pointer select-none hover:bg-gray-100/80 transition-colors ${isSorted ? 'text-maroon-700 bg-maroon-50/50' : ''}`}
-                    title={tr("Click to sort (↓→↑→clear). Shift+Click for multi-column sort.")}>
+                    title={tr("Sort")}>
                     <span className="inline-flex items-center gap-0.5">
                       {tr(col.label)}
                       {isSorted ? (
@@ -663,7 +667,7 @@ export default function Devotees() {
                   : <div className="text-[0.6875rem] text-gray-400 mt-0.5"><T>Required for 80G receipts above ₹50,000</T></div>}
               </div>
               <div><label className="label"><T>Date of Birth</T></label>
-                <DateField className="input" value={modal.data.dob || ''} max={todayIST()} onChange={(e) => { setFieldErrors((p) => ({ ...p, dob: null })); setModal({ ...modal, data: { ...modal.data, dob: e.target.value } }) }} />
+                <DateField className="input" value={modal.data.dob || ''} min="1900-01-01" max={todayIST()} onChange={(e) => { setFieldErrors((p) => ({ ...p, dob: null })); setModal({ ...modal, data: { ...modal.data, dob: e.target.value } }) }} />
                 {fieldErrors.dob && <div className="text-[0.7rem] text-red-500 mt-0.5">{fieldErrors.dob}</div>}
               </div>
               <div><label className="label"><T>Status</T></label>
@@ -694,6 +698,7 @@ export default function Devotees() {
 
 function DevoteeDrawer({ d, tab, setTab, onClose, canSeeAmounts }) {
   const { lang } = useLang()
+  const [showMobile] = usePrintMobile()   // phone on the printout only when an admin ticked it (2026-12-10)
   const temple = useTemple()
   const dev = d.devotee || {}
   const initials = (dev.name || '?').split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase()
@@ -852,7 +857,8 @@ function DevoteeDrawer({ d, tab, setTab, onClose, canSeeAmounts }) {
         </div>
 
         <div className="px-4 py-2 border-t border-gray-100 flex gap-2 sticky bottom-0 bg-white print:hidden">
-          <button type="button" onClick={() => printDevoteeSection(dev, stats, temple, tab, { bookings, donations, annadanam, auction }, canSeeAmounts, lang)} className="btn-outline flex-1 justify-center text-xs py-1.5"><Printer size={12} />{' '}<T>Print</T></button>
+          <PrintMobileToggle className="text-xs" />
+          <button type="button" onClick={() => printDevoteeSection(dev, stats, temple, tab, { bookings, donations, annadanam, auction }, canSeeAmounts, lang, showMobile)} className="btn-outline flex-1 justify-center text-xs py-1.5"><Printer size={12} />{' '}<T>Print</T></button>
           <button type="button" onClick={onClose} className="btn-maroon flex-1 justify-center text-xs py-1.5"><T>Close</T></button>
         </div>
 
@@ -862,9 +868,8 @@ function DevoteeDrawer({ d, tab, setTab, onClose, canSeeAmounts }) {
 
             {/* Temple Header - No Border */}
             <div style={{ padding: '15px 20px', marginBottom: '25px', textAlign: 'center' }}>
-              <img src="/images/temple-logo.png" alt={tr("Shri Shirdi Sai Baba Temple")} style={{ width: '70px', height: '70px', borderRadius: '50%', marginBottom: '10px', objectFit: 'cover' }} onError={(e) => e.target.style.display = 'none'} />
-              <div style={{ fontWeight: 'bold', fontSize: '22px', marginBottom: '3px' }}>{lang === 'te' ? (temple?.nameTelugu || tr(temple?.name || 'Shri Shirdi Sai Baba Temple')) : (temple?.name || 'Shri Shirdi Sai Baba Temple')}</div>
-              {lang !== 'te' && <div style={{ fontSize: '16px', marginBottom: '5px' }}>శ్రీ షిర్డీ సాయిబాబా దేవస్థానం</div>}
+              <img src="/images/temple-logo.png" alt={templeHeading(temple, lang).title} style={{ width: '70px', height: '70px', borderRadius: '50%', marginBottom: '10px', objectFit: 'cover' }} onError={(e) => e.target.style.display = 'none'} />
+              <TempleHeading nameStyle={{ fontWeight: 'bold', fontSize: '22px', marginBottom: '3px' }} placeStyle={{ fontSize: '15px', marginBottom: '5px' }} />
               <div style={{ fontSize: '14px', color: '#333' }}>{(lang === 'te' && temple?.addressTe) || temple?.address || tr('Dwarkapuri Colony, Punjagutta, Hyderabad, Telangana')}</div>
             </div>
 
@@ -877,7 +882,7 @@ function DevoteeDrawer({ d, tab, setTab, onClose, canSeeAmounts }) {
               <table style={{ width: '100%', fontSize: '16px', borderCollapse: 'collapse' }}>
                 <tbody>
                   <tr><td style={{ padding: '12px 20px', color: '#555', width: '150px', borderBottom: '1px solid #ddd' }}>{tr('Name')}:</td><td style={{ padding: '12px 20px', fontWeight: '600', borderBottom: '1px solid #ddd' }}>{personName(dev, lang)}</td></tr>
-                  <tr><td style={{ padding: '12px 20px', color: '#555', borderBottom: '1px solid #ddd' }}>{tr('Phone')}:</td><td style={{ padding: '12px 20px', borderBottom: '1px solid #ddd' }}>{dev.mobile || '—'}</td></tr>
+                  {showMobile && <tr><td style={{ padding: '12px 20px', color: '#555', borderBottom: '1px solid #ddd' }}>{tr('Phone')}:</td><td style={{ padding: '12px 20px', borderBottom: '1px solid #ddd' }}>{dev.mobile || '—'}</td></tr>}
                   <tr><td style={{ padding: '12px 20px', color: '#555', borderBottom: '1px solid #ddd' }}>{tr('Email')}:</td><td style={{ padding: '12px 20px', borderBottom: '1px solid #ddd' }}>{dev.email || '—'}</td></tr>
                   <tr><td style={{ padding: '12px 20px', color: '#555', borderBottom: '1px solid #ddd' }}>{tr('City')}:</td><td style={{ padding: '12px 20px', borderBottom: '1px solid #ddd' }}>{dev.city || '—'}</td></tr>
                   <tr><td style={{ padding: '12px 20px', color: '#555', borderBottom: '1px solid #ddd' }}>{tr('Registered On')}:</td><td style={{ padding: '12px 20px', borderBottom: '1px solid #ddd' }}>{fmtDate(dev.registered_on)}</td></tr>

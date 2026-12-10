@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { useFocusRow, usePushKey } from '../../../hooks/useFocusRow.js'
 import { Plus, X, CheckCircle2, XCircle, Tag, Search, RotateCcw } from 'lucide-react'
 import { PageTitle, Pill, Pager, fmtStamp, fmtDate, FilterPanel } from '../../../components/admin/ui.jsx'
 import { StoresAPI, getErrorMessage } from '../../../api/client.js'
@@ -10,6 +11,8 @@ import { confirmDialog, promptDialog, toast } from '../../../components/common/D
 import { T, tr, personName, useLang } from '../../../i18n/LanguageContext.jsx'
 import { TagItemsDrawer, canManageStores, useStoresMeta, staffName } from './shared.jsx'
 import ResetButton from '../../../components/common/ResetButton.jsx'
+import CommitteeMemberSelect, { ApproverNote, canApprove } from '../../../components/admin/CommitteeMemberSelect.jsx'
+import { addDaysISO } from '../../../lib/planTerms.js'
 import { validatePhone } from '../../../lib/validation.js'
 
 // One screen for stock that did not come from a donation (Bought Items merged in, 2026-11-16).
@@ -19,12 +22,13 @@ const BOUGHT = 'Temple purchase'
 const SOURCES = [BOUGHT, 'Opening balance (physical count)', 'Old stock in store', 'Received without receipt', 'Other']
 const sourceLabel = (s) => (s === BOUGHT ? 'Bought from a shop' : s)
 const todayIST = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+const BILL_BACK_DAYS = 30            // a bill date at most 30 days back (client, 2026-12-10)
 const SIZE = 25
 const NO_FILTER = { status: '', q: '', category_id: '', source: '', date_from: '', date_to: '' }
 const STATUS_TONE = { 'Pending Verification': 'amber', Verified: 'green', Rejected: 'red' }
 const errText = (ex, fallback) => tr(getErrorMessage(ex, fallback)).replace(/^Value error, /, '')
 const empty = () => ({ category_id: '', quantity: '', source: SOURCES[0], donor_name: '', donor_mobile: '', location_id: '', reason: '', expiry_date: '',
-  shop_name: '', bill_no: '', bill_date: todayIST(), bill_amount: '' })
+  shop_name: '', bill_no: '', bill_date: todayIST(), bill_amount: '', committee_member_id: '' })
 
 export default function ManualEntries() {
   const { user } = useAuth()
@@ -39,15 +43,22 @@ export default function ManualEntries() {
   // ?source=Temple purchase (old "Bought Items" links) or ?status=Pending Verification (the "waiting for
   // committee" links and alerts — 2026-12-08) opens the list already filtered
   const [params] = useSearchParams()
+  // an alert opens its entry: ?q=<entry no.>&focus=<entry no.> (2026-12-10) — highlighted, any status
+  useFocusRow()
+  const pushKey = usePushKey()
   const start = { ...NO_FILTER, ...(SOURCES.includes(params.get('source')) && { source: params.get('source') }),
-    ...(params.get('status') in STATUS_TONE && { status: params.get('status') }) }
+    ...(params.get('status') in STATUS_TONE && { status: params.get('status') }), ...(params.get('q') && { q: params.get('q') }) }
   const [f, setF] = useState(start)
   const [applied, setApplied] = useState(start)
-  // an alert clicked while already here (?status=…) applies its filter (2026-12-08)
+  // an alert clicked while already here applies its filter (2026-12-08) — even the same one again (2026-12-10)
   const urlStatus = params.get('status')
+  const urlQ = params.get('q')
   useEffect(() => {
-    if (urlStatus in STATUS_TONE) { const z = { ...NO_FILTER, status: urlStatus }; setF(z); setApplied(z); setPage(1) }
-  }, [urlStatus]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (urlStatus in STATUS_TONE || urlQ) {
+      const z = { ...NO_FILTER, ...(urlStatus in STATUS_TONE && { status: urlStatus }), ...(urlQ && { q: urlQ }) }
+      setF(z); setApplied(z); setPage(1)
+    }
+  }, [urlStatus, urlQ, pushKey]) // eslint-disable-line react-hooks/exhaustive-deps
   const [page, setPage] = useState(1)
   const [total, setTotal] = useState(0)
   const [rows, setRows] = useState([])
@@ -88,9 +99,12 @@ export default function ManualEntries() {
       : !isQty && !cat.weight && !Number.isInteger(q) ? tr('Enter a whole number of pieces.')
       : !isQty && !drawer.location_id ? tr('Choose the store location for these pieces.')
       : isQty && drawer.expiry_date && drawer.expiry_date < todayIST() ? tr('This stock is already past its best-before date — do not add it to stock.')
-      : bought && drawer.bill_no.trim() && drawer.bill_date > todayIST() ? tr('The bill date cannot be in the future.')
+      : bought && drawer.bill_date && drawer.bill_date > todayIST() ? tr('The bill date cannot be in the future.')
+      : bought && drawer.bill_no.trim() && drawer.bill_date && drawer.bill_date < addDaysISO(todayIST(), -BILL_BACK_DAYS) ? tr('The bill date can be at most {n} days back.').replace('{n}', BILL_BACK_DAYS)
       : !bought && drawer.donor_mobile.trim() && !validatePhone(drawer.donor_mobile.trim()).valid ? validatePhone(drawer.donor_mobile.trim()).error
-      : !bought && drawer.reason.trim().length < 5 ? tr('Enter the reason (at least 5 characters).') : ''
+      : !bought && drawer.reason.trim().length < 5 ? tr('Enter the reason (at least 5 characters).')
+      // without a bill no.: ONE committee member verifies it (2026-12-10)
+      : !(bought && drawer.bill_no.trim()) && !drawer.committee_member_id ? tr('Choose the committee member who will verify this entry.') : ''
     if (problem) { setErr(problem); return }
     busy.current = true; setSaving(true); setErr('')
     try {
@@ -99,6 +113,7 @@ export default function ManualEntries() {
         donor_name: drawer.donor_name.trim() || null, donor_mobile: drawer.donor_mobile.trim() || null,
         location_id: isQty ? null : Number(drawer.location_id), reason: drawer.reason.trim() || null,
         expiry_date: isQty && drawer.expiry_date ? drawer.expiry_date : null,
+        committee_member_id: !(bought && drawer.bill_no.trim()) ? Number(drawer.committee_member_id) : null,
         ...(bought ? { shop_name: drawer.shop_name.trim() || null, bill_no: drawer.bill_no.trim() || null,
           bill_date: drawer.bill_no.trim() ? drawer.bill_date || null : null, bill_amount: drawer.bill_amount !== '' ? Number(drawer.bill_amount) : null } : {}),
       })
@@ -127,8 +142,8 @@ export default function ManualEntries() {
 
   return (
     <div>
-      <PageTitle title={tr('Purchased Items')} subtitle={tr('Stock that did not come from a donation — bought from a shop, opening balance, old stock.')}
-        help={tr('Bought from a shop with a bill no.: counts at once — the bill is the proof. Without a bill (and opening balance, old stock…): a committee member verifies it first.')}
+      <PageTitle title={tr('Purchased Items')} subtitle={tr('Stock bought or entered without a donation.')}
+        help={tr('With a bill no.: counted at once. Without a bill: a committee member verifies it first.')}
         actions={canWrite && <button onClick={() => { setErr(''); setDrawer(empty()) }} className="btn-maroon !py-2.5"><Plus size={16} />{' '}<T>Add Purchased Item</T></button>} />
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
         <FilterPanel>
@@ -162,7 +177,7 @@ export default function ManualEntries() {
             </tr></thead>
             <tbody className="divide-y divide-gray-100">
               {rows.map((m) => (
-                <tr key={m.id} className="hover:bg-gray-50/60 align-top">
+                <tr key={m.id} data-focus-id={m.code} className="hover:bg-gray-50/60 align-top">
                   <td className="px-4 py-3"><div className="font-mono text-[0.78rem]">{m.code}</div><div className="text-[0.6875rem] text-gray-400">{staffName(m.created_by)} · {fmtStamp(m.created_at)}</div></td>
                   <td className="px-4 py-3"><div className="font-semibold text-gray-800">{tr(m.item_name)}</div><div className="text-[0.75rem] text-gray-500">{m.quantity} {tr(m.unit || '')} · {tr(m.location || '—')}</div>
                     {m.expiry_date && <div className="text-[0.6875rem] text-amber-700">{tr('Expiry date')} {fmtDate(m.expiry_date)}</div>}</td>
@@ -171,12 +186,13 @@ export default function ManualEntries() {
                   <td className="px-4 py-3 text-gray-700 max-w-[18rem]">{tr(m.reason)}</td>
                   <td className="px-4 py-3"><Pill tone={STATUS_TONE[m.status]}>{tr(m.status)}</Pill>
                     {m.verified_by && <div className="text-[0.6875rem] text-gray-500 mt-1">{staffName(m.verified_by)}</div>}
+                    {m.status === 'Pending Verification' && <ApproverNote row={m} className="mt-1" />}
                     {m.rejection_reason && <div className="text-[0.6875rem] text-red-600 mt-1">{tr(m.rejection_reason)}</div>}
                     {m.tagging && <div className={`text-[0.6875rem] mt-1 ${m.tagging.complete ? 'text-emerald-700' : 'text-amber-700'}`}>
                       {m.tagging.complete ? `✓ ${tr('All tagged')}` : `${tr('Tagged')} ${m.tagging.done} / ${m.tagging.needed}`}</div>}</td>
                   {rowActs && (
                   <td className="px-4 py-3"><div className="flex gap-1.5 flex-nowrap">
-                    {isCommittee && m.status === 'Pending Verification' && m.created_by !== user?.username && (<>
+                    {isCommittee && m.status === 'Pending Verification' && canApprove(user, m, m.created_by) && (<>
                       <button onClick={() => verify(m)} title={tr('Verify')} aria-label={tr('Verify')} className="w-8 h-8 grid place-items-center rounded-lg border border-emerald-200 text-emerald-700 hover:bg-emerald-50"><CheckCircle2 size={15} /></button>
                       <button onClick={() => reject(m)} title={tr('Reject')} aria-label={tr('Reject')} className="w-8 h-8 grid place-items-center rounded-lg border border-red-200 text-red-600 hover:bg-red-50"><XCircle size={15} /></button>
                     </>)}
@@ -223,7 +239,7 @@ export default function ManualEntries() {
                     <div><label className="label"><T>Bill no.</T></label>
                       <input className="input" maxLength={60} value={drawer.bill_no} onChange={(e) => setDrawer({ ...drawer, bill_no: e.target.value })} /></div>
                     <div><label className="label"><T>Bill date</T></label>
-                      <DateField max={todayIST()} value={drawer.bill_date} onChange={(e) => setDrawer({ ...drawer, bill_date: e.target.value })} /></div>
+                      <DateField min={addDaysISO(todayIST(), -BILL_BACK_DAYS)} max={todayIST()} value={drawer.bill_date} onChange={(e) => setDrawer({ ...drawer, bill_date: e.target.value })} /></div>
                   </div>
                   <div><label className="label"><T>Bill amount (optional)</T></label>
                     <NumberField min="0" step="1" prefix="₹" value={drawer.bill_amount} onChange={(e) => setDrawer({ ...drawer, bill_amount: e.target.value })} /></div>
@@ -243,7 +259,10 @@ export default function ManualEntries() {
                 </Select></div>}
               <div><label className="label">{drawer.source === BOUGHT ? <T>Note (optional)</T> : <T>Reason *</T>}</label>
                 <textarea required={drawer.source !== BOUGHT} minLength={drawer.source === BOUGHT ? undefined : 5} maxLength={500} rows={3} className="input" value={drawer.reason} onChange={(e) => setDrawer({ ...drawer, reason: e.target.value })} placeholder={tr('e.g. Found in store during October audit, not on record')} /></div>
-              <div className="text-[0.75rem] text-gray-600 bg-blue-50/60 border border-blue-100 rounded-lg px-3 py-2"><T>For oil, ghee, rice and other quantity items, choose "Opening balance (physical count)" to enter what is already in the store. After verification it adds to Consumables Stock.</T></div>
+              {!(drawer.source === BOUGHT && drawer.bill_no.trim()) && (
+                <CommitteeMemberSelect label="Committee member to verify *" value={drawer.committee_member_id}
+                  onChange={(v) => setDrawer({ ...drawer, committee_member_id: v })} />)}
+              <div className="text-[0.75rem] text-gray-600 bg-blue-50/60 border border-blue-100 rounded-lg px-3 py-2"><T>Oil, ghee, rice already in store: choose "Opening balance (physical count)".</T></div>
             </div>
             {/* Reset · Save / Send for verification (form rules, 2026-12-09): no Cancel — the drawer's X closes it */}
             <div className="px-6 py-4 border-t border-gray-100 sticky bottom-0 bg-white">

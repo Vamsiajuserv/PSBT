@@ -21,7 +21,7 @@ export default function Annadanam() {
 
   return (
     <div>
-      <PageTitle title={tr("Annadanam Management")} subtitle={tr("Record annadanam donations, accept payments and generate receipt for devotees.")}
+      <PageTitle title={tr("Annadanam Management")} subtitle={tr("Record annadanam donations and print receipts.")}
         actions={canWrite ? <button onClick={() => setDrawer(true)} className="btn-maroon !py-2.5"><Plus size={16} />{' '}<T>Record Annadanam Donation</T></button> : <span className="px-2.5 py-1 rounded-full text-[0.6875rem] font-semibold bg-blue-50 text-blue-700"><T>View only</T></span>} />
 
       <AnnadanamRegister key={listKey} />

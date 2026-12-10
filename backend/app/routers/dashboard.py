@@ -6,12 +6,11 @@ from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..models import (User, Booking, Donation, HundiCollection, Auction, Annadanam,
-                      WasteSale, OpenSale, AuditLog, Festival)
+                      WasteSale, OpenSale, AuditLog)
 from ..schemas import AuditOut
-from ..security import RequireModule, RequireRole, ADMIN_ROLES, get_current_user, log_action, client_ip
+from ..security import RequireModule, RequireRole, get_current_user, log_action, client_ip
 from ..helpers import fmt_ist_time, sort_expr, apply_column_filters
 from ..helpers import ist_day, ist_today
-from .almanac import pending_review_count, pending_review_count_for_year
 
 router = APIRouter(prefix="/api", tags=["dashboard"])
 
@@ -197,32 +196,9 @@ def dashboard(start: str = "", end: str = "", day: str = "",
         alerts.append({"type": "auction", "key": "auction_open",
                        "params": {"count": open_auc},
                        "text": f"{open_auc} auction(s) open — record the result when concluded"})
-    next_fest = (db.query(Festival).filter(Festival.status == "Active",
-                                           Festival.start_date.isnot(None),
-                                           Festival.start_date >= real_today)
-                 .order_by(Festival.start_date).first())
-    # Only the Administrator enters committee prices (Festival Master is admin-only) (2026-12-08)
-    if next_fest and user.role in ADMIN_ROLES:
-        alerts.append({"type": "festival", "key": "festival_upcoming", "link": "/admin/festivals",
-                       "params": {"festival": next_fest.name,
-                                  "date": next_fest.start_date.strftime('%d %b %Y')},
-                       "text": f"{next_fest.name} begins {next_fest.start_date.strftime('%d %b %Y')} — confirm committee prices in the Festival Master"})
-
-    # Flagged Pournami / Amavasya / festival days (close calls) awaiting the Administrator's check against TTD.
-    if user.role in ADMIN_ROLES:
-        pending_almanac = pending_review_count(db)     # the next four months
-        if pending_almanac:
-            alerts.append({"type": "almanac", "key": "almanac_review",
-                           "params": {"count": pending_almanac},
-                           "text": f"{pending_almanac} almanac date(s) to confirm against the TTD calendar"})
-        # From October, a reminder to review next year once the TTD calendar is out
-        if real_today.month >= 10:
-            nxt = real_today.year + 1
-            pending_next = pending_review_count_for_year(db, nxt)
-            if pending_next:
-                alerts.append({"type": "almanac", "key": "almanac_next_year",
-                               "params": {"count": pending_next, "year": nxt},
-                               "text": f"Review the {nxt} almanac: {pending_next} date(s) to check against the TTD calendar"})
+    # The upcoming-festival line (Festival Master) and the almanac review lines (Pournami & Festivals)
+    # were removed with those screens (2026-12-10): seasons are set in Pooja Master, and every
+    # Pournami / festival day the almanac engine computes is published without a review.
 
     return {
         "range": {"start": s.isoformat(), "end": e.isoformat(), "label": range_label, "single": single},

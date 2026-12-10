@@ -8,6 +8,8 @@ import { useAuth } from '../../../auth/AuthContext.jsx'
 import { confirmDialog, promptDialog, toast } from '../../../components/common/Dialog.jsx'
 import { tr, staffName } from '../../../i18n/LanguageContext.jsx'
 import { isAdminUser } from './shared.jsx'
+import { ApproverNote, canApprove } from '../../../components/admin/CommitteeMemberSelect.jsx'
+import { usePushKey } from '../../../hooks/useFocusRow.js'
 
 const q3 = (n) => (n == null ? '—' : Number(n).toLocaleString('en-IN', { maximumFractionDigits: 3 }))
 const errText = (ex, fallback) => tr(getErrorMessage(ex, fallback)).replace(/^Value error, /, '')
@@ -20,11 +22,12 @@ export default function ShortageApprovals({ onDone }) {
   const [loadErr, setLoadErr] = useState('')     // a failed load is shown, never read as "nothing waiting" (2026-12-09)
   const load = useCallback(() => StoresAPI.countPending().then((r) => { setPending(r.items || []); setLoadErr('') })
     .catch((ex) => { setPending([]); setLoadErr(errText(ex, "Couldn't load — check your connection and retry.")) }), [])
+  const pushKey = usePushKey()       // an alert opened while already here reloads it (2026-12-10)
   useEffect(() => {
     load()
     window.addEventListener('stores:changed', load)
     return () => window.removeEventListener('stores:changed', load)
-  }, [load])
+  }, [load, pushKey])
 
   async function decide(p, ok) {
     try {
@@ -49,14 +52,16 @@ export default function ShortageApprovals({ onDone }) {
       <button onClick={load} className="underline font-semibold">{tr('Retry')}</button></div>)
   if (!pending.length) return null
   return (
-    <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50/70 px-4 py-3 text-[0.8125rem]">
-      <div className="font-semibold text-amber-900 mb-1.5"><AlertTriangle size={14} className="inline mr-1" />{tr('Stock count shortages waiting for the committee')}</div>
+    // compact (2026-12-10): shown only while something waits; one line per shortage
+    <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50/70 px-3.5 py-2 text-[0.8125rem]">
+      <div className="font-semibold text-amber-900 mb-1"><AlertTriangle size={14} className="inline mr-1" />{tr('Stock count shortages waiting for the committee')} ({pending.length})</div>
       {pending.map((p) => (
-        <div key={p.id} className="flex flex-wrap items-center gap-2 py-1 border-t border-amber-100 first:border-0">
-          <span className="font-mono text-[0.75rem]">{p.code}</span><b>{tr(p.item)}</b>
+        <div key={p.id} data-focus-id={p.code} className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1 border-t border-amber-100 first:border-0">
+          <span className="font-mono text-[0.8125rem]">{p.code}</span><b>{tr(p.item)}</b>
           <span>{tr('short')} {q3(p.quantity)} {tr(p.unit || '')}</span>
-          <span className="text-gray-600 text-[0.75rem]">{tr(p.notes || '')} — {staffName(p.created_by)}</span>
-          {canDecide && p.created_by !== user?.username && (
+          <span className="text-gray-600 text-[0.8125rem]">{tr(p.notes || '')} — {staffName(p.created_by)}</span>
+          <ApproverNote row={p} />
+          {canDecide && canApprove(user, p, p.created_by) && (
             <span className="ml-auto flex gap-1.5">
               <button onClick={() => decide(p, true)} className="h-7 px-2.5 rounded-lg border border-emerald-300 text-emerald-700 hover:bg-emerald-50 text-[0.75rem] font-semibold">{tr('Approve')}</button>
               <button onClick={() => decide(p, false)} className="h-7 px-2.5 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 text-[0.75rem] font-semibold">{tr('Reject')}</button>

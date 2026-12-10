@@ -19,15 +19,27 @@ from ..database import get_db
 from ..helpers import IST_OFFSET, ist_today, next_code_seq, validate_pagination
 from ..models import (ConsumableUse, Donation, DonationCategory, HundiCollection, HundiCollectionItem, ManualStockEntry,
                       Setting, StockItem, StockMovement, StoreLocation, StoreReceipt, User)
-from ..security import RequireModule, RequireRole, log_action, client_ip, STORES_OFFICER, ADMIN_ROLES
+from ..security import RequireModule, RequireRole, log_action, client_ip, STORES_OFFICER, ADMIN_ROLES, get_current_user
 from ..helpers import clean_mobile  # mobile / email format (2026-11-26)
+from ..committee import pick_member, check_approver, member_out as _member_out   # one chosen member approves (2026-12-10)
 
 router = APIRouter(prefix="/api/stores", tags=["stores"])
 read = RequireModule("Stores")
 # Every store entry (tag, place, move…) is the Stores Officer's; Counter Staff only view stock (client, 2026-11-27)
 write = RequireRole(STORES_OFFICER)            # Stores Officer + Administrator
-# Store Locations: Administrator or the Stores Officer (RequireRole always admits Administrator)
-manage_locations = RequireRole(STORES_OFFICER)
+# Store Locations: only the Administrator adds or edits them; the Stores Officer only views the list
+# (client, 2026-12-10 — the officer used to add and rename them too).
+LOC_ADMIN_ONLY = "Only the Administrator can add or change store locations."
+
+
+def _admin_only_locations(user):
+    if getattr(user, "role", None) not in ADMIN_ROLES:
+        raise HTTPException(403, LOC_ADMIN_ONLY)
+    return user
+
+
+def manage_locations(user=Depends(get_current_user)):
+    return _admin_only_locations(user)
 
 # Awaiting Placement: tagged (ID + sticker) but not yet put on a shelf — the Stores Officer
 # (or Counter / Admin) places it in a location, which makes it In Store.
@@ -119,6 +131,7 @@ class MoveIn(BaseModel):
 class WriteOffIn(BaseModel):
     reason: str = Field(..., max_length=500)
     pieces: int | None = Field(default=None, ge=1, le=500)   # a bundle: how many of its pieces are damaged (all if left out)
+    committee_member_id: int | None = None   # required: the ONE member who decides it (2026-12-10)
 
     @field_validator("reason")
     @classmethod
@@ -163,6 +176,7 @@ class ManualIn(BaseModel):
     bill_no: str | None = Field(default=None, max_length=60)
     bill_date: date | None = None
     bill_amount: Decimal | None = Field(default=None, ge=0, le=100000000)   # optional — never counter cash
+    committee_member_id: int | None = None  # without a bill no.: the ONE member who verifies it (2026-12-10)
 
     @field_validator("reason", "shop_name", "bill_no")
     @classmethod
@@ -531,14 +545,10 @@ def list_locations(db: Session = Depends(get_db), user=Depends(read)):
     return {"items": [_loc_dict(l, counts) for l in rows]}
 
 
-LOC_STATUS_ADMIN = "Only the Administrator can make a location active or inactive."
-
-
 @router.post("/locations", status_code=201)
 def create_location(body: LocationIn, request: Request, db: Session = Depends(get_db), user=Depends(manage_locations)):
+    _admin_only_locations(user)      # also checked here, not only by the route guard (2026-12-10)
     name = body.name.strip()
-    if not body.active and user.role not in ADMIN_ROLES:
-        raise HTTPException(403, LOC_STATUS_ADMIN)
     if db.query(StoreLocation).filter(func.lower(StoreLocation.name) == name.lower()).first():
         raise HTTPException(409, "A location with this name already exists.")
     seq = next_code_seq(db, "store_location", db.query(func.max(StoreLocation.id)).scalar() or 0)
@@ -555,13 +565,12 @@ RENAMED = "renamed"            # audit detail of a location rename: "<code>: ren
 @router.put("/locations/{lid}")
 def update_location(lid: int, body: LocationIn, request: Request, db: Session = Depends(get_db),
                     user=Depends(manage_locations)):
+    # Adding, editing and making a location active / inactive are the Administrator's alone
+    # (active / inactive since 2026-11-27; name, type and custodian too since 2026-12-10)
+    _admin_only_locations(user)
     loc = db.get(StoreLocation, lid)
     if not loc:
         raise HTTPException(404, "Location not found")
-    # Making a location active / inactive is a setup decision: the Administrator's (client, 2026-11-27).
-    # The Stores Officer still adds locations and edits name, type and custodian.
-    if bool(body.active) != bool(loc.active) and user.role not in ADMIN_ROLES:
-        raise HTTPException(403, LOC_STATUS_ADMIN)
     in_store = db.query(func.coalesce(func.sum(StockItem.pieces), 0)).filter(StockItem.location_id == lid,
                                                           StockItem.status.in_(ON_SHELF)).scalar() or 0
     if not body.active and in_store:
@@ -653,7 +662,7 @@ def _source_summary(db: Session, source_type: str, obj, cat) -> dict:
         base = {"source_type": "Manual", "source_id": obj.id, "source_ref": obj.code,
                 "donor_name": obj.donor_name or f"Manual — {obj.source}", "donor_mobile": obj.donor_mobile,
                 "item_name": obj.item_name, "quantity": float(obj.quantity), "unit": obj.unit,
-                "date": str(obj.verified_at.date()) if obj.verified_at else None, "location_id": obj.location_id}
+                "date": str(_ist_date(obj.verified_at)) if obj.verified_at else None, "location_id": obj.location_id}
     else:
         base = {"source_type": "Hundi", "source_id": obj.id, "source_ref": obj.code,
                 "donor_name": "Anonymous (Hundi)", "donor_mobile": None, "item_name": "Hundi valuables",
@@ -1248,6 +1257,7 @@ class CorrectIn(BaseModel):
     weight_g: Decimal | None = Field(default=None, gt=0, le=1000000)
     est_value: Decimal | None = Field(default=None, ge=0, le=100000000)   # ignored: the value comes from the receipt
     reason: str = Field(..., max_length=300)
+    committee_member_id: int | None = None   # a lower gold / silver weight: the ONE member who approves it (2026-12-10)
 
     @field_validator("reason")
     @classmethod
@@ -1291,7 +1301,7 @@ def correct_item(iid: int, body: CorrectIn, request: Request, db: Session = Depe
         setattr(item, k, v)
     if not changes and not held:
         raise HTTPException(422, "Nothing was changed.")
-    case = request_change(db, item, user, "Correction", held, body.reason) if held else None
+    case = request_change(db, item, user, "Correction", held, body.reason, body.committee_member_id) if held else None
     if item.weight_g is not None and (item.donation_id or item.hundi_id or item.manual_entry_id):
         st, sid = (("Donation", item.donation_id) if item.donation_id else ("Hundi", item.hundi_id) if item.hundi_id
                    else ("Manual", item.manual_entry_id))
@@ -1332,18 +1342,22 @@ def open_change(db: Session, item_id: int):
             .first())
 
 
-def request_change(db: Session, item: StockItem, user, kind: str, changes: dict, reason: str) -> None:
+def request_change(db: Session, item: StockItem, user, kind: str, changes: dict, reason: str,
+                   member_id: int | None = None) -> None:
     """Gold / silver: a lower weight (kind Correction), or the weight found when a lent
-    piece came back (kind Weight), waits for one Committee member — never the one who asked — in
-    Missing Items. The piece itself stays where it is (2026-11-15)."""
+    piece came back (kind Weight), waits for the committee member chosen (2026-12-10) — never the one
+    who asked — in Missing Items. The piece itself stays where it is (2026-11-15)."""
     from ..models import MissingCase
     if open_change(db, item.id):
         raise HTTPException(409, f"A change to {item.tag_id} is already waiting for the committee.")
+    member = pick_member(db, member_id, f"{item.tag_id}: a gold / silver weight change needs approval — "
+                                        "choose the committee member who will approve it.")
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     text_ = " · ".join(f"{CORRECT_LABELS[k]} {_shown(k, getattr(item, k))} → {_shown(k, v)}" for k, v in changes.items())
     case = MissingCase(stock_item_id=item.id, tag_id=item.tag_id, kind=kind, location_id=item.location_id,
                        status=CHANGE_OPEN, missing_since=now, reported_by=_who(user), reported_by_user=user.username,
-                       reported_at=now, report_reason=f"{text_} — {reason}"[:1000], changes=json.dumps(changes))
+                       reported_at=now, report_reason=f"{text_} — {reason}"[:1000], changes=json.dumps(changes),
+                       committee_member_id=member.id)
     db.add(case)
     _move(db, item, user, "Change requested", f"{text_} — {reason}")
     db.flush()
@@ -1592,12 +1606,15 @@ def write_off(iid: int, body: WriteOffIn, request: Request, db: Session = Depend
         raise HTTPException(409, f"{item.tag_id} is in Open Sale — the Committee takes it back to the store first.")
     if item.status not in ("In Store", AWAITING):
         raise HTTPException(409, f"Only a piece in store can be written off (this one is {item.status}).")
+    member = pick_member(db, getattr(body, "committee_member_id", None),
+                         "Choose the committee member who will approve the write-off.")
     # a bundle: only the damaged pieces wait for the write-off (1 torn pancha of 8); the rest stay in it
     item = take_pieces(db, item, getattr(body, "pieces", None), user, "write-off asked")
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     case = MissingCase(stock_item_id=item.id, tag_id=item.tag_id, kind="Damaged", location_id=item.location_id,
                        status="Write-off requested", missing_since=now, reported_by=_who(user),
-                       reported_by_user=user.username, reported_at=now, report_reason=body.reason)
+                       reported_by_user=user.username, reported_at=now, report_reason=body.reason,
+                       committee_member_id=member.id)
     db.add(case)
     item.status = WRITEOFF_REQ
     _move(db, item, user, "Write-off requested", f"Damaged — {body.reason}"
@@ -1623,6 +1640,7 @@ def _manual_dict(m: ManualStockEntry, names: dict) -> dict:
             "expiry_date": str(m.expiry_date) if m.expiry_date else None,
             "shop_name": m.shop_name, "bill_no": m.bill_no, "bill_date": str(m.bill_date) if m.bill_date else None,
             "bill_amount": float(m.bill_amount) if m.bill_amount is not None else None,
+            **_member_out(object_session(m), m.committee_member_id),   # who verifies it (2026-12-10)
             "created_at": m.created_at.isoformat() if m.created_at else None}
 
 
@@ -1666,6 +1684,10 @@ def list_manual(status: str = "", db: Session = Depends(get_db), user=Depends(re
                       for m in rows], "total": total, "sources": list(ALL_SOURCES)}
 
 
+# Back-date limit for a purchase bill date and a consumable use date (client, 2026-12-10)
+BACKDATE_DAYS = 30
+
+
 @router.post("/manual", status_code=201)
 def create_manual(body: ManualIn, request: Request, db: Session = Depends(get_db),
                   user=Depends(RequireRole(STORES_OFFICER))):
@@ -1682,6 +1704,8 @@ def create_manual(body: ManualIn, request: Request, db: Session = Depends(get_db
     with_bill = bought and bool(body.bill_no)
     if bought and body.bill_date and body.bill_date > ist_today():      # with a bill no. or without (2026-12-09)
         raise HTTPException(422, "The bill date cannot be in the future.")
+    if bought and body.bill_date and (ist_today() - body.bill_date).days > BACKDATE_DAYS:   # client, 2026-12-10
+        raise HTTPException(422, f"The bill date can be at most {BACKDATE_DAYS} days back.")
     if with_bill:
         dup = (db.query(ManualStockEntry).filter(ManualStockEntry.source == BOUGHT_SOURCE,
                                                  ManualStockEntry.category_id == cat.id,
@@ -1695,14 +1719,18 @@ def create_manual(body: ManualIn, request: Request, db: Session = Depends(get_db
         reason = "Bought" + (f" from {body.shop_name}" if body.shop_name else "") + (f", bill {body.bill_no}" if body.bill_no else "")
     if not reason or len(reason) < 5:
         raise HTTPException(422, "Enter the reason (at least 5 characters).")
+    donor_mobile = clean_mobile(body.donor_mobile)
+    # without a bill no.: ONE committee member, picked from the master, verifies it (2026-12-10)
+    member = None if with_bill else pick_member(db, body.committee_member_id,
+                                                "Choose the committee member who will verify this entry.")
     seq = next_code_seq(db, "manual_stock", db.query(func.max(ManualStockEntry.id)).scalar() or 0)
     m = ManualStockEntry(code=f"MSE-{seq:04d}", category_id=cat.id, item_name=cat.name, quantity=body.quantity,
                          unit=cat.unit, source=body.source, donor_name=(body.donor_name or "").strip() or None,
-                         donor_mobile=clean_mobile(body.donor_mobile), location_id=body.location_id,
+                         donor_mobile=donor_mobile, location_id=body.location_id,
                          reason=reason, expiry_date=body.expiry_date, created_by=user.username,
                          shop_name=body.shop_name, bill_no=body.bill_no,
                          bill_date=(body.bill_date or ist_today()) if with_bill else body.bill_date,
-                         bill_amount=body.bill_amount)
+                         bill_amount=body.bill_amount, committee_member_id=member.id if member else None)
     if with_bill:      # the shop bill is the proof — counts at once
         m.status, m.verified_by, m.verified_at = "Verified", _who(user), datetime.now(timezone.utc)
     db.add(m); db.commit(); db.refresh(m)
@@ -1710,7 +1738,7 @@ def create_manual(body: ManualIn, request: Request, db: Session = Depends(get_db
                detail=(f"{m.code} bought {cat.name} {_qty(body.quantity)} — {body.shop_name or '—'}, bill {body.bill_no}" if with_bill
                        else f"{m.code} {cat.name} {_qty(body.quantity)} — {reason[:80]}"), ip=client_ip(request))
     if not with_bill:
-        _manual_alert(db, "manual", m, user)        # the Committee verifies it (2026-12-08)
+        _manual_alert(db, "manual", m, user)        # the chosen member verifies it (2026-12-10)
     return _manual_dict(m, _loc_names(db))
 
 
@@ -1741,24 +1769,31 @@ def _stock_category(db: Session, category_id: int, quantity: Decimal, location_i
     return cat, None, expiry_date   # quantity items are a balance, not kept per location
 
 
-def _pending_manual(db: Session, mid: int, user) -> ManualStockEntry:
+def _pending_manual(db: Session, mid: int, user) -> tuple[ManualStockEntry, str | None]:
+    """The entry waiting for verification, and the member's name when an Administrator acts for them.
+    Only the member chosen (2026-12-10) or the Administrator; an older entry with no member: any
+    Committee member or the Administrator. Never the person who made it."""
     m = db.get(ManualStockEntry, mid)
     if not m:
         raise HTTPException(404, "Purchased item entry not found")
     if m.status != "Pending Verification":
         raise HTTPException(409, f"This entry is already {m.status.lower()}.")
-    if m.created_by == user.username:
-        raise HTTPException(403, "The person who made the entry cannot verify it — another committee member must.")
-    return m
+    on_behalf = check_approver(db, user, m.committee_member_id, recorded_by=m.created_by,
+                               self_msg="The person who made the entry cannot verify it — another committee member must.")
+    return m, on_behalf
+
+
+def _decider(user, on_behalf: str | None) -> str:
+    return f"{_who(user)} on behalf of {on_behalf}"[:120] if on_behalf else _who(user)
 
 
 @router.post("/manual/{mid}/verify")
 def verify_manual(mid: int, request: Request, db: Session = Depends(get_db), user=Depends(RequireRole("Committee"))):
-    m = _pending_manual(db, mid, user)
-    m.status, m.verified_by, m.verified_at = "Verified", _who(user), datetime.now(timezone.utc)
+    m, on_behalf = _pending_manual(db, mid, user)
+    m.status, m.verified_by, m.verified_at = "Verified", _decider(user, on_behalf), datetime.now(timezone.utc)
     db.commit()
-    log_action(db, username=user.username, action="UPDATE", entity="ManualStockEntry", detail=f"Verified {m.code}",
-               ip=client_ip(request))
+    log_action(db, username=user.username, action="UPDATE", entity="ManualStockEntry",
+               detail=f"Verified {m.code}" + (f" on behalf of {on_behalf}" if on_behalf else ""), ip=client_ip(request))
     _manual_alert(db, "decided", m, user)
     return _manual_dict(m, _loc_names(db))
 
@@ -1766,11 +1801,12 @@ def verify_manual(mid: int, request: Request, db: Session = Depends(get_db), use
 @router.post("/manual/{mid}/reject")
 def reject_manual(mid: int, body: ReasonIn, request: Request, db: Session = Depends(get_db),
                   user=Depends(RequireRole("Committee"))):
-    m = _pending_manual(db, mid, user)
-    m.status, m.verified_by, m.verified_at = "Rejected", _who(user), datetime.now(timezone.utc)
+    m, on_behalf = _pending_manual(db, mid, user)
+    m.status, m.verified_by, m.verified_at = "Rejected", _decider(user, on_behalf), datetime.now(timezone.utc)
     m.rejection_reason = body.reason
     db.commit()
     log_action(db, username=user.username, action="UPDATE", entity="ManualStockEntry",
-               detail=f"Rejected {m.code}: {body.reason[:80]}", ip=client_ip(request))
+               detail=f"Rejected {m.code}: {body.reason[:80]}" + (f" (on behalf of {on_behalf})" if on_behalf else ""),
+               ip=client_ip(request))
     _manual_alert(db, "rejected", m, user, reason=body.reason)
     return _manual_dict(m, _loc_names(db))

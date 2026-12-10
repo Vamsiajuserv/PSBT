@@ -198,7 +198,7 @@ export default function MasterScreen({ config }) {
                   return (
                     <th key={c.key} onClick={(e) => handleColumnClick(c.key, e)}
                       className={`group px-4 py-3 font-semibold whitespace-nowrap cursor-pointer select-none hover:bg-gray-100/80 transition-colors ${isSorted ? 'text-maroon-700 bg-maroon-50/50' : ''}`}
-                      title={tr("Click to sort (↓→↑→clear). Shift+Click for multi-column sort.")}>
+                      title={tr("Sort")}>
                       <span className="inline-flex items-center gap-0.5">
                         {tr(c.label)}
                         {isSorted
@@ -220,7 +220,7 @@ export default function MasterScreen({ config }) {
                   return (
                     <th onClick={(e) => handleColumnClick(sortCol.key, e)}
                       className={`group px-4 py-3 font-semibold cursor-pointer select-none hover:bg-gray-100/80 transition-colors ${isSorted ? 'text-maroon-700 bg-maroon-50/50' : ''}`}
-                      title={tr("Click to sort (↓→↑→clear). Shift+Click for multi-column sort.")}>
+                      title={tr("Sort")}>
                       <span className="inline-flex items-center gap-0.5">
                         <T>Status</T>
                         {isSorted
@@ -264,11 +264,7 @@ export default function MasterScreen({ config }) {
       {/* Help note explaining Delete vs Inactive (Item 39) */}
       <div className="mt-4 flex items-start gap-2 text-[0.8125rem] text-gray-600 bg-blue-50/60 border border-blue-100 rounded-lg px-4 py-3">
         <Info size={16} className="text-blue-500 shrink-0 mt-0.5" />
-        <div>
-          <span className="font-semibold text-gray-700"><T>Delete vs Inactive:</T></span>{' '}
-          <T>Use</T> <span className="font-medium text-red-600"><T>Delete</T></span> <T>to permanently remove a record (only works if no transactions are linked).</T>{' '}
-          <T>Use</T> <span className="font-medium text-amber-600"><T>Inactive</T></span> <T>status to hide from dropdowns while preserving history.</T>
-        </div>
+        <T>Delete works only if unused; Inactive just hides it from lists.</T>
       </div>
 
       {drawer && (

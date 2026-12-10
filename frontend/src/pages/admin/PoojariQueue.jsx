@@ -4,7 +4,8 @@ import {
   ArrowUp, ArrowDown, ChevronsUpDown, AlertTriangle, UserCheck, Users as UsersIcon, RefreshCw,
 } from 'lucide-react'
 import { PageTitle } from '../../components/admin/ui.jsx'
-import { canPrintMobile } from '../../components/admin/PrintMobile.jsx'
+import TabBar from '../../components/common/TabBar.jsx'
+import { canSeeMobile, includeMobile, PrintMobileToggle } from '../../components/admin/PrintMobile.jsx'
 import { LoadingBlock, ErrorBlock } from '../../components/common/states.jsx'
 import { useSortableTable } from '../../components/common/SortableTable.jsx'
 import { useAuth } from '../../auth/AuthContext.jsx'
@@ -13,6 +14,7 @@ import { PoojarisAPI, ApiError, getErrorMessage } from '../../api/client.js'
 import { DateField, Select } from '../../components/common/Field.jsx'
 import { toast } from '../../components/common/Dialog.jsx'
 import { T, tr, clock12, personName, useLang, stamp, staffName } from '../../i18n/LanguageContext.jsx'
+import TempleHeading, { TempleTitle } from '../../components/common/TempleHeading.jsx'
 import { useFilterParams } from '../../hooks/useUrlState.js'
 import { guardExport } from '../../lib/exportGuard.js'
 import { HourlySlotsView } from '../../components/admin/HourlySlots.jsx'
@@ -77,7 +79,10 @@ export default function PoojariQueue() {
   const isAdmin = isAdminRole(user)
   // Masked numbers (••••••3210) are no use to a Poojari / Committee / Accountant: no mobile on the
   // cards, the CSV or the print for them (2026-12-08)
-  const showMobile = canPrintMobile(user)
+  const showMobile = canSeeMobile(user)   // on screen (cards)
+  // In the CSV / print only when an admin ticked "Include mobile numbers" (2026-12-10); read when the
+  // file or printout is made
+  const [fileMobile, setFileMobile] = useState(false)
 
   // Dates + "show" choice persist in the URL so they survive navigation
   const { startDate, setStartDate, endDate, setEndDate, show, setShow, setFilters } = useFilterParams({
@@ -233,6 +238,7 @@ export default function PoojariQueue() {
   const openPrint = async () => {
     const heading = await askExport('Print')
     if (heading == null) return
+    setFileMobile(includeMobile(user))
     setPrintHeading(heading); setShowPrintModal(true)
   }
   const downloadCSV = async () => {
@@ -240,10 +246,11 @@ export default function PoojariQueue() {
     const heading = await askExport('CSV')
     if (heading == null) return
     const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`
-    const headers = ['Date', 'Time', 'Pooja', 'Plan', 'Devotee', ...(showMobile ? ['Mobile'] : []), 'Ticket No', 'Poojari', 'Status']
+    const withMobile = includeMobile(user)
+    const headers = ['Date', 'Time', 'Pooja', 'Plan', 'Devotee', ...(withMobile ? ['Mobile'] : []), 'Ticket No', 'Poojari', 'Status']
     const lines = [q(`${tr(isQueueMode ? 'Pooja Queue Report' : 'Pooja Performance Report')} — ${heading}`), '', headers.join(',')]
     for (const r of visible) {
-      lines.push([r.performed_on || startDate, r.time_slot || '', q(r.pooja), r.plan || '', q(r.devotee_name), ...(showMobile ? [r.mobile || ''] : []),
+      lines.push([r.performed_on || startDate, r.time_slot || '', q(r.pooja), r.plan || '', q(r.devotee_name), ...(withMobile ? [r.mobile || ''] : []),
         r.ticket_no || r.booking_code || '', q(poojariOf(r)), statusOf(r)].join(','))
     }
     const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' }))
@@ -261,7 +268,7 @@ export default function PoojariQueue() {
     <div>
       {/* No "Welcome back" subtitle; the how-to hint moved into the ⓘ help (2026-12-08) */}
       <PageTitle title={isPoojari ? tr('My Poojas') : tr('Pooja Queue')}
-        help={isQueueMode ? tr('Shows poojas due on this day (Monthly / Yearly continue daily until expiry) — not bookings made today.') : undefined} />
+        help={isQueueMode ? tr('Poojas due on this day — not bookings made today.') : undefined} />
 
       {isPoojari && data && !linked && (
         <div className="mb-4 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-[0.8125rem] text-amber-800 flex items-start gap-2">
@@ -284,16 +291,11 @@ export default function PoojariQueue() {
           <div className="w-[9.25rem]"><DateField value={endDate} aria-label={tr('To')} className="input !py-1.5" onChange={(e) => setRange(startDate, e.target.value)} min={startDate} /></div>
         </div>
         {isPoojari && linked && (
-          <div className="flex rounded-lg border border-gray-200 overflow-hidden">
-            {[['mine', isQueueMode ? 'Mine + All poojaris' : 'Performed by me'], ['all', isQueueMode ? 'All poojas' : 'All poojaris']].map(([val, lbl]) => (
-              <button key={val} onClick={() => setShow(val)}
-                className={`px-4 py-2 text-[0.8125rem] font-semibold transition ${show === val ? 'bg-maroon-700 text-cream' : 'bg-white text-gray-600 hover:bg-gray-50'}`}>
-                {tr(lbl)}
-              </button>
-            ))}
-          </div>
+          <TabBar size="sm" align="start" label={tr('Show')} value={show} onChange={setShow}
+            items={[['mine', isQueueMode ? 'Mine + All poojaris' : 'Performed by me'], ['all', isQueueMode ? 'All poojas' : 'All poojaris']].map(([val, lbl]) => ({ value: val, label: tr(lbl) }))} />
         )}
         <div className="ml-auto flex items-center gap-2">
+          <PrintMobileToggle />
           <button onClick={downloadCSV} disabled={!visible.length} className="btn-outline !py-2 disabled:opacity-50" title={tr('Download CSV')}><Download size={15} /> <T>Download</T></button>
           <button onClick={openPrint} disabled={!visible.length} className="btn-outline !py-2 disabled:opacity-50" title={tr('Print')}><Printer size={15} /> <T>Print</T></button>
         </div>
@@ -317,7 +319,7 @@ export default function PoojariQueue() {
               return (
                 <button key={col.key} onClick={(e) => handleColumnClick(col.key, e)}
                   className={`group inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[0.75rem] font-medium border transition ${idx >= 0 ? 'bg-maroon-50 border-maroon-200 text-maroon-700' : 'bg-white border-gray-200 text-gray-600 hover:border-maroon-300'}`}
-                  title={tr('Click to sort (↓→↑→clear). Shift+Click for multi-column sort.')}>
+                  title={tr('Sort')}>
                   {tr(col.label)}
                   {idx >= 0
                     ? <span className="inline-flex items-center gap-0.5 text-maroon-600">{sorts.length > 1 && idx > 0 && <span className="text-[0.5625rem] font-bold">{idx + 1}</span>}{dir === 'desc' ? <ArrowDown size={12} /> : <ArrowUp size={12} />}</span>
@@ -405,9 +407,8 @@ export default function PoojariQueue() {
 
             <div className="flex-1 overflow-y-auto p-6" id="print-pooja-queue">
               <div className="text-center mb-6 print-header">
-                <img src="/images/temple-logo.png" alt={tr("Shri Shirdi Sai Baba Temple")} className="w-16 h-16 mx-auto mb-2 rounded-full object-cover" onError={(e) => { e.target.style.display = 'none' }} />
-                <h1 className="font-serif text-xl font-bold text-maroon-800"><T>Shri Shirdi Sai Baba Temple</T></h1>
-                <p className="text-sm text-gray-600">శ్రీ షిర్డీ సాయిబాబా దేవస్థానం</p>
+                <img src="/images/temple-logo.png" alt={tr("Shri Shirdi Sai Prem Samaj")} className="w-16 h-16 mx-auto mb-2 rounded-full object-cover" onError={(e) => { e.target.style.display = 'none' }} />
+                <TempleHeading as="h1" nameClass="font-serif text-xl font-bold text-maroon-800" placeClass="text-sm text-gray-600" />
                 <h2 className="text-lg font-semibold text-gray-800 mt-3">{isQueueMode ? tr('Pooja Queue Report') : tr('Pooja Performance Report')}</h2>
                 <p className="text-sm text-gray-600">
                   {printHeading}
@@ -429,7 +430,7 @@ export default function PoojariQueue() {
               <table className="w-full text-sm border border-gray-200">
                 <thead>
                   <tr className="bg-gray-100 text-left text-xs uppercase text-gray-700">
-                    {['Date', 'Time', 'Pooja', 'Devotee', ...(showMobile ? ['Mobile'] : []), 'Ticket', 'Poojari', 'Status'].map((h) => <th key={h} className="px-3 py-2 border-b font-semibold">{tr(h)}</th>)}
+                    {['Date', 'Time', 'Pooja', 'Devotee', ...(fileMobile ? ['Mobile'] : []), 'Ticket', 'Poojari', 'Status'].map((h) => <th key={h} className="px-3 py-2 border-b font-semibold">{tr(h)}</th>)}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
@@ -439,7 +440,7 @@ export default function PoojariQueue() {
                       <td className="px-3 py-2 text-gray-600">{clock12(r.time_slot) || '—'}</td>
                       <td className="px-3 py-2 text-gray-800">{tr(r.pooja)}{r.plan ? ` · ${tr(r.plan)}` : ''}</td>
                       <td className="px-3 py-2 text-gray-700">{personName({ name: r.devotee_name, name_te: r.devotee_name_te }, lang)}</td>
-                      {showMobile && <td className="px-3 py-2 text-gray-600">{r.mobile || '—'}</td>}
+                      {fileMobile && <td className="px-3 py-2 text-gray-600">{r.mobile || '—'}</td>}
                       <td className="px-3 py-2 font-mono text-xs text-gray-600 whitespace-nowrap">{r.ticket_no || r.booking_code}</td>
                       <td className="px-3 py-2 text-gray-700">{poojariOf(r) ? personName({ name: poojariOf(r) }, lang) : '—'}</td>
                       <td className="px-3 py-2"><span className={`text-xs font-medium ${statusOf(r) === 'Pending' ? 'text-amber-600' : 'text-emerald-700'}`}>{tr(statusOf(r))}</span></td>
@@ -450,7 +451,7 @@ export default function PoojariQueue() {
 
               <div className="mt-6 pt-4 border-t border-gray-200 text-center text-xs text-gray-500">
                 <p><T>Generated on</T>: {stamp(new Date().toLocaleString('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }))}</p>
-                <p className="mt-1"><T>Shri Shirdi Sai Baba Temple</T> · <T>Pooja Report</T></p>
+                <p className="mt-1"><TempleTitle /> · <T>Pooja Report</T></p>
               </div>
             </div>
 
@@ -561,7 +562,7 @@ function QueueCard({ b, lang, showMobile, isAdmin, isQueueMode, busy, poojaris, 
         ) : finished ? (
           <span className="inline-flex items-center gap-1.5 rounded-lg bg-gray-400 text-white px-3 py-1.5 text-[0.8125rem] font-bold"><CheckCircle2 size={15} /> <T>Completed</T></span>
         ) : (
-          <span className="inline-flex items-center gap-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 px-3 py-1.5 text-[0.75rem] font-semibold" title={tr('Recorded as performed automatically when its time slot ends.')}>
+          <span className="inline-flex items-center gap-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 px-3 py-1.5 text-[0.75rem] font-semibold">
             <Clock size={14} /> {tr('Auto-marked after its slot')}
           </span>
         )}

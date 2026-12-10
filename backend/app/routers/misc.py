@@ -17,7 +17,7 @@ from ..helpers import validate_pagination, sort_expr, apply_column_filters
 from ..helpers import ist_day, ist_paid_day, ist_date_of, ist_today, ist_paid_time, ist_now
 from ..security import RequireModule, RequireRole, require_admin, log_action, client_ip, ADMIN_ROLES
 from .. import staff_alerts
-from ..helpers import next_code_seq, assert_positive, assert_txn_date_open, ist_now, ist_today, IST_OFFSET, assert_utr, day_is_closed
+from ..helpers import next_code_seq, assert_positive, assert_txn_date_open, ist_now, ist_today, IST_OFFSET, assert_utr, day_is_closed, assert_not_after_now
 from ..helpers import clean_mobile, is_indian_mobile  # mobile / email format (2026-11-26)
 
 # ── Hundi ────────────────────────────────────────────────────────────────────
@@ -343,6 +343,24 @@ def list_hundi(q: str = "", verification: str = "", deposit: str = "",
     return {"total": total, "page": page, "size": size, "items": items}
 
 
+def _hundi_officer(db: Session, officer_id: int | None, name: str | None) -> str:
+    """The officer present at the count: required, an active member of the Committee Member Master
+    (client rule 2026-12-10). Only recorded (by name, as before) — the officer approves nothing."""
+    m = None
+    if officer_id:
+        m = db.get(CommitteeMember, officer_id)
+    elif (name or "").strip():
+        m = db.query(CommitteeMember).filter(func.lower(CommitteeMember.name) == name.strip().lower()) \
+            .order_by(CommitteeMember.active.desc()).first()
+    else:
+        raise HTTPException(422, "Choose the officer present at the count.")
+    if not m:
+        raise HTTPException(422, "Choose the officer from the Committee Member Master.")
+    if not m.active:
+        raise HTTPException(422, "This committee member is not active — choose another member.")
+    return m.name
+
+
 @hundi_router.post("", response_model=HundiOut, status_code=201)
 def create_hundi(body: HundiCreate, request: Request,
                  db: Session = Depends(get_db), user=Depends(h_record)):
@@ -364,6 +382,7 @@ def create_hundi(body: HundiCreate, request: Request,
         raise HTTPException(422, f"Select at least {REQUIRED_APPROVALS} committee members from the "
                                  "Committee Member Master — they must approve this count.")
     joined = ", ".join(m.name for m in assigned)
+    data["officer"] = _hundi_officer(db, data.pop("officer_id", None), data.get("officer"))
     data["collected_on"] = _check_collected_on(db, data.get("collected_on"), user)
     item_lines = data.pop("items", []) or []
     _master_lines(db, item_lines)
@@ -655,8 +674,11 @@ def store_hundi_valuables(hid: int, body: HundiStoreIn, request: Request, db: Se
     if not custodian:
         raise HTTPException(422, "Choose the committee member who takes custody of the valuables.")
     body.custodian = custodian.name
-    h.valuables_stored_on = body.stored_on if body.stored_on else ist_today()
-    assert_txn_date_open(db, h.valuables_stored_on, label="custody date")
+    stored_on = body.stored_on if body.stored_on else ist_today()
+    assert_txn_date_open(db, stored_on, label="custody date")
+    if h.collected_on and stored_on < h.collected_on:   # like the deposit date (2026-12-10)
+        raise HTTPException(422, "The custody date cannot be before the collection date.")
+    h.valuables_stored_on = stored_on
     h.store_location = loc.name
     h.valuables_custodian = body.custodian
     h.custody_receipt = body.custody_receipt
@@ -711,13 +733,50 @@ a_pay = RequireRole("Counter Staff")
 a_create = RequireRole("Counter Staff")
 
 
-def check_auction_date(db: Session, day: date, user=None) -> None:
+def _auction_clock(t: str | None):
+    """"07:30 AM" / "7:30 pm" / "19:30" → a time; 422 when it is not a clock time."""
+    s = (t or "").strip().upper()
+    for fmt in ("%I:%M %p", "%I:%M%p", "%H:%M"):
+        try:
+            return datetime.strptime(s, fmt).time()
+        except ValueError:
+            pass
+    raise HTTPException(422, "Enter a valid start time (e.g. 10:30 AM).")
+
+
+def _result_clock():
+    """The IST clock the result check reads (its own name so the tests can set the hour)."""
+    return ist_now()
+
+
+def assert_auction_held(au) -> None:
+    """A result is recorded only once the auction has begun: not for a later day, and not today
+    before its start time (IST, 2026-12-10). An old start time that is not a clock time is ignored."""
+    if not au.auction_date:
+        return
+    if au.auction_date > ist_today():
+        raise HTTPException(422, "Cannot record result for a future-dated auction. The auction must have occurred first.")
+    if au.auction_date == ist_today() and au.start_time:
+        try:
+            t = _auction_clock(au.start_time)
+        except HTTPException:
+            return
+        if _result_clock().time() < t:
+            raise HTTPException(422, f"The auction starts at {au.start_time} — record the result after it begins.")
+
+
+def check_auction_date(db: Session, day: date, user=None, start_time: str | None = None) -> None:
     """An auction is held from today up to the Advance Booking window ahead (Settings, 90 days by
-    default); never on a closed day (2026-11-15)."""
+    default); never on a closed day (2026-11-15). An auction today must start later than now (IST,
+    2026-12-10) — the time is checked whenever it is given."""
     from .settings import max_advance_days
     today = ist_today()
     if day < today:
         raise HTTPException(422, "The auction date cannot be in the past.")
+    if start_time is not None:
+        t = _auction_clock(start_time)
+        if day == today and t <= ist_now().time():
+            raise HTTPException(422, "The start time has already passed — pick a later time for today.")
     days = max_advance_days(db)
     if (day - today).days > days:
         raise HTTPException(422, f"An auction can be planned at most {days} days ahead.")
@@ -876,12 +935,8 @@ def _note_logins(db: Session, rows) -> None:
 def auction_members(db: Session = Depends(get_db), user=Depends(a_read)):
     """Active committee members for the "member present" picker, and whether each has a login
     (no login: only the Administrator can approve the result)."""
-    from ..models import User
-    linked = {m for (m,) in db.query(User.committee_member_id).filter(
-        User.committee_member_id.isnot(None), User.is_active.is_(True))}
-    rows = db.query(CommitteeMember).filter(CommitteeMember.active.is_(True)).order_by(CommitteeMember.name).all()
-    return {"items": [{"id": m.id, "code": m.code, "name": m.name, "name_te": m.name_te,
-                       "designation": m.designation, "has_login": m.id in linked} for m in rows]}
+    from ..committee import active_members           # shared with every approval form (2026-12-10)
+    return {"items": active_members(db)}
 
 
 # Auction workflow (client 2026-12-10, docs/plans/AUCTION-FINDINGS.md last section):
@@ -933,14 +988,8 @@ def _inr(v) -> str:
 
 def present_member(db: Session, member_id: int | None) -> CommitteeMember:
     """The committee member who will be present at the auction: required, and in use (2026-12-10)."""
-    if not member_id:
-        raise HTTPException(422, "Choose the committee member who will be present at the auction.")
-    m = db.get(CommitteeMember, member_id)
-    if not m:
-        raise HTTPException(422, "Choose the committee member from the Committee Member Master.")
-    if not m.active:
-        raise HTTPException(422, "This committee member is not active — choose another member.")
-    return m
+    from ..committee import pick_member
+    return pick_member(db, member_id, "Choose the committee member who will be present at the auction.")
 
 
 def _member_name(au: Auction) -> str:
@@ -996,8 +1045,8 @@ def record_result(aid: int, body: AuctionResultIn, request: Request,
     if au.reauctioned_to:
         raise HTTPException(409, f"This item is already re-auctioned as {au.reauctioned_to} — the result cannot change.")
     corrected = au.status in RESULT_STATES
-    if body.status in RESULT_STATES and au.auction_date and au.auction_date > ist_today():
-        raise HTTPException(422, "Cannot record result for a future-dated auction. The auction must have occurred first.")
+    if body.status in RESULT_STATES:
+        assert_auction_held(au)
     if body.bids is not None:
         au.bids = body.bids
     if body.notes is not None:
@@ -1071,8 +1120,14 @@ def edit_auction(aid: int, body: AuctionEditIn, request: Request,
         raise HTTPException(422, "A lot auction's buyers, amounts and base price are corrected through Record Result.")
     if any(f in ("winner", "current_amount") for f, _, _ in changes) and au.status not in RESULT_STATES:
         raise HTTPException(422, "Record the result first — the winner and amount are set by Record Result.")
-    if any(f == "auction_date" for f, _, _ in changes):
-        check_auction_date(db, data["auction_date"], user)          # today or later (2026-12-10)
+    if any(f in ("auction_date", "start_time") for f, _, _ in changes):
+        # today or later, and a time still ahead when it is today (2026-12-10); once the result is
+        # recorded only the date rule applies (correcting the time of a held auction stays possible)
+        new_day = data.get("auction_date") or au.auction_date
+        new_time = data.get("start_time") if "start_time" in data else au.start_time
+        if any(f == "auction_date" for f, _, _ in changes) or au.status not in RESULT_STATES:
+            check_auction_date(db, new_day, user,
+                               None if au.status in RESULT_STATES or not new_time else new_time)
     for f, _, new in changes:
         setattr(au, f, new)
     if "base_amount" in data and data["base_amount"] is not None:
@@ -1286,7 +1341,7 @@ def reauction(aid: int, body: AuctionReauctionIn, request: Request,
         log_action(db, username=user.username, action="CREATE", entity="Auction",
                    detail=f"{new.code} re-auction of {orig.code}", ip=client_ip(request))
         return new
-    check_auction_date(db, body.auction_date, user)
+    check_auction_date(db, body.auction_date, user, body.start_time)
     base = body.base_amount if body.base_amount is not None else orig.base_amount
     assert_positive(base, "Base amount")
     seq = next_code_seq(db, "auction", db.query(func.max(Auction.id)).scalar() or 0)
@@ -1399,7 +1454,8 @@ def create_annadanam(body: AnnadanamCreate, request: Request,
     # Online needs its UTR, never already on another bill (one rule everywhere)
     data["txn_ref"] = assert_utr(db, data.get("txn_ref"), required=True) if data.get("mode") == "UPI/QR Code" else None
     # Like donations: Counter Staff record today's; the Administrator may date one N days back
-    paid = data.get("paid_at")
+    # Paid is a past event: never later than now, today included (2026-12-10)
+    paid = data["paid_at"] = assert_not_after_now(data.get("paid_at"))
     day = (paid.date() if isinstance(paid, datetime) else paid) or ist_today()
     if day < ist_today():
         if user.role not in ADMIN_ROLES:
@@ -1408,7 +1464,15 @@ def create_annadanam(body: AnnadanamCreate, request: Request,
         if (ist_today() - day).days > days:
             raise HTTPException(422, f"A donation can be dated at most {days} days back (Settings › Donations & Payments).")
     assert_txn_date_open(db, day, label="payment date")   # no date sent = today, which may be closed too
-    data["paid_at"] = data.get("paid_at") or ist_now().replace(microsecond=0)   # always when it was paid (IST)
+    # The annadanam it pays for is held on or after the day it is paid — never on a day already gone
+    if data.get("scheduled_on") and data["scheduled_on"] < day:
+        raise HTTPException(422, "The annadanam date cannot be before the payment date.")
+    # …and at most the Advance Booking window ahead (Settings, 90 days by default — client, 2026-12-10)
+    from .settings import max_advance_days
+    ahead = max_advance_days(db)
+    if data.get("scheduled_on") and (data["scheduled_on"] - ist_today()).days > ahead:
+        raise HTTPException(422, f"An annadanam can be planned at most {ahead} days ahead.")
+    data["paid_at"] =data.get("paid_at") or ist_now().replace(microsecond=0)   # always when it was paid (IST)
     # A walk-in donor's mobile links (or registers) the devotee — one devotee per phone
     data["mobile"] = clean_mobile(data.get("mobile"), foreign_ok=True) if "mobile" in data else None
     if not data.get("devotee_id") and data.get("mobile"):
@@ -1421,7 +1485,7 @@ def create_annadanam(body: AnnadanamCreate, request: Request,
         from ..models import Devotee
         dev = db.get(Devotee, a.devotee_id)
         if dev:
-            dev.last_visit = date.today()
+            dev.last_visit = ist_today()
     db.commit(); db.refresh(a)
     log_action(db, username=user.username, action="CREATE", entity="Annadanam",
                detail=f"{a.donor} {a.plates} persons", ip=client_ip(request))

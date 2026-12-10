@@ -43,10 +43,10 @@ export default function AuditTrail() {
   // filters - persisted in URL for state preservation across navigation
   const {
     q, setQ, action, setAction, entity, setEntity,
-    start, setStart, end, setEnd, page, setPage, setFilters,
+    start, setStart, end, setEnd, page, setPage, setFilters, applied: A, appliedKey, apply,
   } = useFilterParams({
     q: '', action: '', entity: '', start: '', end: '', page: 1,
-  })
+  }, { draft: ['q', 'action', 'entity', 'start', 'end'] })   // fields wait for Apply; the list uses A (2026-12-10)
   const [loading, setLoading] = useState(true)
   const [reloadTrigger, setReloadTrigger] = useState(0)
   const [loadErr, setLoadErr] = useState('')
@@ -81,16 +81,16 @@ export default function AuditTrail() {
     setLoading(true); setLoadErr('')
     try {
       const [d, s] = await Promise.all([
-        AuditAPI.search({ q, action, entity, start, end, page, size, sort_by: sorts[0]?.key || 'ts', sort_dir: sorts[0]?.direction || ((start || end) ? 'asc' : 'desc'), col_filters: filtersToParam(filters) }),
+        AuditAPI.search({ q: A.q, action: A.action, entity: A.entity, start: A.start, end: A.end, page, size, sort_by: sorts[0]?.key || 'ts', sort_dir: sorts[0]?.direction || ((A.start || A.end) ? 'asc' : 'desc'), col_filters: filtersToParam(filters) }),
         AuditAPI.stats().catch(() => null),
       ])
       setRows(d.items); setTotal(d.total); if (d.entities) setEntities(d.entities); if (s) setStats(s)
     } catch (ex) {
       setLoadErr(getErrorMessage(ex, LOAD_ERROR)); setRows([]); setTotal(0)
     } finally { setLoading(false) }
-  }, [q, action, entity, start, end, page, sorts, filters])
-  // Load on initial mount, page changes, or reload trigger
-  useEffect(() => { load() }, [page, reloadTrigger, listTrigger]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [A.q, A.action, A.entity, A.start, A.end, page, sorts, filters])
+  // Load on initial mount, page changes, applied filters (Apply / Clear / a link), or reload trigger
+  useEffect(() => { load() }, [page, appliedKey, reloadTrigger, listTrigger]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const pages = Math.max(1, Math.ceil(total / size))
   const from = total ? (page - 1) * size + 1 : 0
@@ -121,8 +121,8 @@ export default function AuditTrail() {
             <Select value={entity} onChange={(e) => setEntity(e.target.value)} className="input"><option value="">{tr("All")}</option>{entities.map((e) => <option key={e} value={e}>{entityLabel(e, lang)}</option>)}</Select></div>
           <div className="w-[8rem]"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>From</T></label><DateField value={start} onChange={(e) => { setStart(e.target.value); if (end && e.target.value > end) setEnd('') }} className="input" /></div>
           <div className="w-[8rem]"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>To</T></label><DateField value={end} onChange={(e) => setEnd(e.target.value)} min={start} className="input" /></div>
-          <button onClick={() => { setPage(1); setReloadTrigger(t => t + 1) }} className="btn-maroon !py-2.5 shrink-0"><Search size={14} />{' '}<T>Apply</T></button>
-          <button type="button" onClick={() => { setFilters({ q: '', action: '', entity: '', start: '', end: '', page: 1 }); setReloadTrigger(t => t + 1) }} className="btn-outline !py-2.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>
+          <button onClick={() => apply({ page: 1 })} className="btn-maroon !py-2.5 shrink-0"><Search size={14} />{' '}<T>Apply</T></button>
+          <button type="button" onClick={() => setFilters({ q: '', action: '', entity: '', start: '', end: '', page: 1 })} className="btn-outline !py-2.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>
         </div>
         </FilterPanel>
         <SortFilterPanel
@@ -147,7 +147,7 @@ export default function AuditTrail() {
                 return (
                   <th key={col.key} onClick={(e) => handleColumnClick(col.key, e)}
                     className={`group px-4 py-3 font-semibold whitespace-nowrap cursor-pointer select-none hover:bg-gray-100/80 transition-colors ${isSorted ? 'text-maroon-700 bg-maroon-50/50' : ''}`}
-                    title={tr("Click to sort (↓→↑→clear). Shift+Click for multi-column sort.")}>
+                    title={tr("Sort")}>
                     <span className="inline-flex items-center gap-0.5">
                       {tr(col.label)}
                       {isSorted ? (
@@ -174,7 +174,7 @@ export default function AuditTrail() {
                 return (
                   <th onClick={(e) => handleColumnClick(col.key, e)}
                     className={`group px-4 py-3 font-semibold whitespace-nowrap cursor-pointer select-none hover:bg-gray-100/80 transition-colors ${isSorted ? 'text-maroon-700 bg-maroon-50/50' : ''}`}
-                    title={tr("Click to sort (↓→↑→clear). Shift+Click for multi-column sort.")}>
+                    title={tr("Sort")}>
                     <span className="inline-flex items-center gap-0.5">
                       {tr('Status')}
                       {isSorted ? (

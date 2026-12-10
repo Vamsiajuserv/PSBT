@@ -20,9 +20,11 @@ export default function StoreLocations() {
   const [drawer, setDrawer] = useState(null)
   const [saving, setSaving] = useState(false)
   const busy = useRef(false)                    // one click saves once
-  // Active / Inactive is the Administrator's decision (client, 2026-11-27); the Stores Officer adds and renames
+  // Only the Administrator adds or edits locations (client, 2026-12-10); the Stores Officer only views the list
+  // (the server refuses anyone else: 403)
   const { user } = useAuth()
-  const canStatus = isAdminUser(user)
+  const canManage = isAdminUser(user)
+  const canStatus = canManage
 
   const load = useCallback(() => {
     setLoading(true); setLoadErr('')
@@ -47,15 +49,17 @@ export default function StoreLocations() {
 
   return (
     <div>
-      <PageTitle title={tr('Store Locations')} subtitle={tr('Where tagged pieces and consumables are kept. Staff pick from this list when tagging, receiving or moving stock.')}
-        actions={<button onClick={() => setDrawer({ name: '', loc_type: 'General', custodian: '', active: true })} className="btn-maroon !py-2.5"><Plus size={16} />{' '}<T>Add Location</T></button>} />
+      <PageTitle title={tr('Store Locations')} subtitle={tr('Where tagged pieces and consumables are kept.')}
+        actions={canManage
+          ? <button onClick={() => setDrawer({ name: '', loc_type: 'General', custodian: '', active: true })} className="btn-maroon !py-2.5"><Plus size={16} />{' '}<T>Add Location</T></button>
+          : <span className="px-2.5 py-1 rounded-full text-[0.6875rem] font-semibold bg-blue-50 text-blue-700"><T>View only</T></span>} />
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-x-auto">
         <table className="w-full text-sm">
           <thead><tr className="bg-gray-50/70 text-left text-[0.6875rem] uppercase tracking-wide text-gray-700">
             <th className="px-4 py-3 font-semibold">{tr('Code')}</th><th className="px-4 py-3 font-semibold">{tr('Location')}</th>
             <th className="px-4 py-3 font-semibold">{tr('Type')}</th><th className="px-4 py-3 font-semibold">{tr('Custodian')}</th>
             <th className="px-4 py-3 font-semibold">{tr('Pieces in store')}</th><th className="px-4 py-3 font-semibold">{tr('Status')}</th>
-            <th className="px-4 py-3 font-semibold">{tr('Actions')}</th>
+            {canManage && <th className="px-4 py-3 font-semibold">{tr('Actions')}</th>}
           </tr></thead>
           <tbody className="divide-y divide-gray-100">
             {rows.map((l) => (
@@ -67,14 +71,15 @@ export default function StoreLocations() {
                 <td className="px-4 py-3 tabular-nums">{l.pieces > 0
                   ? <Link to={`/admin/stores/register?location_id=${l.id}`} className="text-maroon-700 font-semibold hover:underline">{num(l.pieces)}</Link> : num(l.pieces)}</td>
                 <td className="px-4 py-3"><Pill tone={l.active ? 'green' : 'gray'}>{tr(l.active ? 'Active' : 'Inactive')}</Pill></td>
-                <td className="px-4 py-3"><button onClick={() => setDrawer({ ...l, custodian: l.custodian || '', loc_type: l.loc_type || '' })} title={tr('Edit')} aria-label={tr('Edit')} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-700 hover:text-maroon-700"><Pencil size={15} /></button></td>
+                {canManage && <td className="px-4 py-3"><button onClick={() => setDrawer({ ...l, custodian: l.custodian || '', loc_type: l.loc_type || '' })} title={tr('Edit')} aria-label={tr('Edit')} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-700 hover:text-maroon-700"><Pencil size={15} /></button></td>}
               </tr>
             ))}
-            {rows.length === 0 && <TableStates colSpan={7} loading={loading} error={loadErr} onRetry={load} empty={tr('No locations yet. Add the vault, lockers and store rooms.')} />}
+            {rows.length === 0 && <TableStates colSpan={canManage ? 7 : 6} loading={loading} error={loadErr} onRetry={load}
+              empty={canManage ? tr('No locations yet. Add the vault, lockers and store rooms.') : tr('No locations yet. The Administrator adds them.')} />}
           </tbody>
         </table>
       </div>
-      {drawer && (
+      {drawer && canManage && (
         <div className="fixed inset-0 z-50 flex justify-end">
           <div className="absolute inset-0 bg-black/30" onClick={() => !saving && setDrawer(null)} />
           <form onSubmit={save} className="relative w-full max-w-md bg-white h-full overflow-y-auto shadow-2xl flex flex-col">

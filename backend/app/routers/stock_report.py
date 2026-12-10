@@ -171,13 +171,72 @@ def _piece_histories(db: Session, category_id: int | None = None):
     return items, events
 
 
-def _tagged_rows(db: Session, start: date, end: date) -> list[dict]:
+# ── Report filters (2026-12-10) ──────────────────────────────────────────────
+# Source of a piece / a consumable receipt: the same three words as Consumables (Donated / Purchased /
+# Opening & other). A tagged piece from a donation or a hundi is Donated; from a manual entry, Purchased
+# when the entry is a temple purchase, else Opening & other.
+SOURCES = (SRC_DONATED, SRC_PURCHASED, SRC_OTHER)
+_ARROW = re.compile(r"^\s*(.*?)\s*→\s*(.*?)\s*$")
+
+
+def _check_filters(db: Session, location_id: int | None, source: str | None) -> None:
+    if source and source not in SOURCES:
+        raise HTTPException(422, "Choose a source from the list.")
+    if location_id and not db.get(StoreLocation, location_id):
+        raise HTTPException(404, "Location not found")
+
+
+def piece_source(item: StockItem, manual_src: dict) -> str:
+    if item.source_type in ("Donation", "Hundi"):
+        return SRC_DONATED
+    return manual_src.get(item.manual_entry_id, SRC_OTHER)
+
+
+def _manual_sources(db: Session, items) -> dict:
+    ids = {i.manual_entry_id for i in items if i.manual_entry_id}
+    return {m.id: manual_source(m) for m in db.query(ManualStockEntry).filter(ManualStockEntry.id.in_(list(ids) or [0])).all()}
+
+
+def location_at(item: StockItem, evs: list[tuple], end: date, loc_ids: dict) -> int | None:
+    """Where a piece was kept on `end`: its shelf now, with the moves after `end` walked back
+    ("Rack 2 → Locker 1" puts it back on Rack 2; placed after `end` means no shelf yet). A piece
+    returned from issue or found again after `end` keeps the shelf it went back to (the history
+    does not say where it was before)."""
+    loc = item.location_id
+    for day, action, detail, *_ in reversed(evs):
+        if day is None or day <= end:
+            break
+        if action == "Moved":
+            m = _ARROW.match(detail or "")
+            if m:
+                loc = loc_ids.get(m.group(1))
+        elif action == PLACED:
+            loc = None
+    return loc
+
+
+def _keep_pieces(db: Session, items: dict, events: dict, end: date, location_id: int | None, source: str | None) -> set:
+    """Ids of the records that pass the Location / Source filters. Location: kept there on the To date
+    (every figure of such a piece counts — received, sold, written off and where it is)."""
+    keep = set(items)
+    if source:
+        msrc = _manual_sources(db, items.values())
+        keep = {i for i in keep if piece_source(items[i], msrc) == source}
+    if location_id:
+        loc_ids = {l.name: l.id for l in db.query(StoreLocation).all()}
+        keep = {i for i in keep if location_at(items[i], events.get(i, []), end, loc_ids) == location_id}
+    return keep
+
+
+def _tagged_rows(db: Session, start: date, end: date, category_id: int | None = None,
+                 location_id: int | None = None, source: str | None = None) -> list[dict]:
     cats = {c.id: c for c in db.query(DonationCategory).filter(DonationCategory.tracking == "Tagged").all()}
-    items, events = _piece_histories(db)
+    items, events = _piece_histories(db, category_id)
+    keep = _keep_pieces(db, items, events, end, location_id, source) if (location_id or source) else None
     rows = {}
     for iid, item in items.items():
         cat = cats.get(item.category_id)
-        if not cat:
+        if not cat or (keep is not None and iid not in keep):
             continue
         r = rows.setdefault(cat.id, {"category_id": cat.id, "name": cat.name, "unit": "pieces", "tracking": "Tagged",
                                      "opening": 0, "received": 0, "sold": 0, "out": 0, "closing": 0,
@@ -210,19 +269,27 @@ def _tag_range(tags: list[str]) -> str:
 
 
 @router.get("/report/detail")
-def stock_report_detail(category_id: int, start: date, end: date, db: Session = Depends(get_db), user=Depends(read)):
+def stock_report_detail(category_id: int, start: date, end: date, db: Session = Depends(get_db), user=Depends(read),
+                        location_id: int | None = None, source: str | None = None):
     """Everything behind one item type's row: where the remaining pieces are, what was sold
     (auction, buyer, amount, payment), received (donor, receipt), written off, and the
-    auctions of the period."""
+    auctions of the period. location_id / source: the same piece filters as the report (the
+    auctions list is the item type's, unfiltered)."""
     from ..models import Auction, AuctionPiece, AuctionSale, OpenSale
     cat = db.get(DonationCategory, category_id)
     if not cat or cat.tracking != "Tagged":
         raise HTTPException(404, "Tagged item type not found")
     if end < start:
         raise HTTPException(422, "The end date is before the start date.")
+    _check_filters(db, location_id, source)
     items, events = _piece_histories(db, cat.id)
+    if location_id or source:
+        keep = _keep_pieces(db, items, events, end, location_id, source)
+        items = {i: v for i, v in items.items() if i in keep}
     codes = donation_codes(db, items.values())
-    locs = {l.id: l.name for l in db.query(StoreLocation).all()}
+    all_locs = db.query(StoreLocation).all()
+    locs = {l.id: l.name for l in all_locs}
+    loc_ids = {l.name: l.id for l in all_locs}
     # Latest lot-auction line of each piece: auction code, buyer, payment
     sale_of = {}
     for ap, sale, au in (db.query(AuctionPiece, AuctionSale, Auction)
@@ -240,7 +307,9 @@ def stock_report_detail(category_id: int, start: date, end: date, db: Session = 
         p = _replay(events.get(iid, []), start, end)
         if p["end_state"] in IN_STOCK and p["n"]:        # a bundle with every piece out holds nothing
             # A piece not yet placed has no shelf: it is listed under "—" (no location)
-            loc = remaining["—" if p["end_state"] == "awaiting" else locs.get(item.location_id, "—")]
+            # the shelf it was on at the end of the period (not where it is today) — 2026-12-10
+            where = location_at(item, events.get(iid, []), end, loc_ids)
+            loc = remaining["—" if p["end_state"] == "awaiting" else locs.get(where, "—")]
             loc[{"awaiting": "awaiting_placement", "store": "in_store", "issued": "issued", "auction": "in_auction",
                  "open": "in_open_sale", "missing": "missing"}[p["end_state"]]] += p["n"]
             if item.unsold_count:
@@ -284,39 +353,67 @@ def stock_report_detail(category_id: int, start: date, end: date, db: Session = 
     }
 
 
-def _quantity_rows(db: Session, start: date, end: date) -> list[dict]:
+# A use entry that is not normal use: expired stock written off, or an approved count shortage.
+# They still come out of the balance ("out" = used + written_off), shown apart (2026-12-10).
+def _is_write_off(purpose: str | None) -> bool:
+    from .consumables import is_write_off      # one rule for the report, Consumable Stock and its History
+    return is_write_off(purpose)
+
+
+def _quantity_rows(db: Session, start: date, end: date, category_id: int | None = None,
+                   source: str | None = None) -> list[dict]:
     cstart = consumables_start(db)
     out = []
-    for cat in (db.query(DonationCategory).filter(DonationCategory.type == "Material", DonationCategory.tracking == "Quantity")
-                .order_by(DonationCategory.name).all()):
+    q = db.query(DonationCategory).filter(DonationCategory.type == "Material", DonationCategory.tracking == "Quantity")
+    if category_id:
+        q = q.filter(DonationCategory.id == category_id)
+    for cat in q.order_by(DonationCategory.name).all():
         # what the store received, on the day it arrived (a donation waiting to be received is not stock yet)
         ins = [(a["received"], float(a["qty"]), SRC_DONATED) for a in donation_arrivals(db, [cat], cstart) if a["qty"] > 0]
         ins += [(_ist_date(m.verified_at), float(m.quantity), manual_source(m)) for m in db.query(ManualStockEntry).filter(
             ManualStockEntry.category_id == cat.id, ManualStockEntry.status == "Verified").all()]
-        uses = [(u.used_on, float(u.quantity)) for u in db.query(ConsumableUse).filter(
+        all_uses = [(u.used_on, float(u.quantity), _is_write_off(u.purpose)) for u in db.query(ConsumableUse).filter(
             ConsumableUse.category_id == cat.id, ConsumableUse.status == "Active").all()]
+        uses = [(d, q) for d, q, _ in all_uses]
         if not ins and not uses:
             continue
         before = sum(q for d, q, _ in ins if d and d < start) - sum(q for d, q in uses if d and d < start)
         received = sum(q for d, q, _ in ins if d and start <= d <= end)
         by_src = {src: sum(q for d, q, s in ins if d and start <= d <= end and s == src)
                   for src in (SRC_DONATED, SRC_PURCHASED, SRC_OTHER)}
+        # A source filter lists the items that received stock from that source in the period; the
+        # figures stay the whole item's (one balance per item — used stock is not traced to a source)
+        if source and not by_src.get(source):
+            continue
         used = sum(q for d, q in uses if d and start <= d <= end)
+        written = sum(q for d, q, w in all_uses if w and d and start <= d <= end)
+        closing = before + received - used
+        level = float(cat.low_stock_level) if cat.low_stock_level is not None else None
         out.append({"category_id": cat.id, "name": cat.name, "unit": cat.unit, "tracking": "Quantity",
                     "opening": before, "received": received, "sold": None, "out": used,
-                    "closing": before + received - used, "value_in_store": None, "realised": None,
+                    # out split: normal use · expired / count shortage written off
+                    "used": used - written, "written_off": written,
+                    "closing": closing, "value_in_store": None, "realised": None,
                     "received_donated": by_src[SRC_DONATED], "received_purchased": by_src[SRC_PURCHASED],
-                    "received_other": by_src[SRC_OTHER]})
+                    "received_other": by_src[SRC_OTHER],
+                    "low_stock_level": level, "low": level is not None and closing <= level})
     return out
 
 
 @router.get("/report")
-def stock_report(start: date, end: date, db: Session = Depends(get_db), user=Depends(read)):
+def stock_report(start: date, end: date, db: Session = Depends(get_db), user=Depends(read),
+                 category_id: int | None = None, location_id: int | None = None, source: str | None = None):
+    """Filters (all optional, 2026-12-10): category_id — one item type; location_id — tagged pieces kept
+    there on the `end` date (consumables are not filtered by location: one balance per item, and a use
+    need not say where it was taken from); source — Donated / Purchased / Opening & other (tagged: the
+    pieces from that source; consumables: the items that received from that source in the period)."""
     if end < start:
         raise HTTPException(422, "The end date is before the start date.")
     if (end - start).days > 3660:
         raise HTTPException(422, "Choose a range of at most 10 years.")
-    tagged, qty = _tagged_rows(db, start, end), _quantity_rows(db, start, end)
+    _check_filters(db, location_id, source)
+    tagged = _tagged_rows(db, start, end, category_id, location_id, source)
+    qty = _quantity_rows(db, start, end, category_id, source)
     return {"start": str(start), "end": str(end), "consumables_from": str(consumables_start(db)),
             "tagged": tagged, "quantity": qty,
             "totals": {"value_in_store": sum(r["value_in_store"] for r in tagged),

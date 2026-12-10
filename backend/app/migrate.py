@@ -25,7 +25,9 @@ COLUMN_MIGRATIONS = {
     # Staff alerts addressed to particular logins (Hundi: the 2 assigned members), not only roles
     "staff_alerts": [("users", "VARCHAR(200)")],
     "store_receipts": [("hundi_id", "INTEGER REFERENCES hundi_collections(id)"), ("lines", "TEXT"),
-                       ("location_id", "INTEGER REFERENCES store_locations(id)")],
+                       ("location_id", "INTEGER REFERENCES store_locations(id)"),
+                       # The committee member who approves the request (2026-12-10, app/committee.py)
+                       ("committee_member_id", "INTEGER REFERENCES committee_members(id)")],
     # Stores Day Closing: Administrator reopen (with reason), earlier closings kept in history
     "stores_day_closings": [("status", "VARCHAR(12) DEFAULT 'Closed' NOT NULL"), ("reopened_by", "VARCHAR(120)"),
                             ("reopened_at", "TIMESTAMP"), ("reopen_reason", "TEXT"), ("history", "TEXT")],
@@ -38,10 +40,13 @@ COLUMN_MIGRATIONS = {
     "manual_stock_entries": [("expiry_date", "DATE"),
                              # Bought items (2026-11-15): the shop bill on the entry itself
                              ("shop_name", "VARCHAR(120)"), ("bill_no", "VARCHAR(60)"), ("bill_date", "DATE"),
-                             ("bill_amount", "NUMERIC(12,2)")],
-    "consumable_uses": [("batch_note", "TEXT"), ("location_id", "INTEGER REFERENCES store_locations(id)")],
+                             ("bill_amount", "NUMERIC(12,2)"),
+                             ("committee_member_id", "INTEGER REFERENCES committee_members(id)")],
+    "consumable_uses": [("batch_note", "TEXT"), ("location_id", "INTEGER REFERENCES store_locations(id)"),
+                        ("committee_member_id", "INTEGER REFERENCES committee_members(id)")],
     # Damaged pieces: a write-off request the Committee approves (2026-11-15)
-    "missing_cases": [("kind", "VARCHAR(12) DEFAULT 'Missing'"), ("changes", "TEXT")],
+    "missing_cases": [("kind", "VARCHAR(12) DEFAULT 'Missing'"), ("changes", "TEXT"),
+                      ("committee_member_id", "INTEGER REFERENCES committee_members(id)")],
     # Festival Kits: an issue slip made from a kit
     "issue_slips": [("kit_id", "INTEGER REFERENCES festival_kits(id)"), ("kit_name", "VARCHAR(120)")],
     "auction_pieces": [("pieces", "INTEGER DEFAULT 1 NOT NULL")],   # bundles: pieces of one lot line (2026-11-27)
@@ -159,6 +164,7 @@ COLUMN_MIGRATIONS = {
         ("verification_status", "VARCHAR(20) DEFAULT 'Pending'"), ("verified_at", "TIMESTAMP"),
         ("rejection_reason", "VARCHAR(300)"),
         ("void_reason", "VARCHAR(300)"),          # the Administrator's reason for a void (2026-11-15)
+        ("committee_member_id", "INTEGER REFERENCES committee_members(id)"),   # who verifies it (2026-12-10)
     ],
     "users": [
         ("name_te", "VARCHAR(160)"), ("mobile", "VARCHAR(20)"), ("poojari_id", "INTEGER"),

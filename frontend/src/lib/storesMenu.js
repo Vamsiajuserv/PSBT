@@ -16,8 +16,8 @@ import { canAccessKey, keyOf } from '../auth/access.js'
 export const STORES_TABS = {
   // Stock Register (client, 2026-12-02): tagged pieces and consumables are one menu line, two tabs
   stock: [
-    ['/admin/stores/register', 'Tagged Items'],
-    ['/admin/stores/consumables', 'Consumables'],
+    ['/admin/stores/register', 'General Stock'],          // was "Tagged Items" (2026-12-10)
+    ['/admin/stores/consumables', 'Consumable Stock'],    // was "Consumables" (2026-12-10)
   ],
   sales: [
     ['/admin/stores/unsold', 'Unsold Items'],
@@ -25,15 +25,15 @@ export const STORES_TABS = {
     ['/admin/stores/sold', 'Sold'],
   ],
   reports: [      // Stock Report split in two (client, 2026-12-08)
-    ['/admin/stores/report', 'Tagged Items'],
-    ['/admin/stores/report/consumables', 'Consumables'],
+    ['/admin/stores/report', 'General Stock Report'],                   // "… Report" (2026-12-10): not the same
+    ['/admin/stores/report/consumables', 'Consumable Stock Report'],    // screens as the Stock Register's tabs
   ],
 }
 
 export const STORES_SECTIONS = [
   { items: [{ to: '/admin/stores/overview', label: 'Stores Overview', icon: LayoutDashboard }] },
-  { heading: 'Receive', items: [
-    { to: '/admin/stores/pending', label: 'Receive & Tag', icon: Tag },
+  { heading: 'Stock Entry', items: [     // "Receive" → "Stock Entry", "Receive & Tag" → "Donation Items" (2026-12-10)
+    { to: '/admin/stores/pending', label: 'Donation Items', icon: Tag },
     { to: '/admin/stores/manual', label: 'Purchased Items', icon: FilePlus2 },
   ] },
   { heading: 'In the Store', items: [

@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo } from 'react'
-import { Plus, Pencil, Trash2, X, Save, RotateCcw, Search, Info, HandHeart, Coins, Package, Users, ArrowUp, ArrowDown, ChevronsUpDown } from 'lucide-react'
+import { Plus, Pencil, Trash2, X, Save, RotateCcw, Search, HandHeart, Coins, Package, Users, ArrowUp, ArrowDown, ChevronsUpDown } from 'lucide-react'
 import { PageTitle, StatTile, KpiGrid, Pill, num } from '../../components/admin/ui.jsx'
 import { useSortableTable, SortPanel } from '../../components/common/SortableTable.jsx'
 import { DonationCategoriesAPI, getErrorMessage } from '../../api/client.js'
@@ -108,7 +108,7 @@ export default function DonationMaster() {
 
   return (
     <div>
-      <PageTitle title={tr("Donation Master")} subtitle={tr("Maintain and configure donation categories used for cash donations, material donations and sponsorships.")}
+      <PageTitle title={tr("Donation Master")} subtitle={tr("Donation categories for cash, material and sponsorship.")}
         actions={isAdmin && (
           <div className="flex items-center gap-2">
             <button onClick={resetCategories} className="btn-outline !py-2.5" title={tr("Reset to standard categories")}><RotateCcw size={16} />{' '}<T>Reset</T></button>
@@ -141,7 +141,7 @@ export default function DonationMaster() {
                 return (
                   <th key={col.key} onClick={(e) => handleColumnClick(col.key, e)}
                     className={`group px-5 py-3 font-semibold whitespace-nowrap cursor-pointer select-none hover:bg-gray-100/80 transition-colors ${isSorted ? 'text-maroon-700 bg-maroon-50/50' : ''}`}
-                    title={tr("Click to sort (↓→↑→clear). Shift+Click for multi-column sort.")}>
+                    title={tr("Sort")}>
                     <span className="inline-flex items-center gap-0.5">
                       {tr(col.label)}
                       {isSorted ? (
@@ -168,7 +168,7 @@ export default function DonationMaster() {
                 return (
                   <th onClick={(e) => handleColumnClick(col.key, e)}
                     className={`group px-5 py-3 font-semibold whitespace-nowrap cursor-pointer select-none hover:bg-gray-100/80 transition-colors ${isSorted ? 'text-maroon-700 bg-maroon-50/50' : ''}`}
-                    title={tr("Click to sort (↓→↑→clear). Shift+Click for multi-column sort.")}>
+                    title={tr("Sort")}>
                     <span className="inline-flex items-center gap-0.5">
                       {tr('Status')}
                       {isSorted ? (
@@ -233,11 +233,10 @@ export default function DonationMaster() {
                 ))}</div></div>
               <div><label className="label"><T>Category Name *</T></label><input required className="input" placeholder={tr("Category Name")} value={drawer.data.name} onChange={(e) => setDrawer({ ...drawer, data: { ...drawer.data, name: sanitizeName(e.target.value) } })} /></div>
               <div><label className="label"><T>Description (Optional)</T></label><textarea className="input min-h-[4.5rem]" maxLength={250} placeholder={tr("Enter description…")} value={drawer.data.description || ''} onChange={(e) => setDrawer({ ...drawer, data: { ...drawer.data, description: e.target.value } })} /></div>
-              <div className="bg-blue-50/70 border border-blue-100 rounded-lg px-3 py-2.5 text-[0.75rem] text-gray-600 flex items-start gap-2"><Info size={15} className="text-blue-500 shrink-0 mt-0.5" />{' '}<T>Fields below will change based on the category type selected.</T></div>
               {dtype !== 'Material' && (
                 <div className="bg-amber-50/70 border border-amber-200 rounded-lg px-3 py-3">
                   <div className="text-amber-700 font-semibold text-sm">{tr(dtype)} {tr('Selected')}</div>
-                  <div className="text-[0.75rem] text-gray-600 mt-1"><T>Cash and Sponsorship categories do not require unit and quantity. They are recorded by amount only.</T></div>
+                  <div className="text-[0.75rem] text-gray-600 mt-1"><T>Recorded by amount only.</T></div>
                 </div>
               )}
               <div><label className="label"><T>Unit / Measurement</T></label>
@@ -265,7 +264,7 @@ export default function DonationMaster() {
                       <NumberField min="0" step="0.001" value={drawer.data.low_stock_level ?? ''} onChange={(e) => setDrawer({ ...drawer, data: { ...drawer.data, low_stock_level: e.target.value } })} placeholder={tr('e.g. 10')} />
                       <div className="text-[0.6875rem] text-gray-500 mt-1"><T>Consumables shows "Low" when the balance falls to this level.</T></div>
                       <label className="mt-3 flex items-start gap-2 text-sm text-gray-700"><input type="checkbox" className="accent-maroon-700 mt-0.5" checked={!!drawer.data.track_expiry} onChange={(e) => setDrawer({ ...drawer, data: { ...drawer.data, track_expiry: e.target.checked } })} />
-                        <span><T>Track expiry</T><span className="block text-[0.6875rem] text-gray-500"><T>Ask an expiry date at the counter and in Purchased Items (ghee, oil, rice). Use takes the batch that expires first.</T></span></span></label></div>
+                        <span><T>Track expiry</T><span className="block text-[0.6875rem] text-gray-500"><T>Asks an expiry date (ghee, oil, rice).</T></span></span></label></div>
                   )}
                   {drawer.data.tracking === 'Tagged' && (
                     <div className="grid grid-cols-2 gap-3">

@@ -15,7 +15,11 @@ import { printHourSheet } from './HourlySlots.jsx'
 const SEARCH_FROM = 10        // a search box once a half-hour has more names than this
 const shortClock = (start) => halfRange(start).split(' – ')[0]
 
-export default function SankalpamSheet({ day, mine, poojariName, refreshKey }) {
+// Also Bookings → "Slot-wise" (2026-12-10, counter staff asked for this same screen): poojaId filters to one
+// pooja, `title` / `toolbar` replace the heading and add the date / pooja pickers, showPoojaris names the
+// poojari chosen on each pooja, and listNoTime shows the no-fixed-time devotees as their own box (that
+// screen has no list below). Without these props it is exactly the Poojari's My Poojas.
+export default function SankalpamSheet({ day, mine, poojariName, refreshKey, poojaId, title = 'Pooja List', toolbar = null, showPoojaris = false, listNoTime = false }) {
   const { lang } = useLang()
   const temple = useTemple()
   const [data, setData] = useState(null)
@@ -26,12 +30,12 @@ export default function SankalpamSheet({ day, mine, poojariName, refreshKey }) {
 
   useEffect(() => {
     let alive = true
-    PoojarisAPI.hourly({ day, mine: mine || undefined })
+    PoojarisAPI.hourly({ day, mine: mine || undefined, pooja_id: poojaId || undefined })
       .then((d) => { if (alive) { setData(d); setErr('') } })
       .catch((ex) => { if (alive) setErr(getErrorMessage(ex, tr('Could not load the pooja list.'))) })
     return () => { alive = false }
-  }, [day, mine, refreshKey])
-  useEffect(() => { setOpen(undefined) }, [day, mine])      // a new day opens its own "now" again
+  }, [day, mine, refreshKey, poojaId])
+  useEffect(() => { setOpen(undefined) }, [day, mine, poojaId])      // a new day opens its own "now" again
 
   const hours = useMemo(() => (data?.hours || []).filter((h) => h.start && h.total > 0), [data])
   const byStart = useMemo(() => Object.fromEntries(hours.map((h) => [h.start, h])), [hours])
@@ -46,26 +50,27 @@ export default function SankalpamSheet({ day, mine, poojariName, refreshKey }) {
     setOpen(pick ? pick.start : null)
   }, [data, hours, open, day])
 
-  const total = hours.reduce((t, h) => t + h.total, 0)
+  const total = hours.reduce((t, h) => t + h.total, 0) + (listNoTime && noTime ? noTime.total : 0)
   const doneOf = (h) => h.slots.reduce((t, s) => t + s.devotees.filter((d) => d.done).length, 0)
-  const performed = hours.reduce((t, h) => t + doneOf(h), 0)
+  const performed = hours.reduce((t, h) => t + doneOf(h), 0) + (listNoTime && noTime ? doneOf(noTime) : 0)
   const show = (start) => {
     setOpen(start)
     setTimeout(() => document.getElementById(`half-${start}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 30)
   }
 
-  if (err) return <div className="card px-4 py-5 text-[0.8125rem] text-red-700">{err}</div>
-  if (!data) return <div className="card px-4 py-8 text-center text-gray-500"><T>Loading…</T></div>
+  if (err) return <>{toolbar}<div className="card px-4 py-5 text-[0.8125rem] text-red-700">{err}</div></>
+  if (!data) return <>{toolbar}<div className="card px-4 py-8 text-center text-gray-500"><T>Loading…</T></div></>
 
   return (
     <div className="card p-4 sm:p-6 border-t-4 border-t-gold-500">
       <div className="flex flex-wrap items-end justify-between gap-2 border-b border-amber-100 pb-3">
         <div>
-          <h2 className="font-serif text-xl font-bold text-maroon-800"><T>Pooja List</T></h2>
+          <h2 className="font-serif text-xl font-bold text-maroon-800">{tr(title)}</h2>
           <div className="text-[0.8125rem] text-gray-600">
             {total} {tr('devotees')} · {hours.length} {tr('of')} {range.length} {tr('half-hours')} · <span className="text-emerald-700 font-semibold">{performed} {tr('performed')}</span>
           </div>
         </div>
+        {toolbar}
       </div>
 
       {/* The day on one strip: Morning · Afternoon · Evening */}
@@ -111,15 +116,22 @@ export default function SankalpamSheet({ day, mine, poojariName, refreshKey }) {
 
       {/* The half-hours that have poojas: one open at a time */}
       <div className="space-y-2.5">
-        {hours.length === 0 && <div className="py-8 text-center text-gray-500 text-[0.875rem]"><T>No poojas for this day.</T></div>}
+        {hours.length === 0 && !(listNoTime && noTime) && <div className="py-8 text-center text-gray-500 text-[0.875rem]"><T>No poojas for this day.</T></div>}
         {hours.map((h) => (
           <HalfBox key={h.start} h={h} day={day} lang={lang} isOpen={open === h.start}
             onToggle={() => setOpen(open === h.start ? null : h.start)}
             q={q[h.start] || ''} setQ={(v) => setQ((x) => ({ ...x, [h.start]: v }))}
             gothram={!!byGothram[h.start]} setGothram={(v) => setByGothram((x) => ({ ...x, [h.start]: v }))}
-            done={doneOf(h)} onPrint={() => printHourSheet(h, { day, temple, poojariName })} />
+            done={doneOf(h)} showPoojaris={showPoojaris} onPrint={() => printHourSheet(h, { day, temple, poojariName })} />
         ))}
-        {noTime && (
+        {listNoTime && noTime && (
+          <HalfBox h={noTime} day={day} lang={lang} isOpen={open === 'any'}
+            onToggle={() => setOpen(open === 'any' ? null : 'any')}
+            q={q.any || ''} setQ={(v) => setQ((x) => ({ ...x, any: v }))}
+            gothram={!!byGothram.any} setGothram={(v) => setByGothram((x) => ({ ...x, any: v }))}
+            done={doneOf(noTime)} showPoojaris={showPoojaris} onPrint={() => printHourSheet(noTime, { day, temple, poojariName })} />
+        )}
+        {!listNoTime && noTime && (
           <div className="text-[0.75rem] text-gray-500 pt-1">{noTime.total} {tr('devotee(s) with no fixed time are in the list below.')}</div>
         )}
       </div>
@@ -127,10 +139,10 @@ export default function SankalpamSheet({ day, mine, poojariName, refreshKey }) {
   )
 }
 
-function HalfBox({ h, day, lang, isOpen, onToggle, q, setQ, gothram, setGothram, done, onPrint }) {
-  const now = halfIsNow(h.start, day)
+function HalfBox({ h, day, lang, isOpen, onToggle, q, setQ, gothram, setGothram, done, onPrint, showPoojaris = false }) {
+  const now = !!h.start && halfIsNow(h.start, day)
   const all = done === h.total
-  const poojas = h.slots.map((s) => tr(s.pooja)).join(' · ')
+  const poojas = h.slots.map((s) => tr(s.pooja) + (showPoojaris && s.poojaris?.length ? ` (${s.poojaris.map((n) => personName({ name: n }, lang)).join(', ')})` : '')).join(' · ')
   // every devotee of the half-hour, with the pooja they are on
   const rows = useMemo(() => h.slots.flatMap((s) => s.devotees.map((d) => ({ ...d, pooja: s.pooja }))), [h])
   const t = q.trim().toLowerCase()
@@ -140,7 +152,7 @@ function HalfBox({ h, day, lang, isOpen, onToggle, q, setQ, gothram, setGothram,
   }, [rows, t, gothram])
   let prev = null
   return (
-    <div id={`half-${h.start}`} className={`rounded-xl border overflow-hidden scroll-mt-20 ${isOpen ? 'border-amber-300 shadow-md' : 'border-amber-100'}`}>
+    <div id={`half-${h.start || 'any'}`} className={`rounded-xl border overflow-hidden scroll-mt-20 ${isOpen ? 'border-amber-300 shadow-md' : 'border-amber-100'}`}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-amber-50/40 px-4 py-3">
         <button type="button" onClick={onToggle} aria-expanded={isOpen} className="flex flex-1 min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-left">
           {isOpen ? <ChevronDown size={16} className="text-gray-500" /> : <ChevronRight size={16} className="text-gray-500" />}
@@ -161,7 +173,7 @@ function HalfBox({ h, day, lang, isOpen, onToggle, q, setQ, gothram, setGothram,
               <div className="relative flex-1 min-w-[14rem]">
                 <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
                 <input className="input !pl-9" value={q} onChange={(e) => setQ(e.target.value)}
-                  placeholder={`${tr('Search in')} ${shortClock(h.start)} — ${tr('name, mobile, ticket, gothram…')}`} />
+                  placeholder={`${tr('Search in')} ${h.start ? shortClock(h.start) : tr('Any time')} — ${tr('name, mobile, ticket, gothram…')}`} />
               </div>
               <div className="flex rounded-lg border border-gray-200 overflow-hidden text-[0.8125rem] font-semibold">
                 <button type="button" onClick={() => setGothram(false)} className={`px-3 py-2 ${!gothram ? 'bg-maroon-700 text-cream' : 'bg-white text-gray-600'}`}>{tr('In booking order')}</button>

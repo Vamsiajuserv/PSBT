@@ -652,8 +652,16 @@ def run():
                 db.add(CommitteeMember(code=f"CM-{str(i).zfill(4)}", name=name, designation=desig,
                                        phone=phone, email=f"{name.split()[0].lower()}@saibabatemple.in", active=True))
             db.commit(); print(f"  seeded {len(DEMO_COMMITTEE)} committee members")
+        # a Committee login must be linked to a member (2026-12-10): the demo committee1 → the first free member
+        c1 = db.query(User).filter(User.username == "committee1", User.committee_member_id.is_(None)).first()
+        if c1:
+            taken = {u.committee_member_id for u in db.query(User).filter(User.committee_member_id.isnot(None))}
+            free = next((m for m in db.query(CommitteeMember).filter(CommitteeMember.active.is_(True)).order_by(CommitteeMember.id)
+                         if m.id not in taken), None)
+            if free:
+                c1.committee_member_id = free.id; db.commit()
 
-        # Festival Master
+        # Festival seasons (each links its festival pooja; set in Pooja Master since 2026-12-10)
         if db.query(Festival).count() == 0:
             pooja_by_name = {p.name: p.id for p in db.query(Pooja).all()}
             for i, (name, sd_iso, dur, status, pnames) in enumerate(DEMO_FESTIVALS, start=1):

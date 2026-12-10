@@ -16,6 +16,7 @@ from sqlalchemy.orm import sessionmaker
 from app import main
 from app.models import Base, Donation, DonationCategory, StockItem, StoreLocation
 from app.routers import donations as dn, metal_rates as mr, misc, stores as r
+from tests.committee_fixture import approver
 
 
 def login(username, role):
@@ -122,8 +123,10 @@ class GoldSilver(unittest.TestCase):
     def test_correct_a_piece(self):
         self.receipt()
         iid = self.tag(weight_g=Decimal("6"))["items"][0]["id"]
+        committee = login("committee1", "Committee")
+        mid = approver(self.db, committee)          # the member chosen on the request (2026-12-10)
         fix = lambda **kw: r.correct_item(iid, r.CorrectIn(**{"description": None, "details": None, "weight_g": Decimal("6"),
-                                                            "purity": None, "est_value": None,
+                                                            "purity": None, "est_value": None, "committee_member_id": mid,
                                                             "reason": "Hallmark read later", **kw}), self.req, self.db, self.officer)
         # description: applied at once; a purity sent is ignored (no purity since 2026-11-20, client)
         out = fix(purity="22K", description="chain")
@@ -141,7 +144,6 @@ class GoldSilver(unittest.TestCase):
         case = self.db.query(MissingCase).filter(MissingCase.stock_item_id == iid).one()
         self.assertEqual((case.kind, case.status), ("Correction", "Change requested"))
         self.status(403, lambda: si.approve_lost(case.id, self.req, self.db, self.officer))      # never the one who asked
-        committee = login("committee1", "Committee")
         si.approve_lost(case.id, self.req, self.db, committee)
         self.assertEqual((float(self.db.get(StockItem, iid).weight_g), case.status), (5.5, "Approved"))
         # another lower weight waits too; rejected → unchanged

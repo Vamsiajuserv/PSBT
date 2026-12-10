@@ -162,7 +162,7 @@ export default function AlertBell({ showSettingsLink = false }) {
           <div className="flex items-center justify-between px-4 py-2.5 bg-[#FFF8E7] border-b border-[#E8D9B5]">
             <div className="flex items-center gap-2">
               <span className="font-bold text-maroon-900">{tr('Alerts')}</span>
-              <span className={`inline-flex items-center gap-1 text-[0.6875rem] ${live ? 'text-emerald-700' : 'text-gray-500'}`} title={live ? tr('Live — new alerts arrive at once') : tr('Reconnecting — checking every 30 seconds')}>
+              <span className={`inline-flex items-center gap-1 text-[0.6875rem] ${live ? 'text-emerald-700' : 'text-gray-500'}`}>
                 <span className={`w-1.5 h-1.5 rounded-full ${live ? 'bg-emerald-500 animate-pulse' : 'bg-gray-400'}`} />{live ? tr('Live') : tr('Reconnecting…')}
               </span>
             </div>

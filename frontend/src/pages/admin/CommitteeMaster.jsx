@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react'
 import ResetButton from '../../components/common/ResetButton.jsx'
+import TabBar from '../../components/common/TabBar.jsx'
 import { Users, UserCog, ShieldCheck, Pencil, X, IndianRupee, Flame, Search, RotateCcw, Plus, Trash2, Save, ArrowUp, ArrowDown, ChevronsUpDown } from 'lucide-react'
 import { PageTitle, StatTile, KpiGrid, Pill, num, inr } from '../../components/admin/ui.jsx'
 import { TableStates, LOAD_ERROR } from '../../components/common/states.jsx'
@@ -32,30 +33,12 @@ export default function CommitteeMaster() {
     <div>
       <PageTitle
         title={tr("Committee Member Master")}
-        subtitle={tr("Maintain temple committee members and manage festival pooja pricing.")}
+        subtitle={tr("Committee members and festival pooja prices.")}
       />
 
-      {/* Tabs */}
-      <div className="flex items-center gap-6 border-b border-gray-200 mb-6">
-        <button
-          onClick={() => setTab('members')}
-          className={`pb-3 text-[0.875rem] font-semibold border-b-2 -mb-px transition-colors ${
-            tab === 'members' ? 'border-maroon-600 text-maroon-700' : 'border-transparent text-gray-400 hover:text-gray-600'
-          }`}
-        >
-          <T>Members</T>
-        </button>
-        {isCommittee && (
-          <button
-            onClick={() => setTab('pricing')}
-            className={`pb-3 text-[0.875rem] font-semibold border-b-2 -mb-px transition-colors ${
-              tab === 'pricing' ? 'border-maroon-600 text-maroon-700' : 'border-transparent text-gray-400 hover:text-gray-600'
-            }`}
-          >
-            <T>Festival Pricing</T>
-          </button>
-        )}
-      </div>
+      {/* Tabs: the shared TabBar, centred under the title (2026-12-10); no bar when Members is the only tab */}
+      {isCommittee && <TabBar className="!mb-6" value={tab} onChange={setTab}
+        items={[{ value: 'members', label: tr('Members') }, { value: 'pricing', label: tr('Festival Pricing') }]} />}
 
       {tab === 'members' && <MembersTab />}
       {tab === 'pricing' && isCommittee && <FestivalPricingTab />}
@@ -186,7 +169,7 @@ function MembersTab() {
                   return (
                     <th key={col.key} onClick={(e) => handleColumnClick(col.key, e)}
                       className={`group px-4 py-3 font-semibold whitespace-nowrap cursor-pointer select-none hover:bg-gray-100/80 transition-colors ${isSorted ? 'text-maroon-700 bg-maroon-50/50' : ''}`}
-                      title={tr("Click to sort (↓→↑→clear). Shift+Click for multi-column sort.")}>
+                      title={tr("Sort")}>
                       <span className="inline-flex items-center gap-0.5">
                         {tr(col.label)}
                         {isSorted ? (
@@ -213,7 +196,7 @@ function MembersTab() {
                   return (
                     <th onClick={(e) => handleColumnClick(col.key, e)}
                       className={`group px-4 py-3 font-semibold whitespace-nowrap cursor-pointer select-none hover:bg-gray-100/80 transition-colors ${isSorted ? 'text-maroon-700 bg-maroon-50/50' : ''}`}
-                      title={tr("Click to sort (↓→↑→clear). Shift+Click for multi-column sort.")}>
+                      title={tr("Sort")}>
                       <span className="inline-flex items-center gap-0.5">
                         {tr('Status')}
                         {isSorted ? (

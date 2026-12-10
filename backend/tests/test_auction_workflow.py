@@ -63,7 +63,7 @@ class AuctionWorkflow(unittest.TestCase):
         # the single-item flow that older auctions and their re-auctions still follow.
         self.n = getattr(self, "n", 0) + 1
         au = Auction(code=f"AUC-2026-{self.n:04d}", item="Silver Lamp", base_amount=base, current_amount=base, bids=0,
-                     status="Scheduled", auction_date=when, start_time="10:00 AM", created_by="counter1",
+                     status="Scheduled", auction_date=when, start_time="11:59 PM", created_by="counter1",
                      approval_status=approval, committee_member_id=member)
         r._au_log(au, self.counter, "Created")
         self.db.add(au); self.db.commit(); self.db.refresh(au)
@@ -227,13 +227,13 @@ class AuctionWorkflow(unittest.TestCase):
         au = self.result(self.create(), "Unsold", bids=0)
         self.assertEqual((au.status, au.winner, float(au.current_amount), au.verification_status),
                          ("Unsold", None, 0, "Pending"))
-        reauc = AuctionReauctionIn(auction_date=TODAY, start_time="11:00 AM", base_amount=4000, committee_member_id=2)
+        reauc = AuctionReauctionIn(auction_date=TODAY, start_time="11:59 PM", base_amount=4000, committee_member_id=2)
         self.assertIn("waiting for approval", self.status(409, lambda: r.reauction(au.id, reauc, self.req, self.db, self.counter)))
         au = self.approve(au)
         self.status(409, lambda: self.pay(au))                                            # unsold: nothing to pay
-        no_member = AuctionReauctionIn(auction_date=TODAY, start_time="11:00 AM")
+        no_member = AuctionReauctionIn(auction_date=TODAY, start_time="11:59 PM")
         self.assertIn("committee member", self.status(422, lambda: r.reauction(au.id, no_member, self.req, self.db, self.counter)))
-        inactive = AuctionReauctionIn(auction_date=TODAY, start_time="11:00 AM", committee_member_id=3)
+        inactive = AuctionReauctionIn(auction_date=TODAY, start_time="11:59 PM", committee_member_id=3)
         self.assertIn("not active", self.status(422, lambda: r.reauction(au.id, inactive, self.req, self.db, self.counter)))
         new = r.reauction(au.id, reauc, self.req, self.db, self.counter)
         self.db.refresh(au)
@@ -252,10 +252,10 @@ class AuctionWorkflow(unittest.TestCase):
 
     def test_reauction_date_rules(self):
         au = self.approve(self.result(self.create(), "Unsold", bids=0))
-        past = AuctionReauctionIn(auction_date=TODAY - timedelta(days=1), start_time="11:00 AM", committee_member_id=1)
+        past = AuctionReauctionIn(auction_date=TODAY - timedelta(days=1), start_time="11:59 PM", committee_member_id=1)
         self.assertIn("past", self.status(422, lambda: r.reauction(au.id, past, self.req, self.db, self.counter)))
         with self.assertRaises(ValidationError):
-            AuctionReauctionIn(auction_date=TODAY, start_time="11:00 AM", base_amount=0)
+            AuctionReauctionIn(auction_date=TODAY, start_time="11:59 PM", base_amount=0)
 
     # ── Administrator edits ──
     def test_admin_edit_needs_reason_base_change_stands_and_date_not_in_past(self):

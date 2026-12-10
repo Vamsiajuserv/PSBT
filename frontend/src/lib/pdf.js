@@ -55,9 +55,27 @@ export async function exportReportToPdf(result) {
   doc.setFontSize(8); doc.setTextColor(150)
   doc.text(`Generated ${generatedAt()}`, 40, result.subtitle ? afterSub + 14 : 58)
 
+  let startY = result.subtitle ? afterSub + 26 : 70
+  // Optional summary table above the rows (result.summary = { title, columns, rows }, 2026-12-10)
+  const sum = result.summary
+  if (sum && sum.rows && sum.rows.length) {
+    const sc = sum.columns || []
+    if (sum.title) { doc.setFontSize(10); doc.setTextColor(...MAROON); doc.text(rupee(sum.title), 40, startY); startY += 6 }
+    autoTable(doc, {
+      head: [sc.map((c) => rupee(c.label ?? c.key))],
+      body: sum.rows.map((r) => sc.map((c) => cell(r, c))),
+      startY,
+      styles: { fontSize: 8, cellPadding: 3 },
+      headStyles: { fillColor: [245, 240, 235], textColor: MAROON, fontStyle: 'bold' },
+      columnStyles: Object.fromEntries(sc.map((c, i) => [i, c.type === 'num' || c.type === 'money' ? { halign: 'right' } : {}])),
+      tableWidth: 'wrap',
+    })
+    startY = doc.lastAutoTable.finalY + 18
+  }
+
   autoTable(doc, {
     head, body, foot,
-    startY: result.subtitle ? afterSub + 26 : 70,
+    startY,
     styles: { fontSize: 8, cellPadding: 4 },
     headStyles: { fillColor: MAROON, textColor: 255 },
     footStyles: { fillColor: [245, 240, 235], textColor: MAROON, fontStyle: 'bold' },
@@ -113,6 +131,23 @@ async function exportTeluguPdf(result) {
         page.appendChild(el('div', `font-size:20px;font-weight:700;color:${MAROON_CSS};line-height:1.5;`, loc.title || tr('Report')))
         if (loc.subtitle) page.appendChild(el('div', 'font-size:11px;color:#6b7280;margin-top:2px;line-height:1.6;', loc.subtitle))
         page.appendChild(el('div', 'font-size:10px;color:#9ca3af;margin:4px 0 12px;', `${tr('Generated on')}: ${stamp(generatedAt())}`))
+        // Optional summary table above the rows (result.summary, 2026-12-10)
+        const sum = result.summary
+        if (sum && sum.rows && sum.rows.length) {
+          const sl = localiseReport({ columns: sum.columns || [], rows: sum.rows })
+          if (sum.title) page.appendChild(el('div', `font-size:12px;font-weight:700;color:${MAROON_CSS};margin-bottom:4px;`, tr(sum.title)))
+          const st = el('table', 'border-collapse:collapse;font-size:10.5px;line-height:1.55;margin-bottom:14px;')
+          const sh = el('tr')
+          sl.columns.forEach((c) => sh.appendChild(el('th', `background:#f5f0eb;color:${MAROON_CSS};font-weight:600;padding:5px 7px;text-align:${align(c)};`, c.label)))
+          st.appendChild(el('thead')).appendChild(sh)
+          const sb = st.appendChild(el('tbody'))
+          sl.rows.forEach((r) => {
+            const tr_ = el('tr')
+            sl.columns.forEach((c) => tr_.appendChild(el('td', `padding:4px 7px;border-bottom:1px solid #eee;text-align:${align(c)};`, cellText(r, c))))
+            sb.appendChild(tr_)
+          })
+          page.appendChild(st)
+        }
       }
       const table = el('table', 'width:100%;border-collapse:collapse;font-size:10.5px;line-height:1.55;')
       const head = el('tr')

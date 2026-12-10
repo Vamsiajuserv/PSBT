@@ -22,6 +22,7 @@ from ..database import get_db
 from ..helpers import ist_today, next_code_seq, validate_pagination
 from ..models import IssueLine, IssueSlip, MissingCase, Poojari, StockItem, StockMovement, StoreLocation
 from ..security import RequireModule, RequireRole, log_action, client_ip, STORES_OFFICER
+from ..committee import pick_member, check_approver, member_out   # one chosen member decides (2026-12-10)
 from .stores import (ISSUED, KEPT, MISSING, WRITEOFF_REQ, ACT_ISSUED, ACT_KEPT, ACT_RETURNED, ACT_FOUND, _location, _loc_names, _move,
                      _who, mark_deity_used, take_pieces, merge_back, settle_bundle, is_bundle)
 
@@ -87,6 +88,7 @@ class ReturnLine(BaseModel):
 class ReturnIn(BaseModel):
     lines: list[ReturnLine] = Field(..., min_length=1, max_length=200)
     location_id: int | None = None     # blank = each piece back to the shelf it left
+    committee_member_id: int | None = None   # gold / silver back at another weight: who approves it (2026-12-10)
 
 
 def _slip_dict(db: Session, s: IssueSlip, names: dict | None = None) -> dict:
@@ -264,7 +266,8 @@ def return_items(sid: int, body: ReturnIn, request: Request, db: Session = Depen
             if abs(Decimal(str(r.weight_g)) - Decimal(str(item.weight_g))) > Decimal("0.01"):
                 from .stores import request_change
                 weighed.append((request_change(db, item, user, "Weight", {"weight_g": str(r.weight_g)},
-                                               f"Weighed on return of {slip.code}" + (f" · {note}" if note else "")), item))
+                                               f"Weighed on return of {slip.code}" + (f" · {note}" if note else ""),
+                                               body.committee_member_id), item))
         dest = to
         if item.bundle_id:                      # a bundle's pieces go back into the bundle, on its shelf
             root = db.get(StockItem, item.bundle_id)
@@ -316,9 +319,15 @@ class ReasonIn(BaseModel):
         return v
 
 
+class LostIn(ReasonIn):
+    committee_member_id: int | None = None   # required: the ONE member who decides the write-off (2026-12-10)
+
+
 def _case_dict(c: MissingCase, item: StockItem | None, names: dict) -> dict:
     since = c.missing_since
-    return {"id": c.id, "stock_item_id": c.stock_item_id, "tag_id": c.tag_id, "check_code": c.check_code, "kind": c.kind or "Missing",
+    from sqlalchemy.orm import object_session
+    return {**member_out(object_session(c), c.committee_member_id),    # who decides it (2026-12-10)
+            "id": c.id, "stock_item_id": c.stock_item_id, "tag_id": c.tag_id, "check_code": c.check_code, "kind": c.kind or "Missing",
             "item_name": item.item_name if item else None, "description": item.description if item else None,
             "weight_g": float(item.weight_g) if item and item.weight_g is not None else None,
             "est_value": float(item.est_value) if item and item.est_value is not None else None,
@@ -351,7 +360,10 @@ def _open_case(db: Session, cid: int) -> tuple[MissingCase, StockItem]:
 
 
 def _day_bounds_utc(date_from: date | None, date_to: date | None) -> tuple[datetime | None, datetime | None]:
-    """IST calendar days → naive-UTC [start, end) for filtering stored timestamps."""
+    """IST calendar days → naive-UTC [start, end) for filtering stored timestamps. A From date after the
+    To date is refused (422) rather than quietly listing nothing (2026-12-10)."""
+    if date_from and date_to and date_from > date_to:
+        raise HTTPException(422, "The To date cannot be before the From date.")
     start = datetime.combine(date_from, datetime.min.time()) - IST if date_from else None
     end = datetime.combine(date_to + timedelta(days=1), datetime.min.time()) - IST if date_to else None
     return start, end
@@ -450,13 +462,15 @@ def mark_found(cid: int, body: FoundIn, request: Request, db: Session = Depends(
 
 
 @router.post("/missing/{cid}/report-lost")
-def report_lost(cid: int, body: ReasonIn, request: Request, db: Session = Depends(get_db), user=Depends(finder)):
-    """Ask the Committee to write the piece off as lost."""
+def report_lost(cid: int, body: LostIn, request: Request, db: Session = Depends(get_db), user=Depends(finder)):
+    """Ask the committee member chosen (2026-12-10) to write the piece off as lost."""
     c, item = _open_case(db, cid)
     if c.status != "Missing":
         raise HTTPException(409, "A write-off was already asked for, or the case is closed — reload the list.")
+    member = pick_member(db, body.committee_member_id, "Choose the committee member who will approve the write-off.")
     c.status, c.reported_by, c.reported_by_user, c.reported_at, c.report_reason = (
         "Write-off requested", _who(user), user.username, _utcnow(), body.reason)
+    c.committee_member_id = member.id
     c.decided_by = c.decided_at = c.decision_note = None
     _move(db, item, user, "Write-off requested", body.reason)
     db.commit()
@@ -466,37 +480,45 @@ def report_lost(cid: int, body: ReasonIn, request: Request, db: Session = Depend
     return _case_dict(c, item, _loc_names(db))
 
 
+def _decider(db: Session, c: MissingCase, user, self_msg: str) -> tuple[str, str]:
+    """Who decides (for the record) and the log's " on behalf of …" — only the member chosen on the case,
+    or the Administrator on their behalf (2026-12-10); an older case with no member: any Committee
+    member or the Administrator. Never the person who asked."""
+    on_behalf = check_approver(db, user, c.committee_member_id, recorded_by=c.reported_by_user, self_msg=self_msg)
+    who = f"{_who(user)} on behalf of {on_behalf}"[:120] if on_behalf else _who(user)
+    return who, (f" — on behalf of {on_behalf}" if on_behalf else "")
+
+
 @router.post("/missing/{cid}/approve")
 def approve_lost(cid: int, request: Request, db: Session = Depends(get_db), user=Depends(committee)):
     """Committee approves: the piece is written off (lost / damaged) — or, for a gold / silver change, the
     asked weight is applied (no purity since 2026-11-20, client)."""
     c, item = _open_case(db, cid)
-    if c.kind not in ("Correction", "Weight"):
-        if c.status != "Write-off requested":
-            raise HTTPException(409, "No write-off is waiting for approval on this case.")
-        if c.reported_by_user == user.username:
-            raise HTTPException(403, "The person who asked for the write-off cannot approve it.")
-    if c.kind in ("Correction", "Weight"):           # a gold / silver change: apply it
-        if c.status != "Change requested":
-            raise HTTPException(409, "No change is waiting for approval on this case.")
-        if c.reported_by_user == user.username:
-            raise HTTPException(403, "The person who asked for the change cannot approve it.")
+    change = c.kind in ("Correction", "Weight")
+    if not change and c.status != "Write-off requested":
+        raise HTTPException(409, "No write-off is waiting for approval on this case.")
+    if change and c.status != "Change requested":
+        raise HTTPException(409, "No change is waiting for approval on this case.")
+    who, behalf = _decider(db, c, user, "The person who asked for the change cannot approve it." if change
+                           else "The person who asked for the write-off cannot approve it.")
+    if change:                                       # a gold / silver change: apply it
         from .stores import apply_change
-        c.status, c.decided_by, c.decided_at = "Approved", _who(user), _utcnow()
+        c.status, c.decided_by, c.decided_at = "Approved", who, _utcnow()
         apply_change(db, item, c, user)
         db.commit()
         log_action(db, username=user.username, action="UPDATE", entity="MissingCase",
-                   detail=f"{c.tag_id}: change approved (asked by {c.reported_by})", ip=client_ip(request))
+                   detail=f"{c.tag_id}: change approved (asked by {c.reported_by}){behalf}", ip=client_ip(request))
         _alert(db, "decided", c, item, user)
         return _case_dict(c, item, _loc_names(db))
     damaged = (c.kind or "Missing") == "Damaged"
-    c.status, c.decided_by, c.decided_at = "Lost", _who(user), _utcnow()
+    c.status, c.decided_by, c.decided_at = "Lost", who, _utcnow()
     item.status, item.open_sale_price = "Written Off", None
-    _move(db, item, user, "Written off", f"{'Damaged' if damaged else 'Lost'} — {c.report_reason} (approved by {_who(user)})")
+    _move(db, item, user, "Written off", f"{'Damaged' if damaged else 'Lost'} — {c.report_reason} (approved by {who})")
     settle_bundle(db, item, user)                             # a bundle whose every piece is gone is Used Up
     db.commit()
     log_action(db, username=user.username, action="UPDATE", entity="MissingCase",
-               detail=f"{c.tag_id}: written off as {'damaged' if damaged else 'lost'} (asked by {c.reported_by})", ip=client_ip(request))
+               detail=f"{c.tag_id}: written off as {'damaged' if damaged else 'lost'} (asked by {c.reported_by}){behalf}",
+               ip=client_ip(request))
     _alert(db, "decided", c, item, user)
     return _case_dict(c, item, _loc_names(db))
 
@@ -506,29 +528,27 @@ def reject_lost(cid: int, body: ReasonIn, request: Request, db: Session = Depend
     """Committee rejects the write-off: the piece stays Missing and the search goes on."""
     c, item = _open_case(db, cid)
     if c.kind in ("Correction", "Weight") and c.status == "Change requested":
-        if c.reported_by_user == user.username:
-            raise HTTPException(403, "The person who asked for the change cannot decide on it.")
-        c.status, c.decided_by, c.decided_at, c.decision_note = "Rejected", _who(user), _utcnow(), body.reason
-        _move(db, item, user, "Change rejected", f"{body.reason} ({_who(user)})")
+        who, behalf = _decider(db, c, user, "The person who asked for the change cannot decide on it.")
+        c.status, c.decided_by, c.decided_at, c.decision_note = "Rejected", who, _utcnow(), body.reason
+        _move(db, item, user, "Change rejected", f"{body.reason} ({who})")
         db.commit()
         log_action(db, username=user.username, action="UPDATE", entity="MissingCase",
-                   detail=f"{c.tag_id}: change rejected — {body.reason[:120]}", ip=client_ip(request))
+                   detail=f"{c.tag_id}: change rejected — {body.reason[:120]}{behalf}", ip=client_ip(request))
         _alert(db, "rejected", c, item, user, what="Gold / silver change", reason=body.reason)
         return _case_dict(c, item, _loc_names(db))
     if c.status != "Write-off requested":
         raise HTTPException(409, "No write-off is waiting for approval on this case.")
-    if c.reported_by_user == user.username:
-        raise HTTPException(403, "The person who asked for the write-off cannot decide on it.")
+    who, behalf = _decider(db, c, user, "The person who asked for the write-off cannot decide on it.")
     if (c.kind or "Missing") == "Damaged":      # a damaged piece: the write-off is refused — it stays in store
-        c.status, c.decided_by, c.decided_at, c.decision_note = "Rejected", _who(user), _utcnow(), body.reason
+        c.status, c.decided_by, c.decided_at, c.decision_note = "Rejected", who, _utcnow(), body.reason
         if item.status == WRITEOFF_REQ:
             item.status = "In Store" if item.location_id else "Awaiting Placement"
             merge_back(db, item, user, f"write-off rejected — {c.tag_id}")   # a bundle's pieces go back into it
     else:
-        c.status, c.decided_by, c.decided_at, c.decision_note = "Missing", _who(user), _utcnow(), body.reason
-    _move(db, item, user, "Write-off rejected", f"{body.reason} ({_who(user)})")
+        c.status, c.decided_by, c.decided_at, c.decision_note = "Missing", who, _utcnow(), body.reason
+    _move(db, item, user, "Write-off rejected", f"{body.reason} ({who})")
     db.commit()
     log_action(db, username=user.username, action="UPDATE", entity="MissingCase",
-               detail=f"{c.tag_id}: lost write-off rejected — {body.reason[:120]}", ip=client_ip(request))
+               detail=f"{c.tag_id}: lost write-off rejected — {body.reason[:120]}{behalf}", ip=client_ip(request))
     _alert(db, "rejected", c, item, user, what="Write-off", reason=body.reason)
     return _case_dict(c, item, _loc_names(db))

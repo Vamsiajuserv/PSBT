@@ -59,6 +59,7 @@ class DevoteeProfile(unittest.TestCase):
         self.assertIn("120", refused(name="R" * 121))
         self.assertIn("Telugu", refused(name_te="Ravi"))
         self.assertIn("future", refused(dob=date(2999, 1, 1)))
+        self.assertIn("year", refused(dob=date(199, 1, 1)))            # a typo year (2026-12-10)
         self.assertIn("500", refused(address="a" * 501))
         dv.update_devotee(1, DevoteeUpdate(name="  Ravi Kumar  "), REQ, db=self.db, user=COUNTER)
         self.assertEqual(self.db.get(Devotee, 1).name, "Ravi Kumar")

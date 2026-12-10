@@ -611,6 +611,9 @@ class WasteSale(Base):
     payment_ref = Column(String(60), nullable=True)
     status = Column(String(20), default="Recorded", nullable=False)  # Recorded | Paid | Void
     void_reason = Column(String(300), nullable=True)          # the Administrator's reason (2026-11-15)
+    # The committee member who verifies it (2026-12-10, app/committee.py); older sales: NULL
+    committee_member_id = Column(Integer, ForeignKey("committee_members.id"), nullable=True)
+    committee_member = relationship("CommitteeMember")
     sold_on = Column(Date, server_default=func.current_date())
     created_by = Column(String(60), nullable=True)
     created_at = Column(DateTime, server_default=func.now())
@@ -948,6 +951,8 @@ class ManualStockEntry(Base):
     bill_no = Column(String(60), nullable=True)
     bill_date = Column(Date, nullable=True)
     bill_amount = Column(Numeric(12, 2), nullable=True)
+    # The committee member who verifies it (2026-12-10, app/committee.py); older entries: NULL
+    committee_member_id = Column(Integer, ForeignKey("committee_members.id"), nullable=True)
     created_by = Column(String(60), nullable=True)
     created_at = Column(DateTime, server_default=func.now())
 
@@ -1027,6 +1032,8 @@ class ConsumableUse(Base):
     cancelled_by = Column(String(120), nullable=True)
     batch_note = Column(Text, nullable=True)                  # which batch(es) it was taken from, oldest expiry first
     location_id = Column(Integer, ForeignKey("store_locations.id"), nullable=True)   # taken from (NULL = any)
+    # A count shortage: the committee member who approves it (2026-12-10); older: NULL
+    committee_member_id = Column(Integer, ForeignKey("committee_members.id"), nullable=True)
     created_by = Column(String(60), nullable=True)
     created_at = Column(DateTime, server_default=func.now())
 
@@ -1227,6 +1234,8 @@ class MissingCase(Base):
     found_at = Column(DateTime, nullable=True)
     found_location_id = Column(Integer, ForeignKey("store_locations.id"), nullable=True)
     found_note = Column(String(200), nullable=True)
+    # The committee member who decides the write-off / change (2026-12-10); older cases: NULL
+    committee_member_id = Column(Integer, ForeignKey("committee_members.id"), nullable=True)
 
 
 class StoreReceipt(Base):
@@ -1259,6 +1268,8 @@ class StoreReceipt(Base):
     closed_at = Column(DateTime, nullable=True)
     close_note = Column(Text, nullable=True)
     events = Column(Text, nullable=True)                                  # JSON: [{action, qty, by, user, at, note}]
+    # A shortage: the committee member who closes it (2026-12-10); older receipts: NULL
+    committee_member_id = Column(Integer, ForeignKey("committee_members.id"), nullable=True)
 
 
 class MetalRate(Base):

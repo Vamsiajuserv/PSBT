@@ -2,6 +2,8 @@ import React from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import { tr, teText, useLang } from '../../i18n/LanguageContext.jsx'
 import { useTemple } from '../../lib/SiteContext.jsx'
+import { templeHeading } from '../../lib/templeName.js'
+import TempleHeading from '../common/TempleHeading.jsx'
 import { NOTE_FIXED_TIMINGS, NOTE_VEHICLE } from '../../lib/slots.js'
 
 // Devotee notes from the client's pooja timings sheet: fixed-timing poojas
@@ -66,11 +68,10 @@ export function TicketShell({ code, children, after, categories }) {
       <div className="flex flex-col sm:flex-row sm:items-start gap-4">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-3">
-            <img src="/images/temple-logo.png" alt={tr("Shri Shirdi Sai Baba Temple")} className="w-12 h-12 object-contain shrink-0" />
+            <img src="/images/temple-logo.png" alt={templeHeading(temple, lang).title} className="w-12 h-12 object-contain shrink-0" />
             <div>
-              {/* Same temple name as the receipts: Admin → Settings, Telugu twin in Telugu. */}
-              <div className="font-display font-bold text-maroon-800 text-[1rem] leading-tight tracking-wide">{lang === 'te' ? (temple?.nameTelugu || tr(temple?.name || 'Shri Shirdi Sai Baba Temple')) : (temple?.name || 'Shri Shirdi Sai Baba Temple').toUpperCase()}</div>
-              <div className="text-[0.625rem] text-gray-700">{tr("Endowments Department, Government of Telangana")}</div>
+              {/* Same temple name + place line as the receipts: Admin → Settings, Telugu twin in Telugu. */}
+              <TempleHeading upper nameClass="font-display font-bold text-maroon-800 text-[1rem] leading-tight tracking-wide" placeClass="text-[0.625rem] text-gray-700" />
             </div>
           </div>
           <div className="mt-3"><span className="inline-block bg-maroon-800 text-cream text-[0.75rem] font-bold tracking-wider rounded px-4 py-1.5">{tr("POOJA BOOKING TICKET")}</span></div>

@@ -6,11 +6,10 @@ import { T, tr, useLang, staffName } from '../../i18n/LanguageContext.jsx'
 import { useFilterParams } from '../../hooks/useUrlState.js'
 import { useAuth } from '../../auth/AuthContext.jsx'
 import { isAdminRole } from '../../auth/access.js'
-import { toast } from '../../components/common/Dialog.jsx'
 import TempleCalendar from './calendar/TempleCalendar.jsx'
 
 // ── Admin Calendar ──────────────────────────────────────────────────────────
-// Loads the month (bookings, Festival Master, almanac Pournami/Amavasya/festivals,
+// Loads the month (bookings, festival poojas' seasons, almanac Pournami/Amavasya/festivals,
 // Panchangam) and renders it as the "Temple traditional" month view
 // (calendar/TempleCalendar.jsx); a clicked day opens its detail in a popup.
 
@@ -72,7 +71,6 @@ export default function Calendar() {
   const [panchError, setPanchError] = useState('')  // why the panchangam could not be loaded
   const [pournamis, setPournamis] = useState([]) // Pournami days from the almanac engine
   const [almanacFests, setAlmanacFests] = useState([]) // festival days from the almanac engine
-  const [confirming, setConfirming] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   // filters - persisted in URL for state preservation across navigation
@@ -93,7 +91,7 @@ export default function Calendar() {
   const load = useCallback(async () => {
     setLoading(true); setError('')
     try {
-      // Fetch bookings, Festival Master, panchangam and almanac (Pournami / Amavasya / festivals) in parallel
+      // Fetch bookings, festival poojas' seasons, panchangam and almanac (Pournami / Amavasya / festivals) in parallel
       const pad = (n) => String(n).padStart(2, '0')
       const monthFrom = `${year}-${pad(month + 1)}-01`
       const monthTo = `${year}-${pad(month + 1)}-${pad(new Date(year, month + 1, 0).getDate())}`
@@ -179,10 +177,10 @@ export default function Calendar() {
     return stats
   }, [byDay])
 
-  // Festivals falling on each day of the month (Festival Master + almanac)
+  // Festivals falling on each day of the month (festival poojas' seasons from Pooja Master + almanac)
   const festivalsByDay = useMemo(() => {
     const map = {}
-    // A Festival Master entry linked to an almanac festival is shown once — by the
+    // A season row linked to an almanac festival is shown once — by the
     // almanac's name — on the almanac's day.
     const almanacOn = new Set(almanacFests.map((f) => `${f.event_date}|${f.rule_code}`))
     const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
@@ -213,9 +211,9 @@ export default function Calendar() {
       const name = lang === 'te' && f.name_te ? f.name_te : f.name
       const existing = map[d] || []
       if (existing.some((e) => e.name?.toLowerCase() === f.name.toLowerCase())) continue
-      ;(map[d] ||= []).push({ name, isSingle: true, source: 'almanac', provisional: f.provisional, translated: true })
+      ;(map[d] ||= []).push({ name, isSingle: true, source: 'almanac', translated: true })
     }
-    // The day's own festival (almanac) leads; multi-day Festival Master windows follow
+    // The day's own festival (almanac) leads; multi-day pooja seasons follow
     for (const d of Object.keys(map)) map[d].sort((a, b) => (a.source === 'almanac' ? 0 : 1) - (b.source === 'almanac' ? 0 : 1))
     return map
   }, [festivals, almanacFests, year, month, lang])
@@ -231,20 +229,6 @@ export default function Calendar() {
     }
     return map
   }, [pournamis, year, month, lang])
-
-  // Administrator confirms a flagged (provisional) Pournami after checking the TTD calendar
-  const confirmPournami = async (p) => {
-    setConfirming(true)
-    try {
-      await AlmanacAPI.publish(p.id)
-      toast(tr('Pournami confirmed.'), 'success')
-      setPournamis((list) => list.map((x) => (x.id === p.id ? { ...x, status: 'PUBLISHED', provisional: false } : x)))
-    } catch (ex) {
-      toast(getErrorMessage(ex, tr('Could not confirm this Pournami.')), 'error')
-    } finally {
-      setConfirming(false)
-    }
-  }
 
   // Pooja and poojari choices come from the month's bookings (the selected one is
   // kept in the list even when this month has none, so it can be cleared).
@@ -275,7 +259,7 @@ export default function Calendar() {
   // Everything the month view needs, from the data loaded above
   const cal = {
     year, month, today, cells, daysInMonth, byDay, dayStats, festivalsByDay, tithisByDay, panchangam,
-    selectedDay, setSelectedDay, lang, canSeeAmounts, isAdmin: isAdminRole(user), confirmPournami, confirming,
+    selectedDay, setSelectedDay, lang, canSeeAmounts, isAdmin: isAdminRole(user),
     panchError, error, show,
   }
 

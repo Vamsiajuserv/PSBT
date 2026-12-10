@@ -16,6 +16,7 @@ from app.helpers import ist_today
 from app.models import (Base, Donation, DonationCategory, HundiCollection, HundiCollectionItem, StockItem,
                         StockMovement, StoreLocation)
 from app.routers import auction_lots, open_sale, stock_report as sr, stores as r
+from tests.committee_fixture import approver
 
 
 def login(username, role):
@@ -29,7 +30,10 @@ def approve_write_off(db, req, item_id, user=None):
     from app.models import MissingCase
     from app.routers import stores_issue
     case = db.query(MissingCase).filter(MissingCase.stock_item_id == item_id, MissingCase.status == "Write-off requested").one()
-    return stores_issue.approve_lost(case.id, req, db, user or _NS(username="committee9", name="Committee9", role="Committee"))
+    # 2026-12-10: the member chosen on the request approves it — this login is that member
+    user = user or _NS(username="committee9", name="Committee9", role="Committee")
+    user.committee_member_id = case.committee_member_id
+    return stores_issue.approve_lost(case.id, req, db, user)
 
 class Placement(unittest.TestCase):
     def setUp(self):
@@ -160,7 +164,7 @@ class Placement(unittest.TestCase):
         # not on a shelf, so no stock check expects it
         self.assertEqual(sr._expected(self.db, 1), [])
         # damaged on arrival: may be written off
-        out = r.write_off(b, r.ReasonIn(reason="Torn on arrival"), self.req, self.db, self.officer)
+        out = r.write_off(b, r.WriteOffIn(reason="Torn on arrival", committee_member_id=approver(self.db)), self.req, self.db, self.officer)
         self.assertEqual(out["status"], r.WRITEOFF_REQ)
         approve_write_off(self.db, self.req, b)
         self.assertEqual(self.db.get(StockItem, b).status, "Written Off")

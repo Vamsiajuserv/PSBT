@@ -139,3 +139,26 @@ A bought entry with a bill counts at once and alerts nobody. Category: A and C u
 `staff_alerts.py`, called from `routers/stores.py`, `stores_receive.py`, `open_sale.py`; tests `MoreStoresAlerts` in
 `tests/test_stores_alerts.py`. Not built (asked, not chosen): Items Lent Out overdue, consumable low stock / expiring.
 
+
+## ONE committee member approves — client rule 2026-12-10 (copied from Auction)
+Wherever a record waits for the Committee, the person recording it picks ONE member from the Committee Member
+Master (a list, never typed; required — 422 if missing, unknown or inactive). Applies to:
+Other Sales (replaces the free-text "Verified By"), stores write-off (damaged / lost), gold / silver weight change
+(lower weight, or another weight on return), consumable count that does not match the book, fewer arrived at the
+store (receipt or Hundi custody), and manual stock entries without a bill no.
+
+| Who | What |
+|---|---|
+| The chosen member's login(s) | The "waiting" bell alert; the only Committee login that may approve / reject |
+| Administrator | Also gets the alert (as on Auction); may approve / reject **on behalf of** the member — written on the record ("admin on behalf of R. Rao") and in the audit log. A member with no login → the Administrator approves |
+| The person who recorded it | Can never approve it (403), even the Administrator |
+| Any other member | 403 "Only {name} (the committee member chosen) or the Administrator can approve or reject this." |
+
+Old pending rows (saved before 2026-12-10, no member): any Committee member or the Administrator may decide them,
+and their alerts went to the whole Committee — nothing to migrate.
+Not an approval: the Hundi **Officer** is now required and picked from the master (active members only, checked on
+the server); still stored by name, approves nothing. Users: a Committee-role login must be linked to a member (422).
+Open Sale unchanged. Code: `app/committee.py` (pick_member, check_approver, member_logins), `staff_alerts._approvers()`,
+`GET /api/committee/approvers`, `frontend/src/components/admin/CommitteeMemberSelect.jsx`; new column
+`committee_member_id` on waste_sales, store_receipts, manual_stock_entries, consumable_uses, missing_cases.
+Tests: `tests/test_committee_approvals.py`, `test_other_sale_alerts.py`, `test_stores_alerts.py`.

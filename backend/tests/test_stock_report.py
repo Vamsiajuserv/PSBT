@@ -135,6 +135,95 @@ class Report(unittest.TestCase):
     def test_bad_range(self):
         self.status(422, lambda: rep.stock_report(D, D - timedelta(1), self.db, None))
 
+    # ── Filters and the consumables used / written-off split (2026-12-10) ──
+    KEYS = ("opening", "received", "sold", "out", "closing", "in_store", "value_in_store", "realised")
+
+    def test_filter_by_item_type(self):
+        both = rep.stock_report(D, D + timedelta(10), self.db, None)
+        only1 = rep.stock_report(D, D + timedelta(10), self.db, None, category_id=1)
+        self.assertEqual(only1["tagged"], both["tagged"])           # same figures, only that item type
+        self.assertEqual(only1["quantity"], [])
+        only2 = rep.stock_report(D, D + timedelta(10), self.db, None, category_id=2)
+        self.assertEqual((only2["tagged"], only2["quantity"]), ([], both["quantity"]))
+        self.assertEqual(only2["totals"], {"value_in_store": 0, "realised": 0})
+
+    def test_filter_by_source_splits_the_tagged_figures(self):
+        from app.models import ManualStockEntry
+        self.db.add(ManualStockEntry(id=1, code="MSE-0001", category_id=1, item_name="Cloth / Vastram", quantity=1,
+                                     source="Temple purchase", reason="Bought", status="Verified"))
+        self.db.get(StockItem, 3).source_type = "Donation"
+        it4 = self.db.get(StockItem, 4)
+        it4.manual_entry_id = 1
+        self.db.commit()
+        rng = (D, D + timedelta(10), self.db, None)
+        whole = rep.stock_report(*rng)["tagged"][0]
+        rows = {s: rep.stock_report(*rng, source=s)["tagged"] for s in rep.SOURCES}
+        pick = lambda r: tuple(r[k] for k in ("opening", "received", "sold", "out", "closing"))
+        self.assertEqual(pick(rows["Donated"][0]), (0, 1, 0, 0, 1))         # piece 3
+        self.assertEqual(pick(rows["Purchased"][0]), (0, 1, 0, 1, 0))       # piece 4, written off
+        self.assertEqual(pick(rows["Opening & other"][0]), (1, 1, 1, 0, 1))  # pieces 1, 2, 5
+        for k in self.KEYS:                                                 # the three add up to the whole
+            self.assertEqual(sum(r[0][k] for r in rows.values()), whole[k], k)
+        d = rep.stock_report_detail(1, *rng, source="Purchased")
+        self.assertEqual(([x["tag_id"] for x in d["written_off"]], d["sold"], d["remaining"]), (["PAN-00004"], [], []))
+        self.assertIn("source", self.status(422, lambda: rep.stock_report(*rng, source="Gift")))
+        self.status(422, lambda: rep.stock_report_detail(1, *rng, source="Gift"))
+
+    def test_filter_by_location_uses_the_shelf_on_the_end_date(self):
+        # piece 3 moved to Locker 1 after the period: on the To date it was still on Rack 2
+        self.db.get(StockItem, 3).location_id = 2
+        self.db.add(StockMovement(item_id=3, action="Moved", detail="Rack 2 → Locker 1", at=at(D + timedelta(20))))
+        # piece 6 tagged in the period but placed (Locker 1) only after it: no shelf on the To date
+        self.db.add(StockItem(id=6, tag_id="PAN-00006", category_id=1, item_name="Cloth / Vastram", location_id=2,
+                              status="In Store", source_type="Manual", est_value=500))
+        self.db.add(StockMovement(item_id=6, action="Tagged — awaiting placement", at=at(D + timedelta(2))))
+        self.db.add(StockMovement(item_id=6, action="Placed", detail="in Locker 1", at=at(D + timedelta(12))))
+        self.db.commit()
+        rng = (D, D + timedelta(10), self.db, None)
+        whole = rep.stock_report(*rng)["tagged"][0]
+        rack = rep.stock_report(*rng, location_id=1)["tagged"][0]
+        self.assertEqual((whole["closing"], whole["awaiting_placement"]), (3, 1))
+        self.assertEqual((rack["opening"], rack["received"], rack["sold"], rack["out"], rack["closing"], rack["in_store"]),
+                         (1, 3, 1, 1, 2, 2))                         # 3 counts on Rack 2; 6 had no shelf
+        self.assertEqual(rep.stock_report(*rng, location_id=2)["tagged"], [])
+        later = rep.stock_report(D, D + timedelta(25), self.db, None, location_id=2)["tagged"][0]
+        self.assertEqual((later["closing"], later["in_store"]), (2, 2))            # 3 (moved) and 6 (placed)
+        d = rep.stock_report_detail(1, *rng)
+        self.assertEqual([(x["location"], x["in_store"], x["awaiting_placement"]) for x in d["remaining"]],
+                         [("Rack 2", 2, 0), ("—", 0, 1)])          # where they were on the To date, not now
+        self.assertEqual(rep.stock_report_detail(1, *rng, location_id=2)["remaining"], [])
+        self.status(404, lambda: rep.stock_report(*rng, location_id=99))
+        self.status(404, lambda: rep.stock_report_detail(1, *rng, location_id=99))
+
+    def test_consumables_used_and_written_off_add_up_to_out(self):
+        from app.routers.consumables import COUNT_SHORT, EXPIRED_PURPOSE, PENDING
+        rng = (D, D + timedelta(30), self.db, None)
+        before = rep.stock_report(*rng)["quantity"][0]
+        self.assertEqual((before["out"], before["used"], before["written_off"], before["closing"]), (8, 8, 0, 22))
+        self.db.add_all([
+            ConsumableUse(code="U4", category_id=2, quantity=2, purpose=EXPIRED_PURPOSE, used_on=D + timedelta(6)),
+            ConsumableUse(code="U5", category_id=2, quantity=1, purpose=COUNT_SHORT, used_on=D + timedelta(7)),
+            ConsumableUse(code="U6", category_id=2, quantity=4, purpose=COUNT_SHORT, used_on=D + timedelta(7), status=PENDING),
+        ])
+        self.db.get(DonationCategory, 2).low_stock_level = 20
+        self.db.commit()
+        q = rep.stock_report(*rng)["quantity"][0]
+        # the pending shortage is not counted; the closing is the same formula as before
+        self.assertEqual((q["out"], q["used"], q["written_off"], q["closing"]), (11, 8, 3, 19))
+        self.assertEqual(q["used"] + q["written_off"], q["out"])
+        self.assertEqual(q["closing"], q["opening"] + q["received"] - q["out"])
+        self.assertEqual((q["low_stock_level"], q["low"]), (20.0, True))
+        self.db.get(DonationCategory, 2).low_stock_level = None
+        self.db.commit()
+        self.assertFalse(rep.stock_report(*rng)["quantity"][0]["low"])
+
+    def test_consumables_source_filter(self):
+        rng = (D, D + timedelta(30), self.db, None)
+        whole = rep.stock_report(*rng)["quantity"]
+        self.assertEqual(rep.stock_report(*rng, source="Donated")["quantity"], whole)   # whole item's figures
+        self.assertEqual(rep.stock_report(*rng, source="Purchased")["quantity"], [])    # nothing bought
+        self.assertEqual(rep.stock_report(*rng, location_id=1)["quantity"], whole)     # no location split
+
     def test_stock_check(self):
         u = login("store1", "Stores Officer")
         exp = rep.expected_pieces(1, self.db, u)["items"]

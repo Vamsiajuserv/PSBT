@@ -5,6 +5,7 @@ import {
 } from 'lucide-react'
 import { useFilterableSortableTable, SortFilterPanel, SortableFilterableTh } from '../../components/common/SortableTable.jsx'
 import { PageTitle, StatTile, KpiGrid, Pill, num, fmtStamp } from '../../components/admin/ui.jsx'
+import TabBar from '../../components/common/TabBar.jsx'
 import { TableStates, LOAD_ERROR } from '../../components/common/states.jsx'
 import { UsersAPI, RolesAPI, PoojarisAPI, CommitteeAPI, getErrorMessage } from '../../api/client.js'
 import { useAuth } from '../../auth/AuthContext.jsx'
@@ -321,10 +322,9 @@ export default function Users() {
               <h3 className="font-serif text-xl font-bold text-maroon-800">{drawer.mode === 'create' ? tr('Add New User') : tr('Edit User')}</h3>
               <button type="button" onClick={() => setDrawer(null)} className="text-gray-400 hover:text-maroon-700"><X size={20} /></button>
             </div>
-            <div className="flex items-center gap-6 px-6 border-b border-gray-100">
-              {[['details', 'User Details'], ['access', 'Role & Access']].map(([k, l]) => (
-                <button key={k} type="button" onClick={() => setTab(k)} className={`py-3 text-[0.84375rem] font-semibold border-b-2 -mb-px ${tab === k ? 'border-maroon-600 text-maroon-700' : 'border-transparent text-gray-400 hover:text-gray-600'}`}>{tr(l)}</button>
-              ))}
+            <div className="px-6 pt-4">
+              <TabBar size="sm" className="!mb-0" value={tab} onChange={setTab}
+                items={[['details', 'User Details'], ['access', 'Role & Access']].map(([k, l]) => ({ value: k, label: tr(l) }))} />
             </div>
 
             <div className="px-6 py-5 space-y-4 flex-1">
@@ -396,7 +396,7 @@ export default function Users() {
               )}
               {tab === 'access' && (
                 <>
-                  <p className="text-[0.78125rem] text-gray-500"><T>Module access for this user. Defaults follow the selected role — customise as needed.</T></p>
+                  <p className="text-[0.78125rem] text-gray-500"><T>Defaults follow the role — change as needed.</T></p>
                   <div className="space-y-1.5">
                     {catalog.map((m) => (
                       <label key={m.key} className="flex items-center justify-between px-3 py-2.5 rounded-lg border border-gray-100 hover:bg-gray-50">

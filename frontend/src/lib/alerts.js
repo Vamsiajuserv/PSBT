@@ -41,10 +41,10 @@ export function alertText(a) {
       return { title: tr('Medical donation (80G)'), body: join(who, `₹${p.amount}`, p.receipt), action: tr('80G receipt issued — check the PAN and the receipt') }
     case 'valuable':
       return { title: p.metal === 'Silver' ? tr('Silver donation') : tr('Gold donation'), body: join(who, item, qty, p.value && `≈ ₹${p.value}`),
-        action: tr('Receive it into valuables and tag it in Receive & Tag') }
+        action: tr('Receive it into valuables and tag it in Donation Items') }
     case 'material':
       return { title: tr('Material donation'), body: join(who, item, qty),
-        action: p.tagged ? tr('Receive it into stores and tag it in Receive & Tag') : tr('Receive it into stores in Receive & Tag (choose its location)') }
+        action: p.tagged ? tr('Receive it into stores and tag it in Donation Items') : tr('Receive it into stores in Donation Items (choose its location)') }
     case 'sponsorship':
       return { title: tr('Sponsorship donation'), body: join(who, fund, `₹${p.amount}`), action: tr('Plan the sponsored event') }
     case 'annadanam':
@@ -170,7 +170,7 @@ function storesText(p, join) {
         action: join(p.reason && `${tr('Reason')}: ${p.reason}`, tr('Open Manual Entries and verify or reject it')) }
     case 'shortage':
       return { title: tr('Fewer items arrived at the store'), body: join(head, p.what, p.by && `${tr('Received by')} ${p.by}`),
-        action: join(p.reason && `${tr('Reason')}: ${tr(p.reason)}`, tr('Open Receive & Tag → Shortages; close it once checked')) }
+        action: join(p.reason && `${tr('Reason')}: ${tr(p.reason)}`, tr('Open Donation Items → Shortages; close it once checked')) }
     case 'rejected':
       return { title: tr('Stores request rejected by the committee'), body: join(head, p.what && tr(p.what), p.by && `${tr('Rejected by')} ${p.by}`),
         action: join(p.reason && `${tr('Reason')}: ${p.reason}`) }

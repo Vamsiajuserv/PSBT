@@ -536,7 +536,8 @@ class HundiCreate(BaseModel):
     items: list[HundiItemLine] = []                        # item-wise counting register
     counting_completed_on: Optional[datetime] = None
     denomination: str = "Mixed"
-    officer: Optional[str] = None
+    officer: Optional[str] = None                          # required: an active Committee Member (2026-12-10)
+    officer_id: Optional[int] = None                       # the officer's Committee Member Master id (preferred)
     committee_members: list[str] = []                      # names present at counting
     committee_member_ids: list[int] = []                   # Committee Member Master ids (≥2) who must approve
     notes: Optional[str] = None

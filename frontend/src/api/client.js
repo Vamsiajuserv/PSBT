@@ -348,7 +348,7 @@ export const StoresAPI = {
   activity: (limit = 10) => api.get('/stores/activity' + qs({ limit })),
   item: (key) => api.get(`/stores/items/${encodeURIComponent(key)}`),
   move: (id, b) => api.post(`/stores/items/${id}/move`, b),
-  writeOff: (id, reason, pieces) => api.post(`/stores/items/${id}/write-off`, { reason, ...(pieces ? { pieces } : {}) }),
+  writeOff: (id, reason, pieces, committee_member_id) => api.post(`/stores/items/${id}/write-off`, { reason, committee_member_id, ...(pieces ? { pieces } : {}) }),
   place: (b) => api.post('/stores/items/place', b),
   awaitingCount: () => api.get('/stores/awaiting/count'),
   dayClosing: (date) => api.get('/stores/day-closing' + qs({ date })),
@@ -368,7 +368,7 @@ export const StoresAPI = {
   missingSummary: () => api.get('/stores/missing/summary'),
   missingCount: () => api.get('/stores/missing/count'),
   markFound: (id, b) => api.post(`/stores/missing/${id}/found`, b),
-  reportLost: (id, reason) => api.post(`/stores/missing/${id}/report-lost`, { reason }),
+  reportLost: (id, reason, committee_member_id) => api.post(`/stores/missing/${id}/report-lost`, { reason, committee_member_id }),
   approveLost: (id) => api.post(`/stores/missing/${id}/approve`),
   rejectLost: (id, reason) => api.post(`/stores/missing/${id}/reject`, { reason }),
   // Receive at store: count a counter receipt in before tagging; shortages
@@ -386,7 +386,7 @@ export const StoresAPI = {
   createManual: (b) => api.post('/stores/manual', b),
   verifyManual: (id) => api.post(`/stores/manual/${id}/verify`),
   rejectManual: (id, reason) => api.post(`/stores/manual/${id}/reject`, { reason }),
-  consumables: () => api.get('/stores/consumables'),
+  consumables: (params = {}) => api.get('/stores/consumables' + qs(params)),   // date_from + date_to: period figures
   report: (params) => api.get('/stores/report' + qs(params)),
   reportDetail: (params) => api.get('/stores/report/detail' + qs(params)),
   expectedAt: (location_id) => api.get('/stores/checks/expected' + qs({ location_id })),
@@ -470,7 +470,10 @@ export const AuctionItemsAPI = crud('/auction-items')
 export const HundiItemsAPI = crud('/hundi-items')
 export const WasteMaterialsAPI = crud('/waste-materials')
 export const CommitteeAPI = crud('/committee')
-export const FestivalsAPI = crud('/festivals')
+// Active members for the "committee member to approve" picker (+ has_login) — every approval form (2026-12-10)
+export const CommitteeApproversAPI = { list: () => api.get('/committee/approvers') }
+// Festival poojas' seasons (read-only; set in Pooja Master since 2026-12-10)
+export const FestivalsAPI = { list: (params = {}) => api.get('/festivals' + qs(params)) }
 export const VendorsAPI = {
   list: (params = {}) => api.get('/waste/vendors/master' + qs(params)),
   stats: () => api.get('/waste/vendors/stats'),
@@ -507,7 +510,7 @@ export const TranslateAPI = {
 // ── Public informational site (no auth required) ──
 export const PublicAPI = {
   site: () => request('/public/site', { auth: false }),
-  // Upcoming Pournami + festival days (almanac engine, TTD panchangam) for the devotee site
+  // Upcoming Pournami days (almanac engine, TTD panchangam) for the devotee site
   almanac: () => request('/public/almanac', { auth: false }),
 }
 
@@ -553,17 +556,10 @@ export const NotificationsAPI = {
 }
 
 // Pournami days from the almanac engine — the one source for Counter, Advance
-// Booking, Calendar and Festival Master. `provisional` = flagged, not yet confirmed.
+// Booking and Calendar. Every computed day is published (2026-12-10: no review step).
 export const AlmanacAPI = {
   pournamis: (from, to) => api.get('/almanac' + qs({ from, to })),
   days: (from, to, event_type = 'all') => api.get('/almanac' + qs({ from, to, event_type })),
-  // Administrator: Almanac Review
-  events: (params = {}) => api.get('/almanac/events' + qs(params)),
-  publish: (id) => api.post(`/almanac/${id}/publish`, {}),
-  move: (id, event_date, reason) => api.put(`/almanac/${id}/date`, { event_date, reason }),
-  generate: (year) => api.post('/almanac/generate', { year }),
-  rules: () => api.get('/almanac/festival-rules'),
-  toggleRule: (code, active) => api.put(`/almanac/festival-rules/${code}`, { active }),
 }
 
 export const AnalyticsAPI = {

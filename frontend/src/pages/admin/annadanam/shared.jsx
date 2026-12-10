@@ -18,17 +18,22 @@ import { TableStates } from '../../../components/common/states.jsx'
 import ExportButtons from '../../../components/common/ExportButtons.jsx'
 import { colFilters } from '../../../lib/exportGuard.js'
 import { monthStartISO, todayISO as periodToday } from '../../../lib/period.js'
+import { nowLocalIST, todayIST } from '../../../lib/slots.js'
+import { addDaysISO } from '../../../lib/planTerms.js'
 import ResetButton from '../../../components/common/ResetButton.jsx'
 import usePickList from '../../../hooks/usePickList.js'
 import { Select, DateField, DateTimeField, Combobox } from '../../../components/common/Field.jsx'
 import { T, tr, clock12, personName, useLang, getLang, stamp } from '../../../i18n/LanguageContext.jsx'
 import { useFilterParams } from '../../../hooks/useUrlState.js'
+import { useFocusRow } from '../../../hooks/useFocusRow.js'
 import { PrintMobileToggle, usePrintMobile } from '../../../components/admin/PrintMobile.jsx'
 import { useTemple } from '../../../lib/SiteContext.jsx'
+import { templeHeading } from '../../../lib/templeName.js'
 
 export const RATE = 50
 const OCCASIONS = ['General', 'Birthday', 'Wedding Anniversary', 'Thanksgiving', 'In Memory', 'Festival Offering']
-const nowLocal = () => { const d = new Date(); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}` }
+// The temple's clock (IST), whatever time zone the browser is set to (2026-12-10)
+const nowLocal = () => nowLocalIST()
 // Parse datetime as UTC (server returns naive ISO without 'Z')
 const parseUTC = (s) => (s && String(s).includes('T')) ? new Date(String(s) + (String(s).endsWith('Z') ? '' : 'Z')) : null
 // paid_at is the IST clock time typed in the form, so show it as-is; only the
@@ -55,8 +60,7 @@ export function printAnnadanamReceipt(doc, temple, showMobile = false) {
   const L = (s) => escapeHtml(te ? tr(s) : s)
   const fmtDateLocal = (d) => d ? stamp(new Date(d).toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' })) : ''
   const modeText = doc.mode === 'UPI/QR Code' ? 'Online' : doc.mode
-  const templeEn = temple?.name || 'Shri Shirdi Sai Baba Temple'
-  const templeTe = temple?.nameTelugu || tr(templeEn)
+  const brand = templeHeading(temple, te ? 'te' : 'en')
   const address = te ? (temple?.addressTe || tr(temple?.address || '')) : (temple?.address || '')
   const donor = te ? personName({ name: doc.donor }, 'te') : doc.donor
   const html = `
@@ -90,9 +94,9 @@ export function printAnnadanamReceipt(doc, temple, showMobile = false) {
     </head>
     <body>
       <div class="header">
-        <img src="/images/temple-logo.png" alt="${escapeHtml(te ? templeTe : templeEn)}" style="width: 70px; height: 70px; border-radius: 50%; margin-bottom: 10px; object-fit: cover;" onerror="this.style.display='none'" />
-        <div class="temple-name">${escapeHtml(te ? templeTe : templeEn)}</div>
-        ${te ? '' : `<div class="temple-name-te" style="font-size: 14px; margin-bottom: 5px;">${escapeHtml(templeTe)}</div>`}
+        <img src="/images/temple-logo.png" alt="${escapeHtml(brand.title)}" style="width: 70px; height: 70px; border-radius: 50%; margin-bottom: 10px; object-fit: cover;" onerror="this.style.display='none'" />
+        <div class="temple-name">${escapeHtml(brand.title)}</div>
+        <div class="temple-place" style="font-size: 13px; color: #555; margin-bottom: 5px;">${escapeHtml(brand.place)}</div>
         <div class="address">${escapeHtml(address)}</div>
         <div class="address">☎ ${escapeHtml(temple?.phone || '+91 040 2335 3589')}</div>
       </div>
@@ -180,6 +184,7 @@ export function AnnadanamForm({ onSaved }) {
   const isAdmin = isAdminRole(user)
   const [m, setForm] = useState(() => emptyForm())
   const [backdays, setBackdays] = useState(7)
+  const [aheadDays, setAheadDays] = useState(90)   // Settings › Advance Booking window (2026-12-10)
   const [saving, setSaving] = useState(false)
   const [saveErr, setSaveErr] = useState('')
 
@@ -191,6 +196,7 @@ export function AnnadanamForm({ onSaved }) {
       .then((c) => {
         setForm((f) => ({ ...f, rate: Number(c?.annadanam_rate) || RATE }))
         if (Number.isInteger(c?.donation_backdate_days)) setBackdays(c.donation_backdate_days)
+        if (Number.isInteger(c?.advance_booking_max_days)) setAheadDays(c.advance_booking_max_days)
       })
       .catch(() => {})
     FestivalsAPI.list()
@@ -219,6 +225,12 @@ export function AnnadanamForm({ onSaved }) {
     if (m.mode === 'UPI/QR Code' && !/^[A-Za-z0-9]{6,40}$/.test((m.txn_ref || '').trim())) {
       setSaveErr(tr('The UTR must be 6–40 letters and digits.')); return
     }
+    // Paid is a past event; the annadanam is held on or after the day it is paid (2026-12-10)
+    const paidDay = isAdmin && m.paid_at ? String(m.paid_at).slice(0, 10) : todayIST()
+    if (isAdmin && m.paid_at && paidDay > todayIST()) { setSaveErr(tr('The date cannot be in the future.')); return }
+    if (isAdmin && m.paid_at && String(m.paid_at).slice(0, 16) > nowLocal()) { setSaveErr(tr('The payment time cannot be later than now.')); return }
+    if (m.scheduled_on && m.scheduled_on < paidDay) { setSaveErr(tr('The annadanam date cannot be before the payment date.')); return }
+    if (m.scheduled_on && m.scheduled_on > addDaysISO(todayIST(), aheadDays)) { setSaveErr(tr('An annadanam can be planned at most {n} days ahead.').replace('{n}', aheadDays)); return }
     setSaving(true); setSaveErr('')
     const rate = Number(m.rate) || 0
     try {
@@ -304,7 +316,8 @@ export function AnnadanamForm({ onSaved }) {
           </div>
           <div className="mt-4">
             <label className="label"><T>Scheduled On (Optional)</T></label>
-            <DateField value={m.scheduled_on} onChange={(e) => setM({ scheduled_on: e.target.value })} />
+            <DateField value={m.scheduled_on} min={isAdmin && m.paid_at ? String(m.paid_at).slice(0, 10) : todayIST()} max={addDaysISO(todayIST(), aheadDays)} onChange={(e) => { setSaveErr(''); setM({ scheduled_on: e.target.value }) }} />
+            <div className="text-[0.6875rem] text-gray-500 mt-1">{tr('At most {n} days ahead (Settings › Booking Rules).').replace('{n}', aheadDays)}</div>
           </div>
           <div className="bg-amber-50/70 border border-amber-200 rounded-xl px-4 py-3.5 mt-4 flex items-center gap-3">
             <div className="w-10 h-10 rounded-full bg-amber-100 text-amber-700 grid place-items-center shrink-0"><UtensilsCrossed size={18} /></div>
@@ -333,7 +346,7 @@ export function AnnadanamForm({ onSaved }) {
           )}
           <div className="mb-4"><label className="label"><T>Payment Date & Time *</T></label>
             {isAdmin && backdays > 0
-              ? <><DateTimeField required value={m.paid_at} onChange={(e) => setM({ paid_at: e.target.value })} />
+              ? <><DateTimeField required max={todayIST()} value={m.paid_at} onChange={(e) => { setSaveErr(''); setM({ paid_at: e.target.value }) }} />
                   <div className="text-[0.6875rem] text-gray-500 mt-1">{tr('Administrator: up to {n} days back (Settings › Donations & Payments).').replace('{n}', backdays)}</div></>
               : <div className="input bg-gray-50 text-gray-700" aria-readonly="true">{tr('Now')} — {stamp(new Date().toLocaleString('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }))}</div>}</div>
           <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl px-4 py-3.5 flex items-center gap-3">
@@ -366,6 +379,7 @@ export function AnnadanamForm({ onSaved }) {
 // The annadanam register: stat tiles, filters, export and the paginated list with
 // view / print receipt. Remount it (change its key) to reload after a new record.
 export function AnnadanamRegister() {
+  useFocusRow()                    // an alert's ?focus=<annadanam code> highlights its row (2026-12-10)
   const [showMobile] = usePrintMobile()   // "Show mobile number on print" — remembered on this computer
   const { lang } = useLang()
   const temple = useTemple()
@@ -386,10 +400,11 @@ export function AnnadanamRegister() {
 
   // filters - persisted in URL for state preservation across navigation
   const {
-    q, setQ, mode, setMode, start, setStart, end, setEnd, page, setPage, setFilters,
+    q, setQ, mode, setMode, start, setStart, end, setEnd, page, setPage, setFilters, applied: A, appliedKey, apply,
   } = useFilterParams({
     q: '', mode: '', start: monthStartISO(), end: periodToday(), page: 1,   // opens on this month (2026-11-26)
-  }, { blankable: ['start', 'end'] })
+  }, { blankable: ['start', 'end'], draft: ['q', 'mode', 'start', 'end'] })
+  // The fields are a draft until Apply; the list and Download use only the APPLIED filters (A) (2026-12-10)
 
   // Sortable table columns with filtering support
   const sortColumns = [
@@ -425,11 +440,10 @@ export function AnnadanamRegister() {
   }, [sorts, filters]) // eslint-disable-line react-hooks/exhaustive-deps
   const displayRows = filteredSortedRows
 
-  // Fetch all data for export ONLY when Apply button is clicked (reloadTrigger changes)
-  // User must click Apply to filter - no auto-fetch on date change
+  // Fetch all data for export when the filters are applied (Apply / Clear / a link) or a column filter changes
   useEffect(() => {
-    if (start || end) {
-      AnnadanamAPI.list({ q, mode, start, end, page: 1, size: 10000, col_filters: filtersToParam(filters) })
+    if (A.start || A.end) {
+      AnnadanamAPI.list({ q: A.q, mode: A.mode, start: A.start, end: A.end, page: 1, size: 10000, col_filters: filtersToParam(filters) })
         .then((d) => {
           const items = d.items || []
           items.sort((a, b) => (a.paid_at || a.created_at || '').localeCompare(b.paid_at || b.created_at || ''))
@@ -442,7 +456,7 @@ export function AnnadanamRegister() {
     } else {
       setAllFilteredData([])
     }
-  }, [reloadTrigger]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [appliedKey, reloadTrigger]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Administrator voids a wrong receipt (2026-11-15): kept as voided with the reason, out of collections
   async function voidOne(a) {
@@ -461,7 +475,7 @@ export function AnnadanamRegister() {
     setLoading(true); setLoadErr('')
     try {
       const [d, s] = await Promise.all([
-        AnnadanamAPI.list({ q, mode, start, end, page, size: SIZE, sort_by: sorts[0]?.key || 'paid_at', sort_dir: sorts[0]?.direction || 'desc', col_filters: filtersToParam(filters) }),
+        AnnadanamAPI.list({ q: A.q, mode: A.mode, start: A.start, end: A.end, page, size: SIZE, sort_by: sorts[0]?.key || 'paid_at', sort_dir: sorts[0]?.direction || 'desc', col_filters: filtersToParam(filters) }),
         AnnadanamAPI.stats().catch(() => null),
       ])
       setRows(d.items); setTotal(d.total); if (s) setStats(s)
@@ -471,9 +485,9 @@ export function AnnadanamRegister() {
     } finally {
       setLoading(false)
     }
-  }, [q, mode, start, end, page, sorts, filters])
-  // Load on initial mount, page changes, or reload trigger
-  useEffect(() => { load() }, [page, reloadTrigger, listTrigger]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [A.q, A.mode, A.start, A.end, page, sorts, filters])
+  // Load on initial mount, page changes, applied filters (Apply / Clear / a link), or reload trigger
+  useEffect(() => { load() }, [page, appliedKey, reloadTrigger, listTrigger]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const ALL_EXPORT_COLS = [{ key: 'code', label: tr('Receipt') }, { key: 'donor', label: tr('Donor') }, { key: 'plates', label: tr('Persons') },
     { key: 'amount', label: tr('Amount (₹)'), type: 'money' }, { key: 'mode', label: tr('Mode') },
@@ -481,7 +495,7 @@ export function AnnadanamRegister() {
   // Hide money columns for non-finance roles
   const EXPORT_COLS = canSeeAmounts ? ALL_EXPORT_COLS : ALL_EXPORT_COLS.filter(c => c.type !== 'money')
   // Use allFilteredData when date filter applied (ALL records), otherwise use current page
-  const dataForExport = (start || end) ? allFilteredData : displayRows
+  const dataForExport = (A.start || A.end) ? allFilteredData : displayRows
   const labelled = dataForExport.map(r => ({ ...r, mode: r.mode === 'UPI/QR Code' ? 'Online' : r.mode }))
   const exportRows = canSeeAmounts ? labelled : labelled.map(r => ({ ...r, amount: null }))
   const exportTotal = canSeeAmounts ? { code: 'Total', amount: dataForExport.reduce((s, r) => s + Number(r.amount || 0), 0) } : null
@@ -516,10 +530,10 @@ export function AnnadanamRegister() {
             <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Payment Mode</T></label>
             <Select value={mode} onChange={(e) => setMode(e.target.value)} className="input"><option value="">{tr("All")}</option><option value="Cash">{tr("Cash")}</option><option value="UPI/QR Code">{tr("Online")}</option></Select>
           </div>
-          <button onClick={() => { setPage(1); setReloadTrigger(t => t + 1) }} className="btn-maroon !py-2.5 shrink-0"><Search size={14} />{' '}<T>Apply</T></button>
-          <button onClick={() => { setFilters({ q: '', mode: '', start: '', end: '', page: 1 }); setReloadTrigger(t => t + 1) }} className="btn-outline !py-2.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>
+          <button onClick={() => apply({ page: 1 })} className="btn-maroon !py-2.5 shrink-0"><Search size={14} />{' '}<T>Apply</T></button>
+          <button onClick={() => setFilters({ q: '', mode: '', start: '', end: '', page: 1 })} className="btn-outline !py-2.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>
           <ExportButtons title={tr("Annadanam Register")} columns={EXPORT_COLS} rows={exportRows} total={exportTotal}
-          screen="Annadanam Register" start={start} end={end} available={total} filters={[['Search', q], ['Payment mode', mode], ...colFilters(filters, sortColumns)]} />
+          screen="Annadanam Register" start={A.start} end={A.end} available={total} filters={[['Search', A.q], ['Payment mode', A.mode], ...colFilters(filters, sortColumns)]} />
         </div>
         </FilterPanel>
 
@@ -560,7 +574,7 @@ export function AnnadanamRegister() {
             </tr></thead>
             <tbody className="divide-y divide-gray-100">
               {displayRows.map((a) => (
-                <tr key={a.id} className="hover:bg-gray-50/60">
+                <tr key={a.id} data-focus-id={a.code} className="hover:bg-gray-50/60">
                   <td className="px-4 py-3 font-mono text-[0.75rem] text-gray-500 whitespace-nowrap">{a.code}</td>
                   <td className="px-4 py-3 whitespace-nowrap"><div className="text-gray-700 text-[0.8125rem]">{fmtDate(a.paid_at || a.created_at)}</div><div className="text-[0.6875rem] text-gray-400">{fmtTime(a.paid_at, a.created_at)}</div></td>
                   <td className="px-4 py-3 font-semibold text-gray-800">{personName({ name: a.donor }, lang)}</td>
@@ -570,8 +584,8 @@ export function AnnadanamRegister() {
                   <td className="px-4 py-3 text-gray-600">{modeLabel(a.mode)}</td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2">
-                      <button onClick={() => setPrintDoc(a)} title={tr("View receipt on screen")} aria-label={tr("View receipt on screen")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-800 hover:text-maroon-700 hover:border-maroon-300"><Eye size={15} /></button>
-                      <button onClick={() => printAnnadanamReceipt(a, temple, showMobile)} title={tr("Print receipt directly")} aria-label={tr("Print receipt directly")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-800 hover:text-maroon-700 hover:border-maroon-300"><Printer size={15} /></button>
+                      <button onClick={() => setPrintDoc(a)} title={tr("View")} aria-label={tr("View receipt on screen")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-800 hover:text-maroon-700 hover:border-maroon-300"><Eye size={15} /></button>
+                      <button onClick={() => printAnnadanamReceipt(a, temple, showMobile)} title={tr("Print")} aria-label={tr("Print receipt directly")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-800 hover:text-maroon-700 hover:border-maroon-300"><Printer size={15} /></button>
                       {isAdminRole(user) && <button onClick={() => voidOne(a)} title={tr("Void receipt")} aria-label={tr("Void receipt")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-800 hover:text-red-700 hover:border-red-300"><Ban size={15} /></button>}
                     </div>
                   </td>

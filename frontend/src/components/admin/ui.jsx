@@ -91,13 +91,12 @@ export function PageTitle({ title, subtitle, actions, help, middle }) {
               a banner's worth of space on every visit */}
           {(subtitle || help) && (
             <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} title={t('About this page')} aria-label={t('About this page')}
-              className={`${help ? '' : '2xl:hidden'} w-6 h-6 shrink-0 grid place-items-center rounded-full border text-[0.75rem] font-bold font-serif transition ${open ? 'bg-maroon-700 border-maroon-700 text-cream' : 'border-gray-300 text-gray-500 hover:border-maroon-300 hover:text-maroon-700'}`}>i</button>)}
+              className={`w-6 h-6 shrink-0 grid place-items-center rounded-full border text-[0.75rem] font-bold font-serif transition ${open ? 'bg-maroon-700 border-maroon-700 text-cream' : 'border-gray-300 text-gray-500 hover:border-maroon-300 hover:text-maroon-700'}`}>i</button>)}
         </div>
-        {/* The one-line description only on wide screens — on a laptop / phone the space goes to the data */}
-        {subtitle && <p className="hidden 2xl:block text-sm text-gray-500 mt-1">{subtitle}</p>}
+        {/* Hidden by default at every width (2026-12-10): only the ⓘ opens the description / help */}
         {open && (subtitle || help) && (
           <div className="mt-2 max-w-3xl text-[0.8125rem] text-gray-700 bg-blue-50/60 border border-blue-100 rounded-lg px-3.5 py-2.5 space-y-1">
-            {subtitle && <p className="2xl:hidden">{subtitle}</p>}
+            {subtitle && <p>{subtitle}</p>}
             {help && <div>{help}</div>}
           </div>)}
       </div>

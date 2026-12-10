@@ -1,3 +1,4 @@
+import { nowTimeIST, auctionNotBegun } from '../../../lib/slots.js'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { X, Plus, Trash2, Search, Banknote, Receipt as ReceiptIcon, Gavel, PackageX } from 'lucide-react'
 import { AuctionAPI, StoresAPI, SettingsAPI, getErrorMessage } from '../../../api/client.js'
@@ -133,7 +134,8 @@ export function StockAuctionDrawer({ onClose, onCreated, preset }) {
       : !f.auction_date ? tr('Select the auction date.')
       : f.auction_date < todayISO() ? tr('The auction date cannot be in the past.')
       : maxDate && f.auction_date > maxDate ? tr('The auction date is too far ahead.')
-      : !f.start_time ? tr('Select the start time.') : ''
+      : !f.start_time ? tr('Select the start time.')
+      : f.auction_date === todayISO() && f.start_time <= nowTimeIST() ? tr('The start time has already passed — pick a later time for today.') : ''
     if (err) { setFormErr(err); return }
     setFormErr('')
     savingRef.current = true
@@ -173,7 +175,7 @@ export function StockAuctionDrawer({ onClose, onCreated, preset }) {
                 <input className="input !py-1.5 !w-[8rem] font-mono uppercase" value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} placeholder="PAN-00010" aria-label={tr('To ID')} />
                 <button type="button" onClick={pickRange} className="btn-outline !py-1.5 !px-3 text-[0.78rem]"><T>Pick range</T></button>
                 <input type="number" min="1" className="input !py-1.5 !w-[5rem]" value={count} onChange={(e) => setCount(e.target.value)} placeholder="10" aria-label={tr('How many')} />
-                <button type="button" onClick={pickCount} title={tr('Deity-Used pieces first, then the others')} className="btn-outline !py-1.5 !px-3 text-[0.78rem]"><T>Pick count</T></button>
+                <button type="button" onClick={pickCount} title={tr('Deity-Used first')} className="btn-outline !py-1.5 !px-3 text-[0.78rem]"><T>Pick count</T></button>
               </div>
               {deityCount > 0 && <div className="px-3 py-1.5 text-[0.75rem] bg-amber-50 text-amber-800 border-b border-amber-100">{deityCount} {tr('Deity-Used piece(s) are listed first — offer them first.')}</div>}
               <div className="max-h-72 overflow-y-auto divide-y divide-gray-100">
@@ -261,7 +263,9 @@ export function StockAuctionDrawer({ onClose, onCreated, preset }) {
 }
 
 // ── Record the result of a lot: one line per buyer ───────────────────────────
-// piece_ids: the items this buyer takes — a new line starts with every item nobody has yet (2026-11-27)
+// piece_ids: the items this buyer takes. Items come FIRST (client, 2026-12-10): a new buyer starts with
+// nothing ticked — only a lot of exactly one item starts with it ticked; buyer details and amount open
+// once at least one item is ticked.
 const blankLine = (pieceIds = []) => ({ buyer_name: '', buyer_mobile: '', devotee_id: null, devotee_code: null, piece_ids: pieceIds, amount: '' })
 
 export function LotResultModal({ auction, onClose, onSaved }) {
@@ -270,7 +274,7 @@ export function LotResultModal({ auction, onClose, onSaved }) {
     const prev = (auction.sales || []).map((s) => ({ buyer_name: s.buyer_name, buyer_mobile: s.buyer_mobile || '',
       devotee_id: s.devotee_id || null, devotee_code: s.devotee_code || null,
       piece_ids: auction.pieces.filter((p) => p.sale_id === s.id).map((p) => p.id), amount: String(Number(s.amount)) }))
-    return prev.length ? prev : [blankLine(auction.pieces.map((p) => p.id))]      // one buyer: the whole lot, ticked
+    return prev.length ? prev : [blankLine(auction.pieces.length === 1 ? [auction.pieces[0].id] : [])]   // one item: ticked
   }
   const [lines, setLines] = useState(startLines)
   const [bids, setBids] = useState(String(auction.bids ?? 0))
@@ -285,11 +289,17 @@ export function LotResultModal({ auction, onClose, onSaved }) {
   const toggle = (i, pid) => setLines((ls) => ls.map((l, j) => (j !== i ? l
     : { ...l, piece_ids: l.piece_ids.includes(pid) ? l.piece_ids.filter((x) => x !== pid) : [...l.piece_ids, pid] })))
   const base = (l) => l.piece_ids.reduce((s, pid) => s + Number(byId[pid]?.base_price || 0), 0)
-  // a line left completely empty is ignored; an item ticked on a line counts as filled in only with a buyer or amount
-  const used = lines.filter((l) => l.buyer_name.trim() || l.buyer_mobile.trim() || l.amount || l.devotee_id)
+  // every buyer card must have its items ticked first (2026-12-10) — until then it cannot be saved nor another added
+  const noItemsAt = lines.findIndex((l) => !l.piece_ids.length)
+  const ITEMS_FIRST = 'Select the items this buyer took first.'
+  const itemsHint = noItemsAt >= 0 ? `${tr('Buyer')} ${noItemsAt + 1}: ${tr(ITEMS_FIRST)}` : ''
+  const used = lines.filter((l) => l.piece_ids.length || l.buyer_name.trim() || l.buyer_mobile.trim() || l.amount || l.devotee_id)
+  const tagsOf = (ids) => ids.map((pid) => byId[pid]).filter(Boolean).sort((a, b) => a.tag_id.localeCompare(b.tag_id)).map(lineTag).join(', ')
 
   async function submit(sold) {
     if (savingRef.current) return
+    const notYet = auctionNotBegun(auction.auction_date, auction.start_time)   // the server checks the same
+    if (notYet) { setFormErr(tr(notYet)); return }
     savingRef.current = true
     setSaving(true)
     try {
@@ -309,21 +319,25 @@ export function LotResultModal({ auction, onClose, onSaved }) {
     // The message shows above the buttons, not as a toast (FORM-RULES 2026-12-09)
     const fail = (msg) => { setFormErr(msg) }
     // A blank form is no longer saved silently as unsold — that is the Unsold button's job
-    if (!used.length) { fail(tr('Enter the buyer for the pieces sold, or click Unsold if nothing was sold.')); return }
-    const no = (k) => `${tr('Buyer')} ${lines.indexOf(used[k]) + 1}`
-    const noName = used.findIndex((l) => !NAME_OK(l.buyer_name))
+    if (!used.length) { fail(`${tr(ITEMS_FIRST)} ${tr('Click Unsold if nothing was sold.')}`); return }
+    // items first (2026-12-10): every buyer card needs its items ticked — remove a card that is not needed
+    if (itemsHint) { fail(itemsHint); return }
+    const no = (k) => `${tr('Buyer')} ${k + 1}`
+    const noName = lines.findIndex((l) => !NAME_OK(l.buyer_name))
     if (noName >= 0) { fail(`${no(noName)}: ${tr("enter the buyer's name — it goes on the receipt.")}`); return }
-    const noMob = used.findIndex((l) => !MOBILE_OK.test(l.buyer_mobile))
+    const noMob = lines.findIndex((l) => !MOBILE_OK.test(l.buyer_mobile))
     if (noMob >= 0) { fail(`${no(noMob)}: ${tr("enter the buyer's 10-digit mobile number.")}`); return }
-    const noItems = used.findIndex((l) => !l.piece_ids.length)
-    if (noItems >= 0) { fail(`${no(noItems)}: ${tr('no items — tick the items this buyer took.')}`); return }
-    const noAmt = used.findIndex((l) => !(Number(l.amount) > 0))
+    const noAmt = lines.findIndex((l) => !(Number(l.amount) > 0))
     if (noAmt >= 0) { fail(`${no(noAmt)}: ${tr('enter the amount.')}`); return }
-    const low = used.findIndex((l) => Number(l.amount) < base(l))
-    if (low >= 0) { fail(`${no(low)}: ${tr('amount is below the base')}`); return }
+    const low = lines.findIndex((l) => Number(l.amount) < base(l))
+    if (low >= 0) { fail(`${no(low)}: ${tr('the amount cannot be below the base of the ticked items ({amount}).').replace('{amount}', inr(base(lines[low])))}`); return }
     if (bids !== '' && !/^\d+$/.test(String(bids))) { fail(tr('Must be a whole number')); return }
     setFormErr('')
-    await submit(used)
+    // a short summary before saving: buyer → items → amount, and what is left unsold
+    const summary = lines.map((l, k) => `${no(k)}: ${l.buyer_name.trim()} → ${tagsOf(l.piece_ids)} → ${inr(Number(l.amount))}`).join('\n')
+      + `\n\n${tr('Left unsold')}: ${piecesOf(unsold)} ${tr('item(s)')}${unsold.length ? ` (${tagRange(unsold.map((p) => p.tag_id))})` : ''}`
+    const ok = await confirmDialog({ title: tr('Save this result?'), confirmLabel: tr('Save Result'), message: summary })
+    if (ok) await submit(lines)
   }
 
   // Nothing sold: the whole lot goes back to the store at once
@@ -352,47 +366,78 @@ export function LotResultModal({ auction, onClose, onSaved }) {
           {lines.map((l, i) => {
             const avail = auction.pieces.filter((p) => !taken(i).has(p.id)).sort((a, b) => a.tag_id.localeCompare(b.tag_id))
             const reserve = base(l)
+            const hasItems = l.piece_ids.length > 0
+            const freeHere = avail.filter((p) => !l.piece_ids.includes(p.id))
+            const low = hasItems && l.amount !== '' && Number(l.amount) < reserve
             return (
-              <div key={i} className="border border-gray-200 rounded-lg p-3 space-y-2">
-                <div className="flex items-center justify-between"><span className="text-[0.8125rem] font-semibold text-maroon-700">{tr('Buyer')} {i + 1}</span>
+              <div key={i} className={`border rounded-lg p-3 space-y-3 ${hasItems ? 'border-gray-200' : 'border-amber-300 bg-amber-50/30'}`}>
+                <div className="flex items-center justify-between"><span className="text-[0.875rem] font-semibold text-maroon-700">{tr('Buyer')} {i + 1}</span>
                   {lines.length > 1 && <button type="button" onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))} className="text-red-500" aria-label={tr('Remove buyer')} title={tr('Remove buyer')}><Trash2 size={15} /></button>}</div>
-                {/* one box: a devotee picked from the suggestions, or an outsider (2026-11-27) */}
-                <BuyerField value={l} onChange={(patch) => setLine(i, patch)} />
-                <div className="grid grid-cols-3 gap-2">
-                  <div><label className="label"><T>Amount (₹) *</T></label><NumberField min="0" step="1" prefix="₹" value={l.amount} onChange={(e) => setLine(i, { amount: e.target.value })} /></div>
+                {/* 1) the items this buyer took — first (client, 2026-12-10) */}
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <span className="label !mb-0">{auction.pieces.length === 1 ? <T>Item *</T> : <T>Items this buyer took *</T>}</span>
+                    {avail.length > 1 && (
+                      <span className="flex gap-3 text-[0.75rem] font-semibold">
+                        {freeHere.length > 0 && <button type="button" className="text-maroon-700 hover:underline" onClick={() => setLine(i, { piece_ids: [...l.piece_ids, ...freeHere.map((p) => p.id)] })}>{tr('Tick all left')} ({piecesOf(freeHere)})</button>}
+                        {hasItems && <button type="button" className="text-gray-500 hover:underline" onClick={() => setLine(i, { piece_ids: [] })}><T>Clear</T></button>}
+                      </span>)}
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {avail.map((p) => {
+                      const on = l.piece_ids.includes(p.id)
+                      return (
+                        <label key={p.id} className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 cursor-pointer select-none ${on ? 'border-maroon-500 bg-maroon-50 ring-1 ring-maroon-300' : 'border-gray-200 hover:border-maroon-300'}`}>
+                          <input type="checkbox" className="w-4 h-4 accent-maroon-700 shrink-0" checked={on} onChange={() => toggle(i, p.id)} />
+                          <span className="min-w-0">
+                            <span className="block font-mono text-[0.8125rem] font-semibold text-gray-800 truncate">{lineTag(p)}</span>
+                            <span className="block text-[0.6875rem] text-gray-500">{tr('base')} {inr(p.base_price)}</span>
+                          </span>
+                        </label>)
+                    })}
+                  </div>
+                  <div className={`mt-1.5 text-[0.75rem] ${hasItems ? 'text-gray-700' : 'text-amber-700 font-semibold'}`}>
+                    {hasItems ? <>{tr('Ticked')}: <b>{piecesOf(l.piece_ids.map((pid) => byId[pid] || {}))} {tr('item(s)')}</b> · {tr('base')} <b>{inr(reserve)}</b></> : tr(ITEMS_FIRST)}
+                  </div>
                 </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {avail.map((p) => (
-                    <button type="button" key={p.id} onClick={() => toggle(i, p.id)}
-                      className={`px-2 py-1 rounded-md border font-mono text-[0.72rem] ${l.piece_ids.includes(p.id) ? 'bg-maroon-700 text-cream border-maroon-700' : 'border-gray-200 text-gray-700 hover:border-maroon-300'}`}>{lineTag(p)}</button>
-                  ))}
-                </div>
-                <div className={`text-[0.72rem] ${l.amount && Number(l.amount) < reserve ? 'text-red-600 font-semibold' : 'text-gray-500'}`}>
-                  {piecesOf(l.piece_ids.map((pid) => byId[pid] || {}))} {tr('piece(s)')} · {tr('base')} {inr(reserve)}{l.amount && Number(l.amount) < reserve ? ` — ${tr('amount is below the base')}` : ''}</div>
+                {/* 2) buyer details, 3) amount — open once an item is ticked */}
+                <fieldset disabled={!hasItems || saving} className={`space-y-3 ${hasItems ? '' : 'opacity-50'}`}>
+                  {/* one box: a devotee picked from the suggestions, or an outsider (2026-11-27) */}
+                  <BuyerField value={l} onChange={(patch) => setLine(i, patch)} />
+                  <div className="grid grid-cols-2 gap-2">
+                    <div><label className="label"><T>Amount (₹) *</T></label>
+                      <NumberField min="0" step="1" prefix="₹" value={l.amount} onChange={(e) => setLine(i, { amount: e.target.value })} /></div>
+                  </div>
+                  {hasItems && <div className={`text-[0.72rem] ${low ? 'text-red-600 font-semibold' : 'text-gray-500'}`}>
+                    {low ? tr('the amount cannot be below the base of the ticked items ({amount}).').replace('{amount}', inr(reserve))
+                      : tr('Not below {amount} — the base of the ticked items.').replace('{amount}', inr(reserve))}</div>}
+                </fieldset>
               </div>
             )
           })}
           <div className="flex flex-wrap items-center gap-2">
-            <button type="button" onClick={() => setLines((ls) => [...ls, blankLine(unsold.map((p) => p.id))])} disabled={!unsold.length}
-              className="text-[0.8125rem] font-semibold text-maroon-700 inline-flex items-center gap-1 disabled:opacity-40"><Plus size={14} /><T>Add buyer</T></button>
-            {!unsold.length && auction.pieces.length > 0 && <span className="text-[0.75rem] text-gray-500">{tr('All items are with a buyer — untick one first.')}</span>}
+            <button type="button" onClick={() => setLines((ls) => [...ls, blankLine()])} disabled={!unsold.length || noItemsAt >= 0 || saving}
+              className="text-[0.8125rem] font-semibold text-maroon-700 inline-flex items-center gap-1 disabled:opacity-40"><Plus size={14} /><T>Add next buyer</T></button>
+            {noItemsAt >= 0 ? <span className="text-[0.75rem] text-amber-700">{itemsHint}</span>
+              : !unsold.length && auction.pieces.length > 0 && <span className="text-[0.75rem] text-gray-500">{tr('All items are with a buyer — untick one first.')}</span>}
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div><label className="label"><T>No. of Bidders</T></label><NumberField min="0" step="1" value={bids} onChange={(e) => setBids(e.target.value)} /></div>
           </div>
           <div className="bg-amber-50/70 border border-amber-100 rounded-lg px-3 py-2.5 text-[0.8125rem] text-gray-700">
-            <b>{tr('Unsold')}: {piecesOf(unsold)}</b>{unsold.length ? ` — ${tagRange(unsold.map((p) => p.tag_id))}` : ''}
-            <div className="text-[0.75rem] text-gray-500 mt-0.5"><T>The result goes to the committee member present for approval. Stock moves (sold pieces out, unsold back to the store) only after approval. You can correct it until a buyer pays.</T></div>
+            <b>{tr('Left unsold')}: {piecesOf(unsold)} {tr('item(s)')}</b>{unsold.length ? ` — ${tagRange(unsold.map((p) => p.tag_id))}` : ''}
+            <div className="text-[0.75rem] text-gray-500 mt-0.5"><T>The committee member present approves it; stock moves only after.</T></div>
           </div>
         </div>
         {/* Reset · Unsold · Save Result (FORM-RULES 2026-12-09); no Cancel — the X / a click outside closes it */}
         <div className="px-6 py-4 border-t border-gray-100 sticky bottom-0 bg-white">
-          {formErr && <div className="text-[0.75rem] text-red-600 mb-2">{formErr}</div>}
+          {formErr ? <div className="text-[0.75rem] text-red-600 mb-2">{formErr}</div>
+            : itemsHint && <div className="text-[0.75rem] text-amber-700 mb-2">{itemsHint}</div>}
           <div className="flex gap-3">
           {/* Reset (client, 2026-11-20): back to this lot's opening values */}
           <ResetButton onReset={() => { setLines(startLines()); setBids(String(auction.bids ?? 0)); setFormErr('') }} disabled={saving} className="justify-center !px-3 shrink-0" />
           <button type="button" onClick={markUnsold} disabled={saving} className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-orange-300 bg-orange-50 text-orange-700 font-semibold text-sm px-4 py-2 hover:bg-orange-100 disabled:opacity-60"><PackageX size={15} /><T>Unsold</T></button>
-          <button type="submit" disabled={saving} className="btn-maroon flex-1 justify-center disabled:opacity-60"><Gavel size={15} className="mr-1" />{saving ? tr('Saving…') : <T>Save Result</T>}</button>
+          <button type="submit" disabled={saving || noItemsAt >= 0} title={itemsHint || undefined} className="btn-maroon flex-1 justify-center disabled:opacity-60"><Gavel size={15} className="mr-1" />{saving ? tr('Saving…') : <T>Save Result</T>}</button>
           </div>
         </div>
       </form>

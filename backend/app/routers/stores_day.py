@@ -5,9 +5,10 @@ location-wise opening → closing, consumables in and out, and what still needs 
 Tagged pieces are replayed from their movement history, so any past day can be shown.
 
 The Stores Officer (or Administrator) closes the day: the report is frozen as a snapshot
-with who closed it and when. Unlike cash Daily Closing nothing is blocked afterwards —
+with who closed it and when. Unlike cash Daily Closing almost nothing is blocked afterwards —
 Counter Staff may still tag a late donation — the screen then shows "changed after
-closing" against the signed-off figures.
+closing" against the signed-off figures. The one lock (client, 2026-12-10): a consumable use
+dated on a closed day is refused (consumables._check_use_day) until the Administrator reopens it.
 """
 import json
 from collections import defaultdict

@@ -63,7 +63,8 @@ export const ACCESS = {
   'stores/report/consumables': { module: 'Stores', excludeRoles: ['Counter Staff'] },
   'stores/manual': { module: 'Stores', excludeRoles: ['Counter Staff'] },
   'stores/item': { module: 'Stores' },
-  // Store Locations: Administrator + Stores Officer (backend: RequireRole(STORES_OFFICER))
+  // Store Locations: Administrator + Stores Officer open it; only the Administrator adds / edits (2026-12-10,
+  // backend stores.manage_locations) — the Stores Officer views the list
   'stores/locations': { roles: ['Stores Officer'] },
   // Stores Overview: the Stores Officer's landing page
   'stores/overview': { module: 'Stores', roles: ['Stores Officer'] },
@@ -91,8 +92,6 @@ export const ACCESS = {
   // Committee Member Master (members + festival pricing): Administrator only (client, 2026-11-26) —
   // the committee gives the festival price to the Administrator, who enters it here
   committee: { adminOnly: true },
-  festivals: { adminOnly: true },
-  almanac: { adminOnly: true },   // Pournami & festival days — yearly review against TTD
   settings: { adminOnly: true },
   users: { adminOnly: true },
   roles: { adminOnly: true },

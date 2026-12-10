@@ -12,10 +12,12 @@ from ..models import WasteVendor, WasteSale, WasteMaterial
 from ..schemas import DonationVoidIn
 from ..security import RequireModule, RequireModuleOrRole, RequireRole, require_admin, log_action, client_ip
 from ..helpers import (gen_code, next_code_seq, assert_positive, assert_txn_date_open, assert_utr, ist_now, ist_today,
+                       assert_not_after_now, IST_OFFSET,
                        validate_pagination, sort_expr, apply_column_filters)
 from ..helpers import ist_paid_day, ist_date_of
 from ..security import ADMIN_ROLES
 from ..helpers import clean_mobile  # mobile / email format (2026-11-26)
+from ..committee import pick_member, check_approver, by_label   # one chosen member approves (2026-12-10)
 
 router = APIRouter(prefix="/api/waste", tags=["waste"])
 # Waste sales is Admin/authorised only — gated behind the "Counter" write capability.
@@ -103,6 +105,10 @@ def _sale(s: WasteSale) -> dict:
             "verified_by": s.verified_by, "verification_status": s.verification_status or "Pending",
             "verified_at": s.verified_at.isoformat() if s.verified_at else None,
             "rejection_reason": s.rejection_reason,
+            # the committee member chosen to verify it (2026-12-10); older sales: none
+            "committee_member_id": s.committee_member_id,
+            "committee_member_name": s.committee_member.name if s.committee_member else None,
+            "committee_member_name_te": s.committee_member.name_te if s.committee_member else None,
             "payment_ref": s.payment_ref, "status": s.status,
             "sold_on": str(s.sold_on) if s.sold_on else None,
             "created_by": s.created_by,
@@ -283,11 +289,21 @@ def create_sale(body: dict, request: Request, db: Session = Depends(get_db), use
             paid_dt = datetime.fromisoformat(str(paid))
         except ValueError:
             raise HTTPException(422, "Enter a valid payment date and time.")
+        if paid_dt.tzinfo is not None:
+            paid_dt = paid_dt.astimezone(IST_OFFSET).replace(tzinfo=None)
         if paid_dt.date() > ist_today():
             raise HTTPException(422, "The payment date cannot be in the future.")
+        paid_dt = assert_not_after_now(paid_dt)   # today: not later than now either (2026-12-10)
+        # Same back-date limit as donations (client, 2026-12-10)
+        from .settings import donation_backdate_days
+        days = donation_backdate_days(db)
+        if (ist_today() - paid_dt.date()).days > days:
+            raise HTTPException(422, f"A sale can be dated at most {days} days back (Settings › Donations & Payments).")
     else:
         paid_dt = ist_now().replace(microsecond=0)
     assert_txn_date_open(db, paid_dt, label="payment date")
+    # ONE committee member, picked from the master, verifies it (client rule 2026-12-10)
+    member = pick_member(db, body.get("committee_member_id"), "Choose the committee member who will verify this sale.")
     year = paid_dt.year
     seq = next_code_seq(db, "waste_sale", db.query(func.max(WasteSale.id)).scalar() or 0)
     vendor_id = body.get("vendor_id")
@@ -297,12 +313,12 @@ def create_sale(body: dict, request: Request, db: Session = Depends(get_db), use
                   mobile=clean_mobile(body.get("mobile")), material=body["material"],
                   unit=body.get("unit", "Kilogram (kg)"), weight_kg=weight, rate=rate, amount=amount,
                   mode=mode, txn_ref=ref, paid_at=paid_dt, payment_ref=ref,
-                  verification_status="Pending",
+                  verification_status="Pending", committee_member_id=member.id,
                   status="Paid", created_by=user.username)
     db.add(s); db.commit(); db.refresh(s)
     log_action(db, username=user.username, action="CREATE", entity="WasteSale",
                detail=f"{s.material} {s.weight_kg} ₹{s.amount}", ip=client_ip(request))
-    staff_alerts.other_sale_alert(db, s, "verify", actor=user)      # the Committee
+    staff_alerts.other_sale_alert(db, s, "verify", actor=user)      # the chosen member + Administrator
     return _sale(s)
 
 
@@ -320,7 +336,7 @@ def delete_sale(sid: int, body: DonationVoidIn, request: Request, db: Session = 
     log_action(db, username=user.username, action="UPDATE", entity="WasteSale", detail=f"Voided {s.code} — {body.reason}",
                ip=client_ip(request))
     db.commit()
-    staff_alerts.mark_entity_read_for_role(db, staff_alerts.COMMITTEE, "WasteSale", s.id)   # nothing left to verify
+    staff_alerts.settle_approval(db, "WasteSale", s.id, s.committee_member_id)   # nothing left to verify
 
 
 # ── Committee Verification ──────────────────────────────────────────────────
@@ -334,17 +350,18 @@ def verify_sale(sid: int, body: dict, request: Request, db: Session = Depends(ge
         raise HTTPException(400, "Cannot verify a voided sale")
     if s.verification_status == "Verified":
         raise HTTPException(400, "Sale already verified")
-    # Creator cannot verify their own record
-    if s.created_by and s.created_by.lower() == user.username.lower():
-        raise HTTPException(403, "The person who recorded the sale cannot verify it — a different committee member must attest.")
+    # Never the person who recorded it; only the member chosen (or the Administrator on their behalf)
+    on_behalf = check_approver(db, user, s.committee_member_id, recorded_by=s.created_by,
+                               self_msg="The person who recorded the sale cannot verify it — a different committee member must attest.")
     s.verification_status = "Verified"
-    s.verified_by = user.username
+    s.verified_by = by_label(user, on_behalf, use_username=True)
     s.verified_at = datetime.now(timezone.utc)
     s.rejection_reason = None
     db.commit(); db.refresh(s)
     log_action(db, username=user.username, action="VERIFY", entity="WasteSale",
-               detail=f"Verified {s.code} ₹{s.amount}", ip=client_ip(request))
-    staff_alerts.mark_entity_read_for_role(db, staff_alerts.COMMITTEE, "WasteSale", s.id)   # one member decided for all
+               detail=f"Verified {s.code} ₹{s.amount}" + (f" on behalf of {on_behalf}" if on_behalf else ""),
+               ip=client_ip(request))
+    staff_alerts.settle_approval(db, "WasteSale", s.id, s.committee_member_id)   # nothing left to verify
     return _sale(s)
 
 
@@ -362,15 +379,16 @@ def reject_sale(sid: int, body: dict, request: Request, db: Session = Depends(ge
     reason = (body.get("reason") or "").strip()
     if not reason:
         raise HTTPException(422, "Rejection reason is required")
-    # Creator cannot reject their own record
-    if s.created_by and s.created_by.lower() == user.username.lower():
-        raise HTTPException(403, "The person who recorded the sale cannot reject it — a different committee member must review.")
+    # Never the person who recorded it; only the member chosen (or the Administrator on their behalf)
+    on_behalf = check_approver(db, user, s.committee_member_id, recorded_by=s.created_by,
+                               self_msg="The person who recorded the sale cannot reject it — a different committee member must review.")
     s.verification_status = "Rejected"
-    s.verified_by = user.username
+    s.verified_by = by_label(user, on_behalf, use_username=True)
     s.verified_at = datetime.now(timezone.utc)
     s.rejection_reason = reason
     db.commit(); db.refresh(s)
     log_action(db, username=user.username, action="REJECT", entity="WasteSale",
-               detail=f"Rejected {s.code}: {reason}", ip=client_ip(request))
+               detail=f"Rejected {s.code}: {reason}" + (f" (on behalf of {on_behalf})" if on_behalf else ""),
+               ip=client_ip(request))
     staff_alerts.other_sale_alert(db, s, "rejected", actor=user, reason=reason)   # Counter Staff + Administrator
     return _sale(s)

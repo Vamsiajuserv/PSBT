@@ -4,7 +4,8 @@ import {
   Menu, X, Phone, Mail, MapPin, ChevronDown, Facebook, Instagram, Youtube, ShieldCheck, Clock, Languages,
 } from 'lucide-react'
 import { useLang, T, tr, useTempleAddress, clock12, getLang } from '../../i18n/LanguageContext.jsx'
-import { useSiteContext, useTemple } from '../../lib/SiteContext.jsx'
+import { useSiteContext } from '../../lib/SiteContext.jsx'
+import { useTempleName, templeHeading } from '../../lib/templeName.js'
 import { getFontScale, setFontScale } from '../../lib/fontScale.js'
 import TempleLoader from './TempleLoader.jsx'
 
@@ -71,19 +72,18 @@ const QUICK_LINKS = [
 ]
 
 function Logo({ light = false }) {
-  const temple = useTemple()
-  const address = useTempleAddress()
+  const brand = useTempleName()
   return (
     <Link to="/" className="flex items-center gap-3">
       {/* Official temple seal — the badge carries its own ring, so it sits
           directly on both the ivory header and the maroon footer. */}
-      <img src="/images/temple-logo.png" alt={tr("Shri Shirdi Sai Baba Temple")} className="w-16 h-16 shrink-0 drop-shadow-sm" />
+      <img src="/images/temple-logo.png" alt={brand.title} className="w-16 h-16 shrink-0 drop-shadow-sm" />
       <div className="leading-tight">
         <div className={`font-display font-bold text-[0.9375rem] sm:text-lg tracking-wide uppercase ${light ? 'text-gold-200' : 'text-maroon-700'}`}>
-          {tr(temple?.name || 'Shri Shirdi Sai Baba Temple')}
+          {brand.title}
         </div>
         <div className={`text-[0.625rem] sm:text-[0.6875rem] ${light ? 'text-cream/70' : 'text-black'}`}>
-          {address}
+          {brand.place}
         </div>
       </div>
     </Link>
@@ -220,7 +220,7 @@ export default function PublicLayout() {
         <div className="max-w-7xl mx-auto px-4 py-12 grid md:grid-cols-2 lg:grid-cols-5 gap-8">
           {/* Brand */}
           <div>
-            <div className="font-display font-bold text-lg tracking-wide text-gold-200 uppercase">{t(TEMPLE.name)}</div>
+            <div className="font-display font-bold text-lg tracking-wide text-gold-200 uppercase">{templeHeading(TEMPLE, lang).title}</div>
             <p className="text-xs leading-relaxed text-cream/60 mt-3">
               {t(TEMPLE.tagline || 'A sacred place dedicated to Shri Shirdi Sai Baba, spreading love, faith and seva.')}
             </p>

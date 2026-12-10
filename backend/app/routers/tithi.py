@@ -5,6 +5,7 @@ Uses proper Hindu Panchang Tithi system (not just astronomical full/new moon).
 Database entries are used for special named dates (like Guru Purnima) or manual overrides.
 """
 from datetime import date
+from ..helpers import ist_today
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -71,7 +72,7 @@ def upcoming_tithis(tithi_type: str = "Pournami", count: int = 12,
 
     if not SWE_AVAILABLE:
         # Fallback to database if Swiss Ephemeris not available
-        today = date.today()
+        today = ist_today()
         tithis = (db.query(Tithi)
                   .filter(Tithi.tithi_type == tithi_type,
                           Tithi.tithi_date >= today,
@@ -108,7 +109,7 @@ def next_tithi(tithi_type: str, db: Session = Depends(get_db), user=Depends(read
     if tithi_type not in TITHI_TYPES:
         raise HTTPException(400, f"Invalid tithi_type. Must be one of: {', '.join(TITHI_TYPES)}")
 
-    today = date.today()
+    today = ist_today()
 
     # First, check database for manually-added special dates (e.g., named Purnimas)
     tithi = (db.query(Tithi)
@@ -150,7 +151,7 @@ def next_tithi(tithi_type: str, db: Session = Depends(get_db), user=Depends(read
 @router.get("/stats")
 def stats(db: Session = Depends(get_db), user=Depends(require_admin)):
     """Get tithi statistics."""
-    today = date.today()
+    today = ist_today()
     total = db.query(func.count(Tithi.id)).scalar() or 0
     upcoming = db.query(func.count(Tithi.id)).filter(Tithi.tithi_date >= today, Tithi.active.is_(True)).scalar() or 0
     by_type = {}

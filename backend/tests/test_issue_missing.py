@@ -16,6 +16,7 @@ from app.helpers import ist_today
 from app.models import (Base, DonationCategory, IssueLine, MissingCase, Poojari, StockItem, StockMovement,
                         StoreLocation)
 from app.routers import auction_lots, stock_report as sr, stores as r, stores_day as sd, stores_issue as si
+from tests.committee_fixture import approver
 
 
 def login(username, role):
@@ -77,7 +78,7 @@ class IssueReturn(Base_):
         # issued pieces are not on a shelf: no stock check, auction or move
         self.assertEqual([i.id for i in sr._expected(self.db, 1)], [3, 4])
         self.status(409, lambda: auction_lots.create_lot(self.db, self.counter, 1, [1], {1: Decimal("100")},
-                                                         date.today() + timedelta(1), "10:00 AM", None, None))
+                                                         ist_today() + timedelta(1), "10:00 AM", None, None))
         self.status(409, lambda: r.move_item(1, r.MoveIn(location_id=2), self.req, self.db, self.officer))
         # one comes back damaged to its own shelf; the other stays out
         line1 = slip["lines"][0]["id"]
@@ -191,7 +192,8 @@ class KeptAndUsed(Base_):
 class ReturnWeighing(Base_):
     """2026-11-15: lent gold / silver is weighed back; another weight (> 0.01 g) goes to the committee."""
     def back(self, slip, weight):
-        return si.return_items(slip["id"], si.ReturnIn(lines=[{"line_id": slip["lines"][0]["id"], "weight_g": weight}]),
+        return si.return_items(slip["id"], si.ReturnIn(lines=[{"line_id": slip["lines"][0]["id"], "weight_g": weight}],
+                                                       committee_member_id=approver(self.db, self.committee)),
                                self.req, self.db, self.officer)
 
     def test_must_be_weighed(self):
@@ -218,7 +220,8 @@ class WriteOffRequest(Base_):
     """2026-11-15: nobody writes a piece off alone — the Stores Officer / Administrator asks with a
     reason, a Committee member (never the one who asked) approves or rejects."""
     def ask(self, iid=1, user=None):
-        return r.write_off(iid, r.ReasonIn(reason="Cracked at the base"), self.req, self.db, user or self.officer)
+        return r.write_off(iid, r.WriteOffIn(reason="Cracked at the base", committee_member_id=approver(self.db, self.committee)),
+                           self.req, self.db, user or self.officer)
 
     def case(self, iid=1):
         from app.models import MissingCase
@@ -234,7 +237,7 @@ class WriteOffRequest(Base_):
         # held: not issued, auctioned, checked or asked twice meanwhile
         self.status(409, lambda: self.issue([1]))
         self.status(409, lambda: auction_lots.create_lot(self.db, self.counter, 1, [1], {1: Decimal("100")},
-                                                         date.today() + timedelta(1), "10:00 AM", None, None))
+                                                         ist_today() + timedelta(1), "10:00 AM", None, None))
         self.assertNotIn(1, [i.id for i in sr._expected(self.db, 1)])
         self.status(409, lambda: self.ask())
         self.assertIn("cannot approve", self.status(403, lambda: si.approve_lost(c.id, self.req, self.db, login("store1", "Committee"))))
@@ -297,18 +300,40 @@ class Missing(Base_):
         page2 = ls(page=2, size=1)
         self.assertEqual((page2["total"], [c["tag_id"] for c in page2["items"]]), (2, ["SLV-00004"]))
 
+    def test_from_after_to_is_refused_in_every_stores_register(self):
+        # A From date after the To date is a plain 422 (2026-12-10), not an empty list; one day is fine
+        from datetime import date as d_
+        from app.routers import open_sale as os_
+        day, before = d_(2026, 12, 10), d_(2026, 12, 9)
+        for fn in (lambda **kw: si.list_missing("open", self.db, self.officer, **kw),
+                   lambda **kw: os_.list_open_sales(self.db, self.officer, **kw),
+                   lambda **kw: r.list_manual("", self.db, self.officer, **kw)):
+            self.assertEqual(self.status(422, lambda: fn(date_from=day, date_to=before)),
+                             "The To date cannot be before the From date.")
+            self.assertEqual(fn(date_from=day, date_to=day)["total"], 0)
+            fn(date_from=day)                                  # one end only: no check
+            fn(date_to=before)
+
+    def test_manual_source_date_is_the_temples_day(self):
+        # verified at 20:00 UTC = 01:30 IST next day → that IST day, not the UTC one (2026-12-10)
+        from datetime import datetime as dt_
+        m = SimpleNamespace(id=1, code="MSE-0001", donor_name=None, donor_mobile=None, source="Other", item_name="Silver",
+                            quantity=1, unit="Grams", verified_at=dt_(2026, 12, 9, 20, 0), location_id=1)
+        self.assertEqual(r._source_summary(self.db, "Manual", m, None)["date"], "2026-12-10")
+
     def test_lost_needs_committee_not_the_reporter(self):
         self.check([1, 2, 3])
         cid = si.list_missing("open", self.db, self.officer)["items"][0]["id"]
         with self.assertRaises(ValidationError):
             si.ReasonIn(reason="no")
         self.status(409, lambda: si.approve_lost(cid, self.req, self.db, self.committee))     # nothing asked yet
-        si.report_lost(cid, si.ReasonIn(reason="Not found after 2 checks"), self.req, self.db, self.officer)
-        self.status(409, lambda: si.report_lost(cid, si.ReasonIn(reason="Again please"), self.req, self.db, self.officer))
+        mid = approver(self.db, self.committee)              # the member chosen to decide (2026-12-10)
+        si.report_lost(cid, si.LostIn(reason="Not found after 2 checks", committee_member_id=mid), self.req, self.db, self.officer)
+        self.status(409, lambda: si.report_lost(cid, si.LostIn(reason="Again please", committee_member_id=mid), self.req, self.db, self.officer))
         # Committee rejects → back to Missing; asked again by the Admin, who then cannot approve it
         si.reject_lost(cid, si.ReasonIn(reason="Search the old shed first"), self.req, self.db, self.committee)
         self.assertEqual(self.db.get(MissingCase, cid).status, "Missing")
-        si.report_lost(cid, si.ReasonIn(reason="Searched everywhere"), self.req, self.db, self.admin)
+        si.report_lost(cid, si.LostIn(reason="Searched everywhere", committee_member_id=mid), self.req, self.db, self.admin)
         self.assertIn("cannot approve", self.status(403, lambda: si.approve_lost(cid, self.req, self.db, self.admin)))
         out = si.approve_lost(cid, self.req, self.db, self.committee)
         self.assertEqual(out["status"], "Lost")
@@ -378,10 +403,11 @@ class ApprovalCounts(Base_):
     def setUp(self):
         super().setUp()
         sr.record_check(sr.CheckIn(location_id=1, listed_ids=[1, 2, 3, 4], found_ids=[1, 2, 3]), self.req, self.db, self.officer)
-        r.write_off(1, r.ReasonIn(reason="Cracked at the base"), self.req, self.db, self.officer)       # Damaged
+        mid = approver(self.db, self.committee)
+        r.write_off(1, r.WriteOffIn(reason="Cracked at the base", committee_member_id=mid), self.req, self.db, self.officer)  # Damaged
         slip = self.issue([2])
-        si.return_items(slip["id"], si.ReturnIn(lines=[{"line_id": slip["lines"][0]["id"], "weight_g": 24.2}]),
-                        self.req, self.db, self.officer)                                                # Weight change
+        si.return_items(slip["id"], si.ReturnIn(lines=[{"line_id": slip["lines"][0]["id"], "weight_g": 24.2}],
+                                                committee_member_id=mid), self.req, self.db, self.officer)  # Weight change
 
     def shortage(self):
         from app.models import ConsumableUse
@@ -404,7 +430,8 @@ class ApprovalCounts(Base_):
         s = si.missing_summary(self.db, self.officer)
         self.assertEqual((s["damaged_month"], s["lost_month"], s["awaiting_committee"]), (1, 0, 1))
         missing = si.list_missing("open", self.db, self.officer, kind="Missing")["items"][0]
-        si.report_lost(missing["id"], si.ReasonIn(reason="Not found after 2 checks"), self.req, self.db, self.officer)
+        si.report_lost(missing["id"], si.LostIn(reason="Not found after 2 checks", committee_member_id=approver(self.db, self.committee)),
+                       self.req, self.db, self.officer)
         si.approve_lost(missing["id"], self.req, self.db, self.committee)
         s = si.missing_summary(self.db, self.officer)
         self.assertEqual((s["damaged_month"], s["lost_month"], s["missing_now"]), (1, 1, 0))

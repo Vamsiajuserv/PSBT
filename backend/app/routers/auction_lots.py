@@ -86,7 +86,7 @@ def create_lot(db: Session, user, category_id: int, piece_ids: list[int], prices
     if bad:
         raise HTTPException(409, f"Not available for auction (not In Store or another item type): {', '.join(sorted(bad)[:10])}")
     from .misc import check_auction_date
-    check_auction_date(db, auction_date, user)        # today … the Advance Booking window ahead
+    check_auction_date(db, auction_date, user, start_time)   # today … the window ahead; a time still to come today
     member = member or present_member(db, None)       # the committee member present is required (2026-12-10)
     seq = next_code_seq(db, "auction", db.query(func.max(Auction.id)).scalar() or 0)
     code = f"AUC-{ist_today().year}-{str(seq).zfill(4)}"
@@ -139,8 +139,8 @@ def record_lot_result(aid: int, body: LotResultIn, request: Request, db: Session
     au = _lot(db, aid)
     if au.reauctioned_to:
         raise HTTPException(409, f"This lot is already re-auctioned as {au.reauctioned_to} — the result cannot change.")
-    if au.auction_date and au.auction_date > ist_today():
-        raise HTTPException(422, "Cannot record result for a future-dated auction. The auction must have occurred first.")
+    from .misc import assert_auction_held
+    assert_auction_held(au)                      # not before the day, nor today before its start time
     pieces = {p.id: p for p in au.pieces}
     # A Committee member sees buyers' numbers masked (app/privacy.py): a masked number sent back stands
     # for this auction's earlier buyer, or the picked devotee's — never stored masked (2026-12-07)

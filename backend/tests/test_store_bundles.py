@@ -9,6 +9,7 @@ import unittest.mock
 from app.models import StockItem, StockMovement
 from app.routers import stores as r
 from tests import test_stores as ts
+from tests.committee_fixture import approver
 
 
 class StoreBundles(unittest.TestCase):
@@ -223,7 +224,7 @@ class BundleAuctionOpenSale(unittest.TestCase):
             self.db.add(CommitteeMember(id=1, code="CM-0001", name="Rao Garu", active=True)); self.db.commit()
         return lots.create_stock_auction(AuctionStockCreate(category_id=1, items=[{"piece_id": b.id, "base_price": base * n}],
                                                             pieces={b.id: n}, committee_member_id=1,
-                                                            auction_date=ist_today(), start_time="10:00 AM"),
+                                                            auction_date=ist_today(), start_time="11:59 PM"),
                                          self.req, self.db, COUNTER)
 
     def result(self, au, lines):
@@ -284,7 +285,7 @@ class BundleAuctionOpenSale(unittest.TestCase):
     def test_reauction_takes_the_unsold_pieces_from_the_bundle_again(self):
         b = self.bundle(8)
         au = self.result(self.lot(b, 5), [])
-        new = rm.reauction(au.id, AuctionReauctionIn(auction_date=ist_today(), start_time="04:00 PM", committee_member_id=1),
+        new = rm.reauction(au.id, AuctionReauctionIn(auction_date=ist_today(), start_time="11:59 PM", committee_member_id=1),
                            self.req, self.db, COUNTER)
         self.assertEqual((new.item, new.pieces[0].pieces, float(new.pieces[0].base_price)), ("Cloth / Vastram × 5", 5, 500.0))
         self.db.refresh(b)
@@ -311,7 +312,8 @@ class BundleWriteOffMissing(unittest.TestCase):
     bundle = BundleIssueReturn.bundle
 
     def ask(self, b, n, reason="Torn, cannot be used"):
-        return r.write_off(b.id, r.WriteOffIn(reason=reason, pieces=n), self.req, self.db, OFFICER)
+        return r.write_off(b.id, r.WriteOffIn(reason=reason, pieces=n, committee_member_id=approver(self.db, COMMITTEE2)),
+                           self.req, self.db, OFFICER)
 
     def case(self):
         return self.db.query(MissingCase).order_by(MissingCase.id.desc()).first()
@@ -419,7 +421,8 @@ class BundleStockCheckReports(unittest.TestCase):
         b = self.bundle(8)
         self.tag("Donation", self.donation("Cloth / Vastram", 1, "Nos", rid=78).id, [{"location_id": 2}])
         self.issue([b.id], {b.id: 3})
-        r.write_off(b.id, r.WriteOffIn(reason="Torn, cannot be used", pieces=1), self.req, self.db, OFFICER)
+        r.write_off(b.id, r.WriteOffIn(reason="Torn, cannot be used", pieces=1,
+                                       committee_member_id=approver(self.db, COMMITTEE2)), self.req, self.db, OFFICER)
         si.approve_lost(self.db.query(MissingCase).one().id, self.req, self.db, COMMITTEE2)
         t = ist_today()
         row = rep.stock_report(t, t, self.db, None)["tagged"][0]

@@ -50,7 +50,7 @@ class HundiAlerts(unittest.TestCase):
 
     # ── helpers ──
     def count(self, ids=(1, 2)):
-        body = HundiCreate(collected_on=date.today(), committee_member_ids=list(ids), items=CASH)
+        body = HundiCreate(collected_on=date.today(), committee_member_ids=list(ids), items=CASH, officer_id=1)
         return r.create_hundi(body, self.req, self.db, self.u["counter1"])
 
     def alerts(self, uname):
@@ -71,8 +71,8 @@ class HundiAlerts(unittest.TestCase):
             self.assertEqual(a[0]["event"], "hundi")
             self.assertEqual(a[0]["params"]["code"], h.code)
             self.assertEqual(a[0]["params"]["amount"], "1,200")
-            # opens the pending counts with no date limit (2026-12-08)
-            self.assertEqual(a[0]["link"], "/admin/hundi?verification=Pending%20Verification&start=&end=")
+            # opens this count itself, any date, and highlights its row (2026-12-10)
+            self.assertEqual(a[0]["link"], f"/admin/hundi?q={h.code}&focus={h.code}&start=&end=")
         self.assertEqual(self.stages("admin"), ["submitted"])
         for other in ("m3", "cm", "acc", "counter1", "store"):
             self.assertEqual(self.alerts(other), [], other)
@@ -90,7 +90,7 @@ class HundiAlerts(unittest.TestCase):
         self.assertEqual(self.stages("admin"), ["verified", "submitted"])
         self.assertEqual(self.stages("counter1"), ["verified"])
         self.assertEqual(self.alerts("acc")[0]["params"]["by"], "Member 1 & Member 2")
-        self.assertEqual(self.alerts("counter1")[0]["link"], f"/admin/hundi?q={h.code}&start=&end=")
+        self.assertEqual(self.alerts("counter1")[0]["link"], f"/admin/hundi?q={h.code}&focus={h.code}&start=&end=")
         for other in ("store", "m3", "cm"):
             self.assertNotIn("verified", self.stages(other), other)
 
@@ -109,7 +109,7 @@ class HundiAlerts(unittest.TestCase):
             self.assertEqual(a["params"]["stage"], "rejected", who)
             self.assertEqual(a["params"]["reason"], "Notes short by 100")
             self.assertEqual(a["params"]["by"], "M1")
-            self.assertEqual(a["link"], f"/admin/hundi?q={h.code}&start=&end=")
+            self.assertEqual(a["link"], f"/admin/hundi?q={h.code}&focus={h.code}&start=&end=")
         self.assertEqual(self.unread("m1"), 0)                  # the rejecting member dealt with it
         self.assertEqual(self.stages("m2"), ["approve"])        # nothing new for the other member
         self.assertEqual(self.alerts("acc"), [])

@@ -11,7 +11,9 @@ import { PageTitle, StatTile, KpiGrid, Pill, Pager, num, fmtDate, FilterPanel } 
 import { PoojaHistoryAPI, PoojasAPI, getErrorMessage } from '../../api/client.js'
 import { Select, DateField } from '../../components/common/Field.jsx'
 import { T, tr, personName, useLang, stamp, clock12 } from '../../i18n/LanguageContext.jsx'
+import TempleHeading, { TempleTitle } from '../../components/common/TempleHeading.jsx'
 import { useFilterParams } from '../../hooks/useUrlState.js'
+import { includeMobile, PrintMobileToggle } from '../../components/admin/PrintMobile.jsx'
 import { useAuth } from '../../auth/AuthContext.jsx'
 import { guardExport, colFilters } from '../../lib/exportGuard.js'
 import { monthStartISO, todayISO as periodToday } from '../../lib/period.js'
@@ -50,14 +52,16 @@ export default function PoojaHistory() {
   // filters - persisted in URL for state preservation across navigation
   const {
     q, setQ, pooja, setPooja, plan, setPlan, status, setStatus,
-    start, setStart, end, setEnd, page, setPage, setFilters,
+    start, setStart, end, setEnd, page, setPage, setFilters, applied, appliedKey, apply,
   } = useFilterParams({
     q: '', pooja: '', plan: '', status: '',
     start: monthStartISO(), end: periodToday(), page: 1,   // opens on this month (2026-11-26)
-  }, { blankable: ['start', 'end'] })
+  }, { blankable: ['start', 'end'], draft: ['q', 'pooja', 'plan', 'status', 'start', 'end'] })
+  // The fields are a draft until Apply; the list, Download and Print all use the APPLIED filters (2026-12-10)
+  const A = applied
   const [printHeading, setPrintHeading] = useState('')
   // What a Download / Print is about to take — for the pop-up, the file heading and the Audit Trail
-  const exportFilters = () => [['Search', q], ['Pooja', pooja], ['Plan', plan], ['Status', status], ...colFilters(filters, sortColumns)]
+  const exportFilters = () => [['Search', A.q], ['Pooja', A.pooja], ['Plan', A.plan], ['Status', A.status], ...colFilters(filters, sortColumns)]
   const [showPrintModal, setShowPrintModal] = useState(false)
   const [reloadTrigger, setReloadTrigger] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -84,7 +88,7 @@ export default function PoojaHistory() {
     setLoadingAll(true)
     try {
       const sortDir = 'asc' // Always ascending for print (oldest first)
-      const d = await PoojaHistoryAPI.list({ q, pooja, plan, status, start, end, page: 1, size: 10000, col_filters: filtersToParam(filters), sort_by: 'scheduled_date', sort_dir: sortDir })
+      const d = await PoojaHistoryAPI.list({ q: A.q, pooja: A.pooja, plan: A.plan, status: A.status, start: A.start, end: A.end, page: 1, size: 10000, col_filters: filtersToParam(filters), sort_by: 'scheduled_date', sort_dir: sortDir })
       const items = d.items || []
       // Sort by scheduled_date ascending (oldest first)
       items.sort((a, b) => {
@@ -106,7 +110,7 @@ export default function PoojaHistory() {
     if (!displayRows.length) return
     const data = await fetchAllFiltered()
     if (!data) return
-    const heading = await guardExport({ screen: 'Pooja History', format: 'Print', start, end, filters: exportFilters(), count: data.length, available: total, user })
+    const heading = await guardExport({ screen: 'Pooja History', format: 'Print', start: A.start, end: A.end, filters: exportFilters(), count: data.length, available: total, user })
     if (heading == null) return
     setPrintHeading(heading)
     setPrintData(data)
@@ -120,32 +124,24 @@ export default function PoojaHistory() {
 
     const dataToExport = await fetchAllFiltered()
     if (!dataToExport?.length) return
-    const heading = await guardExport({ screen: 'Pooja History', format: 'CSV', start, end, filters: exportFilters(), count: dataToExport.length, available: total, user })
+    const heading = await guardExport({ screen: 'Pooja History', format: 'CSV', start: A.start, end: A.end, filters: exportFilters(), count: dataToExport.length, available: total, user })
     if (heading == null) return
 
-    const headers = canSeeAmounts
-      ? ['Receipt No', 'Ticket No', 'Devotee', 'Mobile', 'Pooja', 'Plan', 'Date', 'Amount', 'Status']
-      : ['Receipt No', 'Ticket No', 'Devotee', 'Mobile', 'Pooja', 'Plan', 'Date', 'Status']
+    // Mobile only when an admin ticked "Include mobile numbers" (2026-12-10) — never for Counter Staff etc.
+    const withMobile = includeMobile(user)
+    const headers = ['Receipt No', 'Ticket No', 'Devotee', ...(withMobile ? ['Mobile'] : []), 'Pooja', 'Plan', 'Date',
+      ...(canSeeAmounts ? ['Amount'] : []), 'Status']
     const csvRows = [`"${tr('Pooja History')} — ${heading.replace(/"/g, '""')}"`, '', headers.join(',')]
     for (const r of dataToExport) {
-      const row = canSeeAmounts ? [
+      const row = [
         r.receipt_no || r.booking_code,
         r.ticket_no || '',
         `"${(r.devotee_name || '').replace(/"/g, '""')}"`,
-        r.mobile || '',
+        ...(withMobile ? [r.mobile || ''] : []),
         `"${(r.pooja_name || '').replace(/"/g, '""')}"`,
         r.plan_name || '',
         r.scheduled_date || '',
-        r.amount || 0,
-        r.completion || 'Ongoing',
-      ] : [
-        r.receipt_no || r.booking_code,
-        r.ticket_no || '',
-        `"${(r.devotee_name || '').replace(/"/g, '""')}"`,
-        r.mobile || '',
-        `"${(r.pooja_name || '').replace(/"/g, '""')}"`,
-        r.plan_name || '',
-        r.scheduled_date || '',
+        ...(canSeeAmounts ? [r.amount || 0] : []),
         r.completion || 'Ongoing',
       ]
       csvRows.push(row.join(','))
@@ -154,7 +150,7 @@ export default function PoojaHistory() {
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `Pooja_History_${start || 'all'}_to_${end || 'all'}.csv`
+    a.download = `Pooja_History_${A.start || 'all'}_to_${A.end || 'all'}.csv`
     a.click()
     URL.revokeObjectURL(url)
   }
@@ -199,16 +195,16 @@ export default function PoojaHistory() {
     setLoading(true); setLoadErr('')
     try {
       const [d, s] = await Promise.all([
-        PoojaHistoryAPI.list({ q, pooja, plan, status, start, end, page, size: SIZE, sort_by: sorts[0]?.key || 'scheduled_date', sort_dir: sorts[0]?.direction || 'desc', col_filters: filtersToParam(filters) }),
+        PoojaHistoryAPI.list({ q: A.q, pooja: A.pooja, plan: A.plan, status: A.status, start: A.start, end: A.end, page, size: SIZE, sort_by: sorts[0]?.key || 'scheduled_date', sort_dir: sorts[0]?.direction || 'desc', col_filters: filtersToParam(filters) }),
         PoojaHistoryAPI.stats().catch(() => null),
       ])
       setRows(Array.isArray(d?.items) ? d.items : []); setTotal(d?.total ?? 0); if (s) setStats(s)
     } catch (ex) {
       setLoadErr(getErrorMessage(ex, LOAD_ERROR)); setRows([]); setTotal(0)
     } finally { setLoading(false) }
-  }, [q, pooja, plan, status, start, end, page, sorts, filters])
-  // Load on initial mount, page changes, or reload trigger
-  useEffect(() => { load() }, [page, reloadTrigger, listTrigger]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [A.q, A.pooja, A.plan, A.status, A.start, A.end, page, sorts, filters])
+  // Load on initial mount, page changes, applied filters (Apply / Clear / a link), or reload trigger
+  useEffect(() => { load() }, [page, appliedKey, reloadTrigger, listTrigger]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { PoojasAPI.list().then((r) => setPoojas(r.items || [])).catch(() => toast(tr('Failed to load poojas'), 'error')) }, [])
   const planNames = [...new Set(poojas.flatMap((p) => (p.plans || []).map((pl) => pl.plan_name)))]
@@ -220,6 +216,7 @@ export default function PoojaHistory() {
     <div>
       {/* Subtitle row dropped (2026-12-08) */}
       <PageTitle title={tr("Pooja History")} actions={<>
+        <PrintMobileToggle />
         <button onClick={downloadCSV} disabled={!displayRows.length} className="btn-outline !py-2 !px-3 text-sm disabled:!opacity-100" title={tr("Download CSV")}>
           <Download size={15} /> <T>Download</T>
         </button>
@@ -243,7 +240,7 @@ export default function PoojaHistory() {
 
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
         {/* Compact toolbar like All bookings — one row, no field labels (2026-12-08) */}
-        <FilterPanel active={[q, pooja, plan, status].filter(Boolean).length}>
+        <FilterPanel active={[A.q, A.pooja, A.plan, A.status].filter(Boolean).length}>
         <div className="px-4 py-3 border-b border-gray-100 flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1.5" role="group" aria-label={tr('Pooja Date')}>
             <div className="w-[9.25rem]"><DateField value={start} onChange={handleStartChange} className="input !py-1.5" aria-label={tr('From')} placeholder={tr('From')} /></div>
@@ -251,13 +248,13 @@ export default function PoojaHistory() {
             <div className="w-[9.25rem]"><DateField value={end} onChange={handleEndChange} min={start} className="input !py-1.5" aria-label={tr('To')} placeholder={tr('To')} /></div>
           </div>
           <div className="relative w-full sm:w-[13rem]"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" aria-hidden="true" />
-            <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { setPage(1); setReloadTrigger((t) => t + 1) } }}
+            <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') apply({ page: 1 }) }}
               placeholder={tr("Devotee / Booking ID / Ticket No.")} aria-label={tr('Search')} className="input !py-1.5 !pl-9" /></div>
           <div className="w-[10rem]"><Select value={pooja} onChange={(e) => setPooja(e.target.value)} className="input !py-1.5" aria-label={tr('Pooja')}><option value="">{tr("All Poojas")}</option>{poojas.map((p) => <option key={p.id} value={p.name}>{tr(p.name)}</option>)}</Select></div>
           <div className="w-[8.5rem]"><Select value={plan} onChange={(e) => setPlan(e.target.value)} className="input !py-1.5" aria-label={tr('Plan')}><option value="">{tr("All Plans")}</option>{planNames.map((p) => <option key={p} value={p}>{tr(p)}</option>)}</Select></div>
           <div className="w-[8.5rem]"><Select value={status} onChange={(e) => setStatus(e.target.value)} className="input !py-1.5" aria-label={tr('Status')}><option value="">{tr("All Status")}</option><option value="Completed">{tr("Completed")}</option><option value="Ongoing">{tr("Ongoing")}</option><option value="Cancelled">{tr("Cancelled")}</option></Select></div>
-          <button onClick={() => { setPage(1); setReloadTrigger(t => t + 1) }} className="btn-maroon !py-1.5 shrink-0"><Search size={14} />{' '}<T>Apply</T></button>
-          <button onClick={() => { setFilters({ q: '', pooja: '', plan: '', status: '', start: '', end: '', page: 1 }); clearSorts(); clearAllFilters(); setReloadTrigger(t => t + 1) }} className="btn-outline !py-1.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>
+          <button onClick={() => apply({ page: 1 })} className="btn-maroon !py-1.5 shrink-0"><Search size={14} />{' '}<T>Apply</T></button>
+          <button onClick={() => { setFilters({ q: '', pooja: '', plan: '', status: '', start: '', end: '', page: 1 }); clearSorts(); clearAllFilters() }} className="btn-outline !py-1.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>
         </div>
         </FilterPanel>
 
@@ -336,10 +333,9 @@ export default function PoojaHistory() {
               {/* Temple Header */}
               <div className="text-center mb-6 print-header">
                 <div className="flex items-center justify-center gap-3 mb-2">
-                  <img src="/images/temple-logo.png" alt={tr("Shri Shirdi Sai Baba Temple")} className="w-12 h-12 rounded-full object-cover" onError={(e) => e.target.style.display = 'none'} />
+                  <img src="/images/temple-logo.png" alt={tr("Shri Shirdi Sai Prem Samaj")} className="w-12 h-12 rounded-full object-cover" onError={(e) => e.target.style.display = 'none'} />
                   <div>
-                    <h1 className="font-serif text-xl font-bold text-maroon-800">{tr('Shri Shirdi Sai Baba Temple')}</h1>
-                    <p className="text-sm text-gray-600">శ్రీ షిర్డీ సాయిబాబా దేవస్థానం</p>
+                    <TempleHeading as="h1" nameClass="font-serif text-xl font-bold text-maroon-800" placeClass="text-sm text-gray-600" />
                   </div>
                 </div>
                 <h2 className="text-lg font-semibold text-gray-800 mt-4"><T>Pooja History Report</T></h2>
@@ -413,7 +409,7 @@ export default function PoojaHistory() {
               {/* Footer */}
               <div className="mt-6 pt-4 border-t border-gray-200 text-center text-xs text-gray-500 print-footer">
                 <p><T>Generated on</T>: {stamp(new Date().toLocaleString('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }))}</p>
-                <p className="mt-1">{tr('Shri Shirdi Sai Baba Temple')} · {tr('Pooja History Report')}</p>
+                <p className="mt-1"><TempleTitle /> · {tr('Pooja History Report')}</p>
               </div>
             </div>
 

@@ -8,7 +8,7 @@ from ..database import get_db
 from ..models import Setting
 from ..schemas import SettingsUpdateIn, setting_too_long
 from ..security import RequireModule, require_admin, log_action, client_ip, ADMIN_ROLES, get_current_user
-from ..helpers import parse_time_slot
+from ..helpers import parse_time_slot, ist_now
 from ..almanac import Location, TTD_TIRUMALA
 from ..panchangam import TEMPLE_PUNJAGUTTA
 
@@ -20,16 +20,35 @@ read = RequireModule("Reports")   # any staff with a back-office module can view
 SENSITIVE_KEYS = {"account_number", "ifsc", "account_name", "bank_name", "gst_number",
                   "max_login_attempts"}
 
+# The temple's name (client, 2026-12-10): "Shri Shirdi Sai Prem Samaj", with the place line
+# "Dwarakapuri Colony, Punjagutta" printed under it. It replaced "Shri Shirdi Sai Baba Temple".
+TEMPLE_NAME = "Shri Shirdi Sai Prem Samaj"
+TEMPLE_NAME_TE = "శ్రీ షిర్డీ సాయి ప్రేమ్ సమాజ్"
+TEMPLE_PLACE = "Dwarakapuri Colony, Punjagutta"
+TEMPLE_PLACE_TE = "ద్వారకాపురి కాలనీ, పంజాగుట్ట"
+ABOUT = f"{TEMPLE_NAME} is dedicated to the worship of Shirdi Sai Baba and provides various services to devotees."
+# Saved values that are only the OLD default text — replaced once at startup (rename_old_temple_name).
+OLD_DEFAULTS = {
+    "temple_name": {"Shri Shirdi Sai Baba Temple", "Punjagutta Shri Shirdi Sai Baba Temple",
+                    "SHRI SHIRDI SAI BABA TEMPLE"},
+    "about": {"Shri Shirdi Sai Baba Temple is dedicated to the worship of Shirdi Sai Baba and provides "
+              "various services to devotees."},
+}
+
 # Default temple configuration (seeded on first read).
 DEFAULTS = {
     # Basic Information
-    "temple_name": "Shri Shirdi Sai Baba Temple",
+    "temple_name": TEMPLE_NAME,
+    # Telugu name + the small place line printed under the name (client, 2026-12-10)
+    "temple_name_te": TEMPLE_NAME_TE,
+    "temple_place": TEMPLE_PLACE,
+    "temple_place_te": TEMPLE_PLACE_TE,
     "short_name": "SSST",
     "established_year": "1987",
     "registration_number": "TEMP/SSST/2005/01",
     "trust_name": "Shri Shirdi Sai Premsamaj",
     "gst_number": "36AAAAA0000A1Z5",
-    "about": "Shri Shirdi Sai Baba Temple is dedicated to the worship of Shirdi Sai Baba and provides various services to devotees.",
+    "about": ABOUT,
     # Address Details
     "address_line": "Dwarkapuri Colony, Punjagutta",
     "city": "Hyderabad",
@@ -101,6 +120,38 @@ DEFAULTS = {
 def _setting_value(db: Session, key: str) -> str:
     row = db.query(Setting).filter(Setting.skey == key).first()
     return row.svalue if row and row.svalue is not None else DEFAULTS.get(key, "")
+
+
+def rename_old_temple_name(db: Session) -> int:
+    """One-time data fix (startup): a saved temple name / about text that is still exactly the OLD
+    default ("Shri Shirdi Sai Baba Temple") becomes the new default. A name the admin typed
+    themselves is kept. Safe to run on every start — once fixed there is nothing left to change.
+    Returns how many rows changed."""
+    changed = 0
+    for key, old_values in OLD_DEFAULTS.items():
+        row = db.query(Setting).filter(Setting.skey == key).first()
+        if row is not None and (row.svalue or "").strip() in old_values:
+            row.svalue = DEFAULTS[key]
+            row.updated_by = "system"
+            changed += 1
+    if changed:
+        db.commit()
+    return changed
+
+
+def ensure_temple_name(engine=None) -> None:
+    """Startup wrapper for rename_old_temple_name (own session; never blocks the API start)."""
+    from ..database import SessionLocal
+    db = SessionLocal()
+    try:
+        n = rename_old_temple_name(db)
+        if n:
+            print(f"[startup] temple name: {n} old setting(s) updated to '{TEMPLE_NAME}'")
+    except Exception as exc:   # a failed rename must not stop the API
+        db.rollback()
+        print(f"[startup] temple name update skipped: {exc}")
+    finally:
+        db.close()
 
 
 def time_slots(db: Session) -> list[str]:
@@ -297,7 +348,7 @@ def update_settings(body: SettingsUpdateIn, request: Request,
     API-011: Uses typed SettingsUpdateIn schema for input validation.
     Validates key format and value constraints.
     """
-    now = datetime.now().strftime("%d %b %Y %I:%M %p")
+    now = ist_now().strftime("%d %b %Y %I:%M %p")
     # Convert Pydantic model to dict, excluding unset fields
     body_dict = body.model_dump(exclude_unset=True)
     # Keep only what changed. The page sends the whole settings object back,

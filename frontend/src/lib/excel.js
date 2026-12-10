@@ -109,6 +109,40 @@ export async function exportReportToExcel(result) {
   }
   row++ // spacer
 
+  // ── Optional summary table above the rows (result.summary = { title, columns, rows }, e.g. the per-item
+  // totals of Consumable Stock › History, 2026-12-10). Numbers stay numbers. ──
+  const sum = result.summary
+  if (sum && sum.rows && sum.rows.length) {
+    const sl = localiseReport({ columns: sum.columns || [], rows: sum.rows })
+    if (sum.title) {
+      ws.getCell(row, 1).value = tr(sum.title)
+      ws.getCell(row, 1).font = { bold: true, size: 11, color: { argb: MAROON } }
+      row++
+    }
+    const sh = ws.getRow(row)
+    sl.columns.forEach((c, i) => {
+      const cell = sh.getCell(i + 1)
+      cell.value = c.label
+      cell.font = { bold: true }
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: TOTAL_FILL } }
+      cell.alignment = { horizontal: c.type === 'num' || c.type === 'money' ? 'right' : 'left' }
+    })
+    row++
+    sl.rows.forEach((r) => {
+      const xr = ws.getRow(row)
+      sl.columns.forEach((c, i) => {
+        const v = r[c.key]
+        const num = Number(v)
+        const cell = xr.getCell(i + 1)
+        if (isBlank(v)) cell.value = null
+        else if ((c.type === 'num' || c.type === 'money') && Number.isFinite(num)) { cell.value = num; cell.alignment = { horizontal: 'right' } }
+        else cell.value = String(v)
+      })
+      row++
+    })
+    row++ // spacer
+  }
+
   // ── Header row ──
   const headerRowNum = row
   const hr = ws.getRow(headerRowNum)
@@ -177,11 +211,13 @@ export async function exportReportToExcel(result) {
     const measure = (v) => { if (!isBlank(v)) w = Math.max(w, String(v).length) }
     locRows.forEach((r) => measure(r[c.key]))
     if (loc.total) measure(loc.total[c.key])
+    const sc = sum && sum.rows && sum.rows.length && (sum.columns || [])[i]
+    if (sc) { measure(sc.label); sum.rows.forEach((r) => measure(r[sc.key])) }
     ws.getColumn(i + 1).width = Math.min(42, Math.max(10, w + 2))
   })
 
-  // ── Freeze the heading + header rows ──
-  ws.views = [{ state: 'frozen', ySplit: headerRowNum }]
+  // ── Freeze the heading + header rows (not with a summary above: it would freeze half the sheet) ──
+  if (!(sum && sum.rows && sum.rows.length)) ws.views = [{ state: 'frozen', ySplit: headerRowNum }]
 
   const buf = await wb.xlsx.writeBuffer()
   download(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),

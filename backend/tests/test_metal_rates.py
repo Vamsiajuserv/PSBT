@@ -15,6 +15,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.models import Base, Donation, DonationCategory, MissingCase, Setting, StockItem, StoreLocation
 from app.routers import donations as dn, metal_rates as mr, misc, stores as r
+from tests.committee_fixture import approver
 
 
 def login(username, role):
@@ -143,7 +144,7 @@ class Metals(unittest.TestCase):
     # ── correcting a tagged gold piece ───────────────────────────────────────
     def fix(self, iid, **kw):
         body = {"description": None, "details": None, "weight_g": Decimal("6"), "purity": None, "est_value": None,
-                "reason": "Checked on the scale again", **kw}
+                "reason": "Checked on the scale again", "committee_member_id": approver(self.db), **kw}
         return r.correct_item(iid, r.CorrectIn(**body), self.req, self.db, self.officer)
 
     def _gold_piece(self):

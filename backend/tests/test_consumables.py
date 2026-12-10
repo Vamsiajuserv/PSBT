@@ -14,13 +14,15 @@ from pydantic import ValidationError
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
+from app.helpers import ist_today
 from app.models import Base, Donation, DonationCategory, Setting
 from app.routers import consumables as c
 from app.routers import donation_master as dm
 from app.routers import donations as dn
 from app.routers import stores as s
+from tests.committee_fixture import approver
 
-TODAY = date.today()
+TODAY = ist_today()             # the temple's day, as the server uses (CI runs on UTC)
 
 
 def login(username, role):
@@ -50,6 +52,7 @@ class Consumables(unittest.TestCase):
                      unit="Liters", mode="-", donated_on=TODAY, voided=True),
         ])
         self.db.commit()
+        self.mid = approver(self.db, self.committee)     # the member chosen on each request (2026-12-10)
 
     def tearDown(self):
         self.db.close()
@@ -71,7 +74,7 @@ class Consumables(unittest.TestCase):
         b = self.oil()
         self.assertEqual((b["received"], b["used"], b["remaining"]), (20, 0, 20))     # old and voided ignored
         m = s.create_manual(s.ManualIn(category_id=1, quantity=15, source="Opening balance (physical count)",
-                                       reason="Counted in Store Room B"), self.req, self.db, self.counter)
+                                       reason="Counted in Store Room B", committee_member_id=self.mid), self.req, self.db, self.counter)
         self.assertEqual(self.oil()["pending_manual"], 1)
         self.assertEqual(self.oil()["remaining"], 20)                                    # not until verified
         s.verify_manual(m["id"], self.req, self.db, self.committee)
@@ -79,7 +82,7 @@ class Consumables(unittest.TestCase):
 
     # ── physical count (Stores audit, 2026-11-15) ──
     def count(self, n, user=None):
-        return c.count_stock(1, c.CountIn(counted=Decimal(str(n)), note="Monthly count"), self.req, self.db,
+        return c.count_stock(1, c.CountIn(counted=Decimal(str(n)), note="Monthly count", committee_member_id=self.mid), self.req, self.db,
                              user or login("store1", "Stores Officer"))
 
     def test_count_matches_short_and_extra(self):

@@ -1,4 +1,4 @@
-"""Panchangam API — the daily Panchangam panel (Calendar, Festival Master).
+"""Panchangam API — the daily Panchangam panel (Calendar).
 
 Calculated locally by app/panchangam.py (PyEphem — installs on Windows, Linux and
 Azure without a compiler) for the temple's own location (setting temple_latitude /

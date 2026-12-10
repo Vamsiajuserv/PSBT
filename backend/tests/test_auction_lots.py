@@ -36,7 +36,7 @@ def stock(ids, base=450, when=TODAY, member=1, category=1, prices=None):
     """The create form: every picked piece with its own base price (one price for all unless `prices`)."""
     prices = prices or {}
     return AuctionStockCreate(category_id=category, items=[{"piece_id": i, "base_price": prices.get(i, base)} for i in ids],
-                              committee_member_id=member, auction_date=when, start_time="10:00 AM")
+                              committee_member_id=member, auction_date=when, start_time="11:59 PM")
 
 
 class Lots(unittest.TestCase):
@@ -144,6 +144,25 @@ class Lots(unittest.TestCase):
             au.id, au.sales[0].id, AuctionPaymentIn(), self.req, self.db, self.counter)))
         self.assertEqual(au.sales[0].payment_status, "Pending")
 
+    def test_result_form_items_first_rules(self):
+        """Record Result (2026-12-10): each buyer's items are ticked first — a buyer with no items is refused,
+        the amount must cover the base of the ticked items only, and items nobody ticked stay unsold."""
+        au = self.create(ids=[1, 2, 3, 4], prices={1: 300, 2: 700, 3: 450, 4: 450})
+        one, two = self.pid(au, "PAN-00001"), self.pid(au, "PAN-00002")
+        # a buyer with no items ticked: refused before it reaches the router
+        with self.assertRaises(ValidationError):
+            LotResultIn(lines=[{"buyer_name": "Ravi", "buyer_mobile": "9000000101", "piece_ids": [], "amount": 500}])
+        # the amount is checked against the base of the ticked items only (₹300 + ₹700)
+        msg = self.status(422, lambda: self.result(au, [{"buyer_name": "Ravi", "piece_ids": one + two, "amount": 999}]))
+        self.assertIn("below the base of ₹1,000", msg)
+        au = self.result(au, [{"buyer_name": "Ravi", "piece_ids": one + two, "amount": 1000}], approve=False)
+        # the two pieces nobody ticked are unsold; nothing moves until approval
+        self.assertEqual(sorted(p.tag_id for p in au.pieces if p.result == "Unsold"), ["PAN-00003", "PAN-00004"])
+        self.assertEqual((self.item(3).status, self.item(1).status), ("In Auction", "In Auction"))
+        self.approve(au)
+        self.assertEqual((self.item(1).status, self.item(2).status, self.item(3).status, self.item(4).status),
+                         ("Sold", "Sold", "In Store", "In Store"))
+
     def test_each_piece_has_its_own_base_price_and_the_lot_base_is_the_sum(self):
         for bad in (0, -5):
             with self.assertRaises(ValidationError):
@@ -199,7 +218,7 @@ class Lots(unittest.TestCase):
 
     def test_unapproved_unsold_lot_cannot_be_re_auctioned(self):
         au = self.result(self.create(ids=[1, 2]), [], approve=False)
-        again = AuctionReauctionIn(auction_date=TODAY, start_time="04:00 PM", committee_member_id=1)
+        again = AuctionReauctionIn(auction_date=TODAY, start_time="11:59 PM", committee_member_id=1)
         self.assertIn("waiting for approval", self.status(409, lambda: r.reauction(au.id, again, self.req, self.db, self.counter)))
         self.assertEqual([self.item(n).status for n in (1, 2)], ["In Auction"] * 2)
         self.approve(au)
@@ -231,8 +250,8 @@ class Lots(unittest.TestCase):
         self.assertEqual(st.unsold_count(self.db, self.counter)["total"], 3)
         self.assertEqual(st.unsold_items(2, self.db, self.counter)["items"], [])      # other item type
         self.assertIn("past", self.status(422, lambda: r.reauction(au.id, AuctionReauctionIn(
-            auction_date=TODAY - timedelta(days=1), start_time="04:00 PM", committee_member_id=1), self.req, self.db, self.counter)))
-        new = r.reauction(au.id, AuctionReauctionIn(auction_date=TODAY, start_time="04:00 PM", base_amount=300,
+            auction_date=TODAY - timedelta(days=1), start_time="11:59 PM", committee_member_id=1), self.req, self.db, self.counter)))
+        new = r.reauction(au.id, AuctionReauctionIn(auction_date=TODAY, start_time="11:59 PM", base_amount=300,
                                                     committee_member_id=1), self.req, self.db, self.counter)
         self.assertEqual((new.from_stock, new.reauction_of, len(new.pieces), float(new.pieces[0].base_price)),
                          (True, au.code, 3, 300))
@@ -255,8 +274,8 @@ class Lots(unittest.TestCase):
     def test_reauction_skips_pieces_no_longer_in_store_and_search_by_piece(self):
         au = self.create(ids=[1, 2, 3])
         self.result(au, [])
-        st.write_off(2, st.ReasonIn(reason="Torn by rats"), self.req, self.db, self.admin)
-        new = r.reauction(au.id, AuctionReauctionIn(auction_date=TODAY, start_time="04:00 PM", committee_member_id=1),
+        st.write_off(2, st.WriteOffIn(reason="Torn by rats", committee_member_id=1), self.req, self.db, self.admin)
+        new = r.reauction(au.id, AuctionReauctionIn(auction_date=TODAY, start_time="11:59 PM", committee_member_id=1),
                           self.req, self.db, self.counter)
         self.assertEqual([float(p.base_price) for p in new.pieces], [450, 450])          # each keeps its earlier base
         self.assertEqual(sorted(p.tag_id for p in new.pieces), ["PAN-00001", "PAN-00003"])

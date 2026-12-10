@@ -9,7 +9,7 @@ import { BOOKING_STATUSES, statusChip, statusDot } from '../../../lib/bookingSta
 // The month view and its day popup receive one `cal` object (built in
 // Calendar.jsx from the data it loads): year, month, today, cells, byDay,
 // dayStats, festivalsByDay, tithisByDay, panchangam, selectedDay/setSelectedDay,
-// lang, canSeeAmounts, isAdmin, confirmPournami, confirming, panchError, error, show.
+// lang, canSeeAmounts, isAdmin, panchError, error, show.
 
 export const DOW_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 export const DOW_TE = ['ఆది', 'సోమ', 'మంగళ', 'బుధ', 'గురు', 'శుక్ర', 'శని']
@@ -22,9 +22,9 @@ export const isToday = (cal, day) =>
 export const STATUS_DOT = Object.fromEntries(BOOKING_STATUSES.map((s) => [s, statusDot(s)]))
 export const STATUS_CHIP = Object.fromEntries(BOOKING_STATUSES.map((s) => [s, statusChip(s)]))
 
-// Almanac festival names arrive already in the reader's language; provisional days get *
-export const festLabel = (f) => (f.translated ? f.name : tr(f.name)) + (f.provisional ? ' *' : '')
-export const tithiDayLabel = (t) => (t ? (t.label || tr(t.name)) + (t.provisional ? ' *' : '') : '')
+// Almanac festival names arrive already in the reader's language
+export const festLabel = (f) => (f.translated ? f.name : tr(f.name))
+export const tithiDayLabel = (t) => (t ? (t.label || tr(t.name)) : '')
 export const inrShort = (n) => (n >= 100000 ? `₹${(n / 100000).toFixed(1)}${shortUnit('L')}` : n >= 1000 ? `₹${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}${shortUnit('K')}` : `₹${Math.round(n)}`)
 
 // Panchangam field in the reader's language
@@ -84,24 +84,12 @@ export function DayDetail({ cal, day, onClose }) {
                   {tr(t.type === 'Amavasya' ? 'Amavasya tithi' : 'Pournami tithi')}: {fmtDate(t.tithi_start.slice(0, 10))} {timeOf(t.tithi_start)} – {fmtDate(t.tithi_end.slice(0, 10))} {timeOf(t.tithi_end)}
                 </div>
               )}
-              {t.provisional && (
-                <div className="mt-1.5 text-[0.6875rem] text-amber-800">
-                  <span className="font-semibold"><T>Provisional — awaiting confirmation against TTD</T></span>
-                  {t.review_notes && <span> · {tr(t.review_notes)}</span>}
-                  {cal.isAdmin && (
-                    <button type="button" disabled={cal.confirming} onClick={() => cal.confirmPournami(t)}
-                      className="ml-2 px-2 py-0.5 rounded bg-maroon-700 text-white font-semibold hover:bg-maroon-800 disabled:opacity-50">
-                      {cal.confirming ? tr('Confirming…') : tr('Confirm — matches TTD calendar')}
-                    </button>
-                  )}
-                </div>
-              )}
             </div>
           )}
           {fests.map((f, i) => (
             <div key={i} className="rounded-lg px-3 py-2 bg-rose-50 border border-rose-100 text-rose-800 font-semibold flex items-center gap-2">
               <Star size={13} className="fill-rose-400 text-rose-500" /> {festLabel(f)}
-              {f.source !== 'almanac' && !f.isSingle && <span className="text-[0.625rem] font-normal text-rose-600">({tr('Festival Master')})</span>}
+              {f.source !== 'almanac' && !f.isSingle && <span className="text-[0.625rem] font-normal text-rose-600">({tr('Pooja season')})</span>}
             </div>
           ))}
         </div>

@@ -44,7 +44,7 @@ class AuctionAlerts(unittest.TestCase):
     def create(self, member=1, base=5000):
         self.n = getattr(self, "n", 0) + 1
         au = Auction(code=f"AUC-2026-{self.n:04d}", item="Silver Lamp", base_amount=base, current_amount=base, bids=0,
-                     status="Scheduled", auction_date=date.today(), start_time="10:00 AM", created_by="counter1",
+                     status="Scheduled", auction_date=date.today(), start_time="11:59 PM", created_by="counter1",
                      committee_member_id=member)
         self.db.add(au); self.db.commit(); self.db.refresh(au)
         return au
@@ -74,7 +74,8 @@ class AuctionAlerts(unittest.TestCase):
             p = a[0]["params"]
             self.assertEqual((a[0]["event"], p["code"], p["member"], p["member_te"], p["amount"], p["winner"], p["by"]),
                              ("auction", au.code, "Rao Garu", "రావు గారు", "6,000", "Ravi", "COUNTER1"))
-            self.assertEqual(a[0]["link"], "/admin/auction?verification=Pending&start=&end=")
+            # opens this auction itself, any date, and highlights its row (2026-12-10)
+            self.assertEqual(a[0]["link"], f"/admin/auction?q={au.code}&focus={au.code}&start=&end=")
         for other in ("c2", "counter1", "acc", "store"):
             self.assertEqual(self.alerts(other), [], other)
 
@@ -91,7 +92,7 @@ class AuctionAlerts(unittest.TestCase):
         self.assertEqual(self.stages("admin"), ["result_approved", "result"])
         self.assertEqual(self.unread("admin"), 1)                          # only the new "approved" one
         a = self.alerts("counter1")[0]
-        self.assertEqual((a["params"]["stage"], a["link"]), ("result_approved", f"/admin/auction?q={au.code}&start=&end="))
+        self.assertEqual((a["params"]["stage"], a["link"]), ("result_approved", f"/admin/auction?q={au.code}&focus={au.code}&start=&end="))
         self.assertEqual((self.alerts("acc"), self.alerts("c2")), ([], []))
 
     def test_rejection_tells_counter_and_admin_and_correction_asks_the_member_again(self):

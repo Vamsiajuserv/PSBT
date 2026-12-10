@@ -8,7 +8,8 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import Pooja, PoojaPlan, Booking, Schedule
 from ..security import RequireModule, require_admin, log_action, client_ip
-from ..helpers import gen_code, next_code_seq, normalize_slot, parse_slot_bounds
+from ..helpers import gen_code, next_code_seq, normalize_slot, parse_slot_bounds, ist_today
+from .. import pooja_seasons as ps
 
 router = APIRouter(prefix="/api/poojas", tags=["poojas"])
 read = RequireModule("Sevas")   # master edits are Administrator-only (require_admin)
@@ -120,48 +121,17 @@ def stats(db: Session = Depends(get_db), user=Depends(read)):
             "active_plans": active_plans, "life_long_plans": life_long, "categories": len(CATEGORIES)}
 
 
-SEASON_REMIND_DAYS = 30   # the Administrator switches a festival pooja on about a month before (client)
-
-
-def _seasons(db: Session) -> dict[int, dict]:
-    """Festival poojas: is their festival running, when is the next, when did the last one end — and
-    `over` when the pooja is still Active though no festival is running or due within a month, so the
-    Pooja Master can remind the Administrator to switch it off (client, 2026-11-26)."""
-    from ..helpers import ist_today
-    from ..models import Festival
-    today = ist_today()
-    out: dict[int, dict] = {}
-    fests = db.query(Festival).filter(Festival.status == "Active", Festival.start_date.isnot(None),
-                                      Festival.end_date.isnot(None)).all()
-    for f in fests:
-        for raw in (f.pooja_ids or "").split(","):
-            if not raw.strip().isdigit():
-                continue
-            d = out.setdefault(int(raw), {"running": False, "next_start": None, "last_end": None})
-            if f.start_date <= today <= f.end_date:
-                d["running"] = True
-            elif f.start_date > today and (d["next_start"] is None or f.start_date < d["next_start"]):
-                d["next_start"] = f.start_date
-            elif f.end_date < today and (d["last_end"] is None or f.end_date > d["last_end"]):
-                d["last_end"] = f.end_date
-    for d in out.values():
-        due_soon = d["next_start"] is not None and (d["next_start"] - today).days <= SEASON_REMIND_DAYS
-        d["over"] = not d["running"] and not due_soon and d["last_end"] is not None
-        d["next_start"] = str(d["next_start"]) if d["next_start"] else None
-        d["last_end"] = str(d["last_end"]) if d["last_end"] else None
-    return out
-
-
 @router.get("/admin")
 def list_admin(db: Session = Depends(get_db), user=Depends(read)):
-    """All poojas (incl. inactive) with all plans — for the Pooja Master screen."""
+    """All poojas (incl. inactive) with all plans — for the Pooja Master screen. A Festival pooja also
+    carries its current season (from / to, running, over) for the form (2026-12-10)."""
+    today = ist_today()
     poojas = db.query(Pooja).order_by(Pooja.id.desc()).all()
-    seasons = _seasons(db)
     items = []
     for p in poojas:
         row = _pooja_dict(p, all_plans=True)
-        if p.category == "Festival" and p.id in seasons:
-            row["season"] = {**seasons[p.id], "over": p.active and seasons[p.id]["over"]}
+        if p.category == "Festival":
+            row["season"] = ps.season_dict(ps.current_season(db, p.id, today), today)
         items.append(row)
     return {"categories": CATEGORIES, "items": items}
 
@@ -169,18 +139,46 @@ def list_admin(db: Session = Depends(get_db), user=Depends(read)):
 @router.put("/{pid}/active")
 def set_active(pid: int, body: dict, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
     """One-click Active / Inactive from the Pooja Master list (client, 2026-11-26). An inactive pooja
-    leaves the Counter Billing and Advance Booking lists and cannot be booked; switched on again
-    before its season."""
+    leaves the Counter Billing and Advance Booking lists and cannot be booked. A Festival pooja is
+    switched on only with season dates that are not over and a price on every plan (2026-12-10)."""
     p = db.get(Pooja, pid)
     if not p:
         raise HTTPException(404, "Pooja not found")
     if "active" not in body:
         raise HTTPException(422, "Say whether the pooja is active.")
-    p.active = bool(body["active"])
+    want = bool(body["active"])
+    if p.category == "Festival" and want:
+        ps.assert_can_be_active(db, p)
+    p.active = want
+    if p.category == "Festival":
+        ps.save_season(db, p, None, user.username, client_ip(request))
     db.commit(); db.refresh(p)
     log_action(db, username=user.username, action="UPDATE", entity="Pooja",
                detail=f"{p.name} → {'Active' if p.active else 'Inactive'}", ip=client_ip(request))
-    return _pooja_dict(p, all_plans=True)
+    return _admin_dict(db, p)
+
+
+def _admin_dict(db: Session, p: Pooja) -> dict:
+    row = _pooja_dict(p, all_plans=True)
+    if p.category == "Festival":
+        row["season"] = ps.season_dict(ps.current_season(db, p.id))
+    return row
+
+
+def _festival_rules(db: Session, p: Pooja, body: dict, request: Request, user) -> None:
+    """A Festival pooja saved in Pooja Master: fixed prices, season dates, Active only in season."""
+    try:
+        season = ps.read_season(body)
+        if p.category != "Festival":
+            return
+        if "plans" in body:
+            ps.assert_priced(p)
+        if p.active:
+            ps.assert_can_be_active(db, p, season)
+    except HTTPException:
+        db.rollback()            # nothing of the refused save is kept
+        raise
+    ps.save_season(db, p, season, user.username, client_ip(request))
 
 
 @router.get("/grouped")
@@ -219,9 +217,11 @@ def create_pooja(body: dict, request: Request, db: Session = Depends(get_db), us
               active=body.get("active", True))
     for pl in body.get("plans", []):
         p.plans.append(_add_plan(pl))
-    db.add(p); db.commit(); db.refresh(p)
+    db.add(p); db.flush()
+    _festival_rules(db, p, body, request, user)
+    db.commit(); db.refresh(p)
     log_action(db, username=user.username, action="CREATE", entity="Pooja", detail=p.name, ip=client_ip(request))
-    return _pooja_dict(p, all_plans=True)
+    return _admin_dict(db, p)
 
 
 @router.put("/{pid}")
@@ -275,9 +275,11 @@ def update_pooja(pid: int, body: dict, request: Request, db: Session = Depends(g
                 pl.active = False   # keep booking history intact; hide from the catalogue
             else:
                 p.plans.remove(pl)  # delete-orphan removes the row
+    db.flush()
+    _festival_rules(db, p, body, request, user)
     db.commit(); db.refresh(p)
     log_action(db, username=user.username, action="UPDATE", entity="Pooja", detail=p.name, ip=client_ip(request))
-    return _pooja_dict(p, all_plans=True)
+    return _admin_dict(db, p)
 
 
 @router.put("/plans/{plan_id}")
@@ -296,6 +298,12 @@ def update_plan(plan_id: int, body: dict, request: Request, db: Session = Depend
         pl.time_slots = _clean_slots(body["time_slots"])
     if "active" in body:
         pl.active = bool(body["active"])
+    # A festival pooja's price is its plan fee — never "Committee Decided" (2026-12-10)
+    pj = db.get(Pooja, pl.pooja_id)
+    if (("fee" in body or "committee_decided" in body) and pj is not None and pj.category == "Festival"
+            and pl.active is not False and (pl.committee_decided or pl.fee is None)):
+        db.rollback()
+        raise HTTPException(422, ps.NO_PRICE)
     db.commit()
     log_action(db, username=user.username, action="UPDATE", entity="PoojaPlan",
                detail=f"{pl.plan_name} → ₹{pl.fee}", ip=client_ip(request))

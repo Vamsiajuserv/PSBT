@@ -45,8 +45,8 @@ const isPournamiPlan = (item) => item?.tithi_type === 'Pournami'
 
 // Date and validity shown for a pooja in the live booking panel
 const cartLineWhen = (item, festEnd) => {
-  // A Monthly / Life Long plan whose time is over today starts tomorrow (the server moves it) — show that range
-  const from = startsTomorrow(item) ? addDaysISO(todayISO(), 1) : (item.scheduled_date || todayISO())
+  // Counter lines are for today only (2026-12-10: Monthly / Life Long no longer start tomorrow here)
+  const from = item.scheduled_date || todayISO()
   const day = from === todayISO() ? tr('Today') : stamp(fmtDate(from))
   const pournami = isPournamiPlan(item) ? ` (${tr('Pournami')})` : ''
   let end = planValidUntil(item, from)
@@ -88,13 +88,26 @@ const calcExpiry = (bookedDate, planName) => {
 
 // Fixed pooja timings (Pooja Master): the slot this line keeps on `date` — its current
 // one while still open, else the first open slot ('' when today's are all over).
-// Monthly / Life Long (client 2026-11-18): the devotee picks one slot and comes at it every day. A slot
-// that is over today is still chosen — the plan then starts tomorrow in the same slot (the server
-// moves the start date). A Pournami / Amavasya plan is tied to its day and is never moved.
-const isDailyMulti = (item) => !item?.tithi_type && item?.category !== 'Festival' && /life|month/i.test(`${item?.plan_name || ''} ${item?.validity_type || ''}`)
-const startsTomorrow = (item) => isDailyMulti(item) && (item.scheduled_date || todayISO()) === todayISO()
-  && !!item.time_slot && slotIsOver(item.time_slot, todayISO())
-const openSlotsOf = (item, date) => (isDailyMulti(item) ? (item.time_slots || []) : (item.time_slots || []).filter((s) => !slotIsOver(s, date)))
+// Counter Billing is strictly TODAY for every pooja (client, 2026-12-10): Monthly / Life Long plans no
+// longer start tomorrow once their time is over — like every other pooja they go to Advance Booking.
+const openSlotsOf = (item, date) => (item.time_slots || []).filter((s) => !slotIsOver(s, date))
+// Today's time for this pooja is over (every fixed time has started / every range has ended). Pournami
+// plans have their own note (counterPournamiBlock).
+const overToday = (item) => !isPournamiPlan(item) && (item?.time_slots || []).length > 0
+  && openSlotsOf(item, todayISO()).length === 0
+// The tile's note, and the cart / server's one naming the pooja and its time
+const OVER_NOTE = "Today's time for this pooja is over — book it in Advance Booking."
+const overMsg = (item) => {
+  const times = (item.time_slot ? [item.time_slot] : (item.time_slots || [])).map(clock12).join(', ')
+  return tr("Today's time for {name} is over — book it in Advance Booking.")
+    .replace('{name}', `${teTerm(item.pooja_name || '')}${times ? ` (${times})` : ''}`)
+}
+// Pooja search: case, spaces and hyphens ignored; a category word also finds its poojas —
+// "long term" / "lifelong" → Long-Term, "occasional" / "special" → Occasion (2026-12-10)
+const squash = (s) => String(s || '').toLowerCase().replace(/[\s\-_/]+/g, '')
+const CAT_WORDS = { 'Long-Term': ['longterm', 'lifelong', 'life'], Occasion: ['occasion', 'occasional', 'special'] }
+const searchText = (s) => squash(`${s.pooja_name} ${s.name_te || ''} ${s.plan_name} ${s.category || ''} ${(CAT_WORDS[s.category] || []).join(' ')}`)
+const matchesQuery = (s, q) => { const k = squash(q); return !k || searchText(s).includes(k) }
 const pickSlot = (item, date) => {
   const open = openSlotsOf(item, date)
   return open.includes(item.time_slot) ? item.time_slot : (open[0] || '')
@@ -116,9 +129,8 @@ const counterPournamiBlock = (item, dates) => {
   if (!dates.some((d) => d.event_date === t) || tithiTodayOver(item)) return closed
   return null
 }
-// Counter Billing books TODAY's poojas only (client, 2026-11-26): a time that is over today, a later date
-// or a festival outside its window → this one message; future dates go through Advance Booking.
-// (Monthly / Life Long daily plans keep their 2026-11-18 rule: over today → start tomorrow.)
+// Counter Billing books TODAY's poojas only (client, 2026-11-26): a festival outside its window → this
+// message; a time that is over today → overMsg; future dates go through Advance Booking.
 const closedMsg = (item) => closedSlotMsg(item.pooja_name, item.time_slots)
 const slotLabel = (s) => (isTempleHours(s) ? `${tr('Temple hours')} ${clock12(s)}` : clock12(s))
 
@@ -145,6 +157,21 @@ export default function Counter() {
   const [sevaQ, setSevaQ] = useState('')
   const [catalogErr, setCatalogErr] = useState('')
 
+  // Reloaded whenever the window comes back into view, so a pooja / plan switched off elsewhere
+  // disappears from the tiles (2026-12-10); the server refuses it anyway.
+  const [catalogRev, setCatalogRev] = useState(0)
+  useEffect(() => {
+    const again = () => { if (document.visibilityState === 'visible') setCatalogRev((n) => n + 1) }
+    window.addEventListener('focus', again)
+    document.addEventListener('visibilitychange', again)
+    return () => { window.removeEventListener('focus', again); document.removeEventListener('visibilitychange', again) }
+  }, [])
+  // A minute tick: a pooja whose time passes while the screen is open greys out on its own
+  const [, setClockTick] = useState(0)
+  useEffect(() => {
+    const t = setInterval(() => setClockTick((n) => n + 1), 30000)
+    return () => clearInterval(t)
+  }, [])
   useEffect(() => {
     PoojasAPI.list()
       .then((r) => {
@@ -164,9 +191,10 @@ export default function Counter() {
           }
         }
         setCatalog(flat)
+        setCatalogErr('')
       })
       .catch((e) => setCatalogErr(getErrorMessage(e, tr('Could not load the pooja catalogue.'))))
-  }, [])
+  }, [catalogRev])
 
   // ── Festival Windows ──
   const [festivals, setFestivals] = useState([])
@@ -198,7 +226,6 @@ export default function Counter() {
   // ── Category Filter ──
   const [cat, setCat] = useState('All')
   const filtered = useMemo(() => {
-    const q = sevaQ.trim().toLowerCase()
     return catalog.filter((s) => {
       let catMatch = false
       if (cat === 'All') catMatch = true
@@ -206,8 +233,7 @@ export default function Counter() {
       else if (cat === 'Monthly') catMatch = /monthly/i.test(s.plan_name || '')
       else if (cat === 'Long-Term') catMatch = s.category === 'Long-Term' || /life|year|long/i.test(s.plan_name || '')
       else catMatch = s.category === cat
-      const queryMatch = !q || `${s.pooja_name} ${s.name_te || ''} ${s.plan_name} ${s.category || ''}`.toLowerCase().includes(q)
-      return catMatch && queryMatch
+      return catMatch && matchesQuery(s, sevaQ)
     })
   }, [catalog, sevaQ, cat])
 
@@ -257,28 +283,41 @@ export default function Counter() {
   // Check if Sankalpam data is filled
   const hasSankalpamData = gothram || nakshatram || rasi || beneficiary || participants.length > 0 || specialNotes
 
-  // ── Existing Devotee "Use Details" State ──
-  const [detailsApplied, setDetailsApplied] = useState(false)
-
   // ── Reset Confirmation State ──
   const [showResetConfirm, setShowResetConfirm] = useState(false)
 
+  // The devotee whose saved Sankalpam is being loaded — a late answer for another devotee is ignored
+  const pickedIdRef = useRef(null)
   const pickDevotee = (d) => {
+    pickedIdRef.current = d.id
     setDevotee(d)
     setMobile(d.mobile || '')
     setMobileError('')
     setName(d.name)
-    // Don't auto-populate Sankalpam - let user click "Use Details"
+    // Gothram / Nakshatram / Rasi come from the devotee's saved details at once (2026-12-10 — was a
+    // "Use Saved Details" button); a different devotee replaces them. They stay editable, and what is
+    // billed is saved back on the devotee for next time.
+    setGothram(d.gothram || '')
+    setNakshatram(d.nakshatram || '')
+    setRasi(d.rasi || '')
     setMobileResults(null)
     setShowMobileDropdown(false)
-    setDetailsApplied(false)
     // The lookup endpoint returns only id/name/mobile, so fetch the full record for saved Sankalpam
     DevoteesAPI.get(d.id)
-      .then((full) => setDevotee((prev) => (prev?.id === d.id ? { ...prev, ...full } : prev)))
+      .then((full) => {
+        if (pickedIdRef.current !== d.id) return
+        setDevotee((prev) => (prev?.id === d.id ? { ...prev, ...full } : prev))
+        // Fill only what is still empty — a value typed meanwhile is kept
+        if (full?.gothram) setGothram((v) => v || full.gothram)
+        if (full?.nakshatram) setNakshatram((v) => v || full.nakshatram)
+        if (full?.rasi) setRasi((v) => v || full.rasi)
+        if (full?.gothram || full?.nakshatram || full?.rasi) setSankalpamExpanded(true)
+      })
       .catch(() => {})
   }
 
   const clearDevotee = () => {
+    pickedIdRef.current = null
     setDevotee(null)
     setMobile('')
     setMobileError('')
@@ -291,21 +330,8 @@ export default function Counter() {
     setSpecialNotes('')
     setMobileResults(null)
     setShowMobileDropdown(false)
-    setDetailsApplied(false)
   }
 
-  // Apply existing devotee's Sankalpam details to current billing
-  const applyDevoteeDetails = () => {
-    if (!devotee) return
-    if (devotee.gothram) setGothram(devotee.gothram)
-    if (devotee.nakshatram) setNakshatram(devotee.nakshatram)
-    if (devotee.rasi) setRasi(devotee.rasi)
-    setDetailsApplied(true)
-    setSankalpamExpanded(true)
-  }
-
-  // Check if devotee has any usable Sankalpam details
-  const devoteeHasSankalpamDetails = devotee && (devotee.gothram || devotee.nakshatram || devotee.rasi)
   // Left empty, the server copies these from the devotee's saved details onto the booking
   const savedGothram = !gothram.trim() ? (devotee?.gothram || '') : ''
   const savedNakshatram = !nakshatram.trim() ? (devotee?.nakshatram || '') : ''
@@ -341,6 +367,7 @@ export default function Counter() {
     // everything that came with the old one — name, Sankalpam, beneficiary, participants, notes
     // (client, 2026-11-25). The number just typed stays.
     if (devotee && cleaned !== devotee.mobile) {
+      pickedIdRef.current = null
       setDevotee(null)
       setName('')
       setGothram('')
@@ -349,7 +376,6 @@ export default function Counter() {
       setBeneficiary('')
       setParticipants([])
       setSpecialNotes('')
-      setDetailsApplied(false)
     }
   }
 
@@ -359,31 +385,11 @@ export default function Counter() {
     setError('')
   }
 
-  const saveDevoteeDetails = async (linkedId, bookingMobile, bookingName, bookingGothram, bookingNakshatram, bookingRasi) => {
-    if (!bookingMobile || !bookingName || bookingMobile.length !== 10) return
-    const updates = {}
-    if (bookingGothram) updates.gothram = bookingGothram
-    if (bookingNakshatram) updates.nakshatram = bookingNakshatram
-    if (bookingRasi) updates.rasi = bookingRasi
-    try {
-      let id = linkedId
-      if (!id) {
-        const existing = await DevoteesAPI.lookup({ q: bookingMobile, size: 10 })
-        id = (existing.items || []).find((d) => d.mobile === bookingMobile)?.id
-      }
-      if (id) {
-        if (Object.keys(updates).length > 0) await DevoteesAPI.update(id, updates)
-        return
-      }
-      await DevoteesAPI.create({ name: bookingName, mobile: bookingMobile, ...updates })
-    } catch {
-      toast(tr('Billing completed, but devotee details could not be saved.'), 'error')
-    }
-  }
-
   // ── Selected Items (Multi-Select) ──
   const lineSeq = useRef(0)
   const [selected, setSelected] = useState([])
+  // A tile tapped after today's time for it is over: the note offering Advance Booking (2026-12-10)
+  const [overPick, setOverPick] = useState(null)
   // Only the clock closes a pooja time (client, 2026-11-20 — no more "Print & Send"): a fixed time
   // can be booked until it starts; after that it is greyed out and the devotee picks another.
   const safePick = (entry, date) => pickSlot(entry, date)
@@ -505,12 +511,14 @@ export default function Counter() {
         if (block) { setError(block); return }
       }
 
-      // Fixed timings: today's time is over → closed, book in advance (never moved to another day).
-      // Monthly / Life Long keep every slot open here — the server starts them tomorrow.
-      if (entry.time_slots?.length && openSlotsOf(entry, scheduled_date).length === 0) {
-        setError(closedMsg(entry))
+      // Fixed timings: today's time is over → not added; the note offers Advance Booking (never moved to
+      // another day — Monthly / Life Long too, 2026-12-10)
+      if (overToday(entry)) {
+        setError('')
+        setOverPick(entry)
         return
       }
+      setOverPick(null)
       // Vehicle poojas depend on the poojari — tell the devotee before billing
       if (entry.category === 'Vehicle' && !(await confirmDialog({ title: tr('Vehicle Pooja'), message: tr(NOTE_VEHICLE) + '\n\n' + tr('Please inform the devotee before booking.'), confirmLabel: tr('OK, Continue') }))) return
 
@@ -564,7 +572,7 @@ export default function Counter() {
     setError('')
     setSankalpamExpanded(false)
     setDupWarnings([])
-    setDetailsApplied(false)
+    setOverPick(null)
     setShowResetConfirm(false)
   }
 
@@ -577,10 +585,13 @@ export default function Counter() {
     }
   }
 
-  const openAdvance = async () => {
+  // `entry`: the pooja whose time is over today — passed on (pooja_id / plan_id) for Advance Booking to
+  // pick it, if it reads them
+  const openAdvance = async (entry) => {
     if (hasMeaningfulData && !(await confirmDialog({ title: tr('Leave this bill?'), message: tr('The bill being prepared here is not saved and will be lost.'), confirmLabel: tr('Leave') }))) return
     // NewBooking's Back / "Back to …" return here, not to Bookings (2026-12-08)
-    navigate('/admin/bookings/new', { state: { back: { to: '/admin/counter', label: 'Back to Counter Billing' } } })
+    const pick = entry?.pooja_id ? { pooja_id: entry.pooja_id, plan_id: entry.plan_id } : {}
+    navigate('/admin/bookings/new', { state: { back: { to: '/admin/counter', label: 'Back to Counter Billing' }, ...pick } })
   }
 
   // ── Checkout ──
@@ -624,10 +635,9 @@ export default function Counter() {
         setError(`${tr('Choose a time slot for')} ${teTerm(item.pooja_name)} — ${tr('ask the devotee which time they want.')}`)
         return
       }
-      // Monthly / Life Long: a time already over today is fine — the plan starts tomorrow (client, 2026-11-18)
-      if (item.time_slots?.length && (!item.time_slot || (!isDailyMulti(item) && slotIsOver(item.time_slot, item.scheduled_date || todayISO())))) {
-        setError(item.time_slot && !isDailyMulti(item) ? closedMsg(item)     // its time passed while in the cart
-          : `${tr('Select a time slot for')} ${teTerm(item.pooja_name)} — ${tr("today's slot is over, choose another date")}.`)
+      // Its time passed while in the cart (every pooja, Monthly / Life Long too — 2026-12-10)
+      if (item.time_slots?.length && (!item.time_slot || slotIsOver(item.time_slot, lineDate))) {
+        setError(overMsg(item))
         return
       }
     }
@@ -737,10 +747,8 @@ export default function Counter() {
         _specialNotes: specialNotes,
       })
 
-      // Save/update devotee with Sankalpam details for future bookings
-      if (done.length > 0) {
-        saveDevoteeDetails(devotee?.id, mobile.trim(), name.trim(), gothram.trim(), nakshatram.trim(), rasi.trim())
-      }
+      // The devotee (registered on the mobile if new) and their Gothram / Nakshatram / Rasi for next time
+      // are saved by the server with the booking (2026-12-10 — a blank never wipes a saved value)
 
       if (failedCount) {
         const failedIdx = new Set((result.failed || []).map((f) => f.index))
@@ -769,7 +777,7 @@ export default function Counter() {
             <div className="flex flex-wrap items-center justify-end gap-2">
               <span className="text-xs px-2 py-1 rounded-full bg-amber-100 text-amber-800 font-medium">{tr('Counter')} 1 · {tr(role)}</span>
               {/* Another date? Advance Booking (decision D9) — asks first if a bill is half-filled */}
-              {canAdvance && <button type="button" onClick={openAdvance} className="btn-maroon !py-2"><CalendarPlus size={15} />{' '}<T>Advance Booking</T></button>}
+              {canAdvance && <button type="button" onClick={() => openAdvance()} className="btn-maroon !py-2"><CalendarPlus size={15} />{' '}<T>Advance Booking</T></button>}
             </div>
           }
         />
@@ -833,16 +841,6 @@ export default function Counter() {
                       <Check size={12} className="text-emerald-600 shrink-0" />
                       <span className="font-medium"><T>Existing devotee</T></span>
                       <span className="text-[10px] text-gray-600">· {personName(devotee, lang)}{devotee.code ? ` (${devotee.code})` : ''}</span>
-                      {devoteeHasSankalpamDetails && !detailsApplied && (
-                        <button onClick={applyDevoteeDetails} className="ml-2 text-[10px] px-2 py-0.5 rounded border border-amber-300 bg-amber-50 text-amber-700 font-medium hover:bg-amber-100">
-                          <T>Use Saved Details</T>
-                        </button>
-                      )}
-                      {detailsApplied && (
-                        <span className="ml-2 inline-flex items-center gap-1 text-[10px] text-emerald-600 font-medium">
-                          <CheckCircle2 size={10} /> <T>Applied</T>
-                        </span>
-                      )}
                     </div>
                     <button onClick={clearDevotee} className="text-gray-400 hover:text-red-600"><X size={14} /></button>
                   </div>
@@ -942,16 +940,32 @@ export default function Counter() {
                   <span className="text-sm"><T>Loading poojas...</T></span>
                 </div>
               )}
+              {/* Today's time for the tapped pooja is over: book it in Advance Booking (2026-12-10) */}
+              {overPick && (
+                <div className="mb-2 rounded-lg bg-amber-50 border border-amber-300 px-3 py-2 text-xs text-amber-800 flex flex-wrap items-center gap-2" role="alert">
+                  <AlertTriangle size={14} className="shrink-0" />
+                  <span className="flex-1 min-w-[12rem]"><span className="font-semibold">{lang === 'te' && overPick.name_te ? overPick.name_te : overPick.pooja_name}:</span> {tr(OVER_NOTE)}</span>
+                  {canAdvance && (
+                    <button type="button" onClick={() => openAdvance(overPick)} className="btn-maroon !py-1 !px-2.5 !text-xs">
+                      <CalendarPlus size={13} />{' '}<T>Open Advance Booking</T>
+                    </button>
+                  )}
+                  <button type="button" onClick={() => setOverPick(null)} className="text-amber-700 hover:text-red-600" aria-label={tr('Close')}><X size={14} /></button>
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-2">
                 {filtered.map((s) => {
                   const isSelected = selected.some(sel => sel.key === s.key)
                   const blocked = isSelected && blockedKeys.has(s.key)
                   const held = activeTag(heldPlans, s.pooja_id, (d) => stamp(fmtDate(d)))
+                  // Today's time is over: greyed out; a tap shows the Advance Booking note (a ticked one can still be removed)
+                  const over = !isSelected && overToday(s)
                   return (
                     <button
                       key={s.key}
                       onClick={() => toggleSelect(s)}
-                      className={`relative flex items-start gap-2 border-2 rounded-lg px-2.5 py-2 text-left transition-all ${blocked ? 'border-red-500 bg-red-50 shadow-sm' : isSelected ? 'border-maroon-500 bg-maroon-50/50 shadow-sm' : 'border-gray-200 hover:border-amber-300 hover:bg-amber-50/30'}`}
+                      title={over ? tr(OVER_NOTE) : undefined}
+                      className={`relative flex items-start gap-2 border-2 rounded-lg px-2.5 py-2 text-left transition-all ${over ? 'border-gray-100 bg-gray-50 opacity-60' : blocked ? 'border-red-500 bg-red-50 shadow-sm' : isSelected ? 'border-maroon-500 bg-maroon-50/50 shadow-sm' : 'border-gray-200 hover:border-amber-300 hover:bg-amber-50/30'}`}
                     >
                       <div className={`w-4 h-4 rounded border-2 flex items-center justify-center shrink-0 mt-0.5 ${blocked ? 'border-red-600 bg-red-600' : isSelected ? 'border-maroon-600 bg-maroon-600' : 'border-gray-300'}`}>
                         {isSelected && <Check size={10} className="text-white" />}
@@ -965,6 +979,7 @@ export default function Counter() {
                           {s.category === 'Festival' && <CalendarDays size={10} className="text-gray-400" />}
                           {isPournamiPlan(s) && <Moon size={10} className="text-gray-400" />}
                         </div>
+                        {over && <div className="mt-0.5 text-[10px] font-semibold text-amber-700 flex items-center gap-1"><Clock size={10} className="shrink-0" />{tr('Time over today')}</div>}
                       </div>
                       <span className="text-sm font-semibold text-amber-700 shrink-0">₹{Number(s.fee || 0).toLocaleString('en-IN')}</span>
                     </button>
@@ -1255,10 +1270,9 @@ function CartLineSlot({ item, onChange }) {
   const date = item.scheduled_date || todayISO()
   const open = openSlotsOf(item, date)
   const vehicle = item.category === 'Vehicle'
-  const multi = isDailyMulti(item)
   const nextFree = open[0]
   if (open.length === 0) {
-    return <div className="text-[11px] font-semibold text-amber-700 flex items-center gap-1 mt-0.5"><AlertTriangle size={11} className="shrink-0" />{tr("Today's time slot for this pooja is over")}</div>
+    return <div className="text-[11px] font-semibold text-amber-700 flex items-center gap-1 mt-0.5"><AlertTriangle size={11} className="shrink-0" />{tr(OVER_NOTE)}</div>
   }
   if (item.time_slots.length === 1) {
     return (
@@ -1280,14 +1294,13 @@ function CartLineSlot({ item, onChange }) {
             <span className="text-[10px] font-semibold text-gray-500 w-12 pt-1 shrink-0">{tr(g)}</span>
             <div className="flex flex-wrap gap-1">
               {list.map((s) => {
-                const over = !multi && slotIsOver(s, date), on = item.time_slot === s
-                const tomorrow = multi && slotIsOver(s, date)
+                const over = slotIsOver(s, date), on = item.time_slot === s
                 const hint = !item.time_slot && s === nextFree
                 return (
                   <button key={s} type="button" role="radio" aria-checked={on} disabled={over} onClick={() => onChange(s)}
-                    title={tomorrow ? tr('Starts tomorrow in this slot') : over ? tr("Today's time slot for this pooja is over") : hint ? tr('Next available') : undefined}
+                    title={over ? tr("Today's time slot for this pooja is over") : hint ? tr('Next available') : undefined}
                     className={`px-2 py-1 rounded-md text-[11px] font-semibold border transition-colors ${on ? 'bg-maroon-700 text-cream border-maroon-700' : over ? 'bg-gray-50 text-gray-300 border-gray-100 line-through cursor-not-allowed' : hint ? 'bg-amber-50 text-maroon-800 border-amber-400 ring-1 ring-amber-300 hover:bg-amber-100' : 'bg-white text-maroon-700 border-maroon-200 hover:bg-maroon-50'}`}>
-                    {clock12(s)}{tomorrow && <span className="ml-1 text-[9px] font-bold uppercase text-amber-700">{tr('Tomorrow')}</span>}{hint && <span className="ml-1 text-[9px] font-bold uppercase text-amber-700">{tr('Next')}</span>}
+                    {clock12(s)}{hint && <span className="ml-1 text-[9px] font-bold uppercase text-amber-700">{tr('Next')}</span>}
                   </button>
                 )
               })}
@@ -1333,9 +1346,7 @@ function CartLineBatch({ item, onChange }) {
       <div className="text-[11px] text-gray-600 flex flex-wrap items-center gap-1 mt-0.5">
         <Clock size={11} className="shrink-0 text-maroon-700" />
         <span className="font-medium">{tr('Pooja slot')}:</span>
-        <span className="font-semibold text-maroon-700">{halfLabel(chosen)}</span>
-        {opt.starts_tomorrow && <span className="font-semibold text-amber-700">· {tr('Starts tomorrow')} ({fmtDate(opt.start_date)})</span>}
-      </div>
+        <span className="font-semibold text-maroon-700">{halfLabel(chosen)}</span>      </div>
     )
   }
   const groups = PERIODS.map((g) => [g, shown.filter((o) => halfPeriod(o.start) === g)]).filter(([, l]) => l.length)
@@ -1406,7 +1417,7 @@ function BookingItemDetails({ item, updateMeta, pournamiDates, festivalFor, lang
               <div className="flex flex-wrap gap-1.5">
                 {pournamiChoicesFor(item, pournamiDates).map((d) => (
                   <button key={d.event_date} onClick={() => updateMeta('scheduled_date', d.event_date)}
-                    title={`${lang === 'te' && d.name_te ? d.name_te : tr(d.name)}${d.provisional ? ` · ${tr('Provisional — awaiting confirmation against TTD')}` : ''}`}
+                    title={`${lang === 'te' && d.name_te ? d.name_te : tr(d.name)}${d.provisional ? ` · ${tr('Provisional')}` : ''}`}
                     className={`px-2 py-1 rounded text-[10px] font-medium transition-all duration-150 ${d.provisional ? 'border-dashed' : ''} ${item.scheduled_date === d.event_date ? 'bg-blue-600 text-white' : 'bg-white border border-blue-200 text-blue-700 hover:bg-blue-50'}`}>
                     {stamp(fmtDate(d.event_date))}{d.provisional ? ' *' : ''}
                   </button>

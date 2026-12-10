@@ -9,6 +9,22 @@ export const NOTE_FIXED_TIMINGS = 'Pooja timings are fixed and cannot be changed
 export const NOTE_VEHICLE = 'All vehicle Poojas are performed based on the availability and schedule of the Poojari.'
 
 export const todayIST = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+// The clock in India as "HH:MM" (24-hour), to compare with a time input's value
+// Why an auction's result cannot be recorded yet: a later day, or today before its start time ("07:30 AM");
+// '' once it has begun (2026-12-10; the server checks the same)
+export function auctionNotBegun(day, time12) {
+  if (!day) return ''
+  const today = todayIST()
+  if (day > today) return 'Cannot record results for future auctions. Please wait until the auction date.'
+  if (day < today) return ''
+  const m = /^(\d{1,2}):(\d{2})\s*([AP]M)$/i.exec((time12 || '').trim())
+  if (!m) return ''
+  const h = (Number(m[1]) % 12) + (/p/i.test(m[3]) ? 12 : 0)
+  return `${String(h).padStart(2, '0')}:${m[2]}` > nowTimeIST() ? 'The auction has not started yet — record the result after it begins.' : ''
+}
+export const nowTimeIST = () => new Date().toLocaleTimeString('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false })
+// Now in India as a date-time input's value, "YYYY-MM-DDTHH:MM"
+export const nowLocalIST = () => `${todayIST()}T${nowTimeIST()}`
 const nowISTMinutes = () => {
   const [h, m] = new Date().toLocaleTimeString('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false }).split(':').map(Number)
   return h * 60 + m

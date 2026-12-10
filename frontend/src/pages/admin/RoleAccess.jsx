@@ -207,7 +207,7 @@ export default function RoleAccess() {
               </tbody>
             </table>
           </div>
-          <div className="mt-4 flex items-start gap-2 text-[0.75rem] text-gray-600 bg-amber-50/60 border border-amber-100 rounded-lg px-3 py-2.5"><Info size={14} className="text-amber-600 shrink-0 mt-0.5" />{' '}<T>Changes in module access will be applied for users the next time they login.</T></div>
+          <div className="mt-4 flex items-start gap-2 text-[0.75rem] text-gray-600 bg-amber-50/60 border border-amber-100 rounded-lg px-3 py-2.5"><Info size={14} className="text-amber-600 shrink-0 mt-0.5" />{' '}<T>Changes apply at the user's next login.</T></div>
           {saved && <div className="mt-3 text-[0.8125rem] text-emerald-700 flex items-center gap-2"><CheckCircle2 size={15} />{' '}<T>Module access saved.</T></div>}
           {isAdmin && (
             <div className="mt-5 pt-4 border-t border-gray-100">
@@ -239,7 +239,7 @@ export default function RoleAccess() {
                 <label className="label"><T>Description</T></label>
                 <input maxLength={300} className="input" value={creating.description} onChange={(e) => setCreating({ ...creating, description: e.target.value })} placeholder={tr("Short description of the role")} />
               </div>
-              <p className="text-[0.75rem] text-gray-500 flex items-start gap-2"><Info size={14} className="text-amber-600 shrink-0 mt-0.5" />{' '}<T>The role is created with no module access. Select it and toggle modules, then Save Changes.</T></p>
+              <p className="text-[0.75rem] text-gray-500 flex items-start gap-2"><Info size={14} className="text-amber-600 shrink-0 mt-0.5" />{' '}<T>A new role starts with no access.</T></p>
               {createErr && <p className="text-[0.8125rem] text-red-600">{createErr}</p>}
             </div>
             {/* one main button (FORM-RULES 2026-12-09); the X / a click outside closes it */}
