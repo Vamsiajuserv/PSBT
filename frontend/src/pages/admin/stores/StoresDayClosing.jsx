@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { PackagePlus, MapPin, ArrowLeftRight, BadgeIndianRupee, Archive, AlertTriangle, CheckCircle2, Printer, Send, Undo2,
   RefreshCw, Lock, Info, Unlock, History } from 'lucide-react'
@@ -30,6 +30,7 @@ export default function StoresDayClosing() {
   const [showLive, setShowLive] = useState(false)
   const [notes, setNotes] = useState('')
   const [closing, setClosing] = useState(false)
+  const busy = useRef(false)                      // one click closes once (form rules, 2026-12-09)
   const [history, setHistory] = useState([])
 
   const load = useCallback(() => {
@@ -46,6 +47,11 @@ export default function StoresDayClosing() {
   const dateLabel = fmtDate(day)
 
   async function closeDay() {
+    if (busy.current) return
+    busy.current = true
+    try { await closeDayOnce() } finally { busy.current = false }
+  }
+  async function closeDayOnce() {
     const unplaced = data.live.kpis.unplaced
     const out = data.live.kpis.out_on_issue || 0
     const att = data.live.attention || {}
@@ -76,6 +82,7 @@ export default function StoresDayClosing() {
       fields: [{ k: 'reason', label: tr('Reason'), required: true, placeholder: tr('e.g. Closed early, 3 donations came later') }],
     })
     if (!res) return
+    if (res.reason.trim().length < 5) { toast(tr('Enter the reason (at least 5 characters).'), 'error'); return }
     try {
       const d = await StoresAPI.reopenDay({ date: day, reason: res.reason.trim() })
       setData(d); toast(tr('Store day reopened.'))

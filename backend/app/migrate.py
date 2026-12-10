@@ -135,6 +135,8 @@ COLUMN_MIGRATIONS = {
         ("result_by", "VARCHAR(60)"), ("reauction_of", "VARCHAR(30)"),
         ("reauctioned_to", "VARCHAR(30)"), ("history", "TEXT"),
         ("from_stock", "BOOLEAN DEFAULT FALSE NOT NULL"), ("stock_category_id", "INTEGER"),
+        # The committee member present, who approves the result (2026-12-10); older auctions: NULL
+        ("committee_member_id", "INTEGER REFERENCES committee_members(id)"),
     ],
     "devotees": [
         ("name_te", "VARCHAR(160)"),
@@ -314,6 +316,13 @@ def _constraint_exists(conn, name: str) -> bool:
     return conn.execute(text("SELECT 1 FROM pg_constraint WHERE conname = :n"), {"n": name}).first() is not None
 
 
+def settle_old_auction_approvals(conn) -> int:
+    """No approval before the auction any more (client 2026-12-10): an auction still waiting for the
+    2026-11-13 before-auction approval counts as approved. Idempotent (new auctions are never Pending)."""
+    res = conn.execute(text("UPDATE auctions SET approval_status = 'Approved' WHERE approval_status = 'Pending'"))
+    return res.rowcount or 0
+
+
 def run_migrations(engine) -> None:
     with engine.begin() as conn:
         # Fail fast instead of queueing behind a long transaction; retry_on_lock retries.
@@ -327,6 +336,9 @@ def run_migrations(engine) -> None:
         # Half-hour pooja lists: bookings made before them take the half-hour their pooja
         # time starts in ("05:45 PM" → "17:30"). Only rows still NULL, so it runs once.
         conn.execute(text(BACKFILL_BATCH_SLOT_SQL))
+        n = settle_old_auction_approvals(conn)
+        if n:
+            logger.info("[migrate] %s auction(s) waiting for the old before-auction approval set to Approved", n)
         # Issue slips: the return date is optional (2026-11-15) — a no-op once done
         _drop_not_null(conn, cols, "issue_slips", "return_by")
         # Purchase Requests were removed (2026-11-15): the bill of each one marked received moves

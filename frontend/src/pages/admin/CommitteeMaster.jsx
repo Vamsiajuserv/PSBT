@@ -1,9 +1,10 @@
-import React, { useEffect, useState, useCallback } from 'react'
+import React, { useEffect, useState, useCallback, useRef } from 'react'
+import ResetButton from '../../components/common/ResetButton.jsx'
 import { Users, UserCog, ShieldCheck, Pencil, X, IndianRupee, Flame, Search, RotateCcw, Plus, Trash2, Save, ArrowUp, ArrowDown, ChevronsUpDown } from 'lucide-react'
 import { PageTitle, StatTile, KpiGrid, Pill, num, inr } from '../../components/admin/ui.jsx'
 import { TableStates, LOAD_ERROR } from '../../components/common/states.jsx'
 import { useSortableTable, SortPanel } from '../../components/common/SortableTable.jsx'
-import { CommitteeAPI, PoojasAPI } from '../../api/client.js'
+import { CommitteeAPI, PoojasAPI, getErrorMessage } from '../../api/client.js'
 import { useAuth } from '../../auth/AuthContext.jsx'
 import { Select, NumberField, CountryCodeSelect, getCountryDigits, Combobox } from '../../components/common/Field.jsx'
 import { confirmDialog, toast } from '../../components/common/Dialog.jsx'
@@ -74,6 +75,8 @@ function MembersTab() {
   const { q, setQ, status, setStatus } = useFilterParams({ q: '', status: '' })
   const [drawer, setDrawer] = useState(null)
   const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+  const busyRef = useRef(false)   // one click saves once (FORM-RULES 2026-12-09)
   const [fieldErrors, setFieldErrors] = useState({})
   const [loading, setLoading] = useState(true)
   const [loadErr, setLoadErr] = useState('')
@@ -96,7 +99,7 @@ function MembersTab() {
         setItems(uniqueItems)
         if (s) setStats(s)
       })
-      .catch((ex) => { setLoadErr(ex?.detail || LOAD_ERROR); setItems([]) })
+      .catch((ex) => { setLoadErr(getErrorMessage(ex, LOAD_ERROR)); setItems([]) })
       .finally(() => setLoading(false))
   }, [q, status])
 
@@ -105,7 +108,9 @@ function MembersTab() {
   const empty = { name: '', name_te: '', designation: '', phone: '', email: '', active: true }
 
   async function save(e) {
-    e.preventDefault(); setErr('')
+    e.preventDefault()
+    if (busyRef.current) return
+    setErr('')
     const errors = {}
     const nameResult = validateName(drawer.data.name)
     if (!nameResult.valid) errors.name = nameResult.error
@@ -123,17 +128,19 @@ function MembersTab() {
       return
     }
     setFieldErrors({})
+    busyRef.current = true; setBusy(true)
     try {
       if (drawer.mode === 'create') await CommitteeAPI.create(drawer.data)
       else await CommitteeAPI.update(drawer.data.id, drawer.data)
       setDrawer(null); load()
-    } catch (ex) { setErr(ex.detail || ex.message || tr('Failed to save.')) }
+    } catch (ex) { setErr(getErrorMessage(ex, tr('Failed to save.'))) }
+    finally { busyRef.current = false; setBusy(false) }
   }
 
   async function remove(row) {
     if (await confirmDialog({ title: tr('Delete this member?'), message: tr('This cannot be undone.'), tone: 'danger', confirmLabel: tr('Delete') })) {
       try { await CommitteeAPI.remove(row.id); toast(tr('Member deleted.')); load() }
-      catch (ex) { toast(ex.detail || tr('Failed'), 'error') }
+      catch (ex) { toast(getErrorMessage(ex, tr('Failed')), 'error') }
     }
   }
 
@@ -238,7 +245,7 @@ function MembersTab() {
                   <td className="px-4 py-3.5">
                     {canWrite && (
                       <div className="flex gap-1">
-                        <button onClick={() => { setErr(''); setFieldErrors({}); setDrawer({ mode: 'edit', data: { ...r } }) }} title={tr("Edit")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-800 hover:text-maroon-700 hover:border-maroon-300"><Pencil size={15} /></button>
+                        <button onClick={() => { setErr(''); setFieldErrors({}); setDrawer({ mode: 'edit', data: { ...r }, orig: { ...r } }) }} title={tr("Edit")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-800 hover:text-maroon-700 hover:border-maroon-300"><Pencil size={15} /></button>
                         <button onClick={() => remove(r)} title={tr("Delete")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-800 hover:text-red-600 hover:border-red-300"><Trash2 size={15} /></button>
                       </div>
                     )}
@@ -262,13 +269,13 @@ function MembersTab() {
             <div className="flex-1 px-6 py-5 space-y-4">
               <div>
                 <label className="label"><T>Full Name</T> *</label>
-                <input required className={`input ${fieldErrors.name ? 'border-red-400' : ''}`} placeholder={tr("Full Name")} value={drawer.data.name || ''}
+                <input required maxLength={120} className={`input ${fieldErrors.name ? 'border-red-400' : ''}`} placeholder={tr("Full Name")} value={drawer.data.name || ''}
                   onChange={(e) => { setFieldErrors((p) => ({ ...p, name: null })); setDrawer({ ...drawer, data: { ...drawer.data, name: sanitizeName(e.target.value) } }) }} />
                 {fieldErrors.name && <div className="text-[0.7rem] text-red-500 mt-0.5">{fieldErrors.name}</div>}
               </div>
               <div>
                 <label className="label"><T>Full Name (Telugu)</T></label>
-                <input className="input" placeholder={tr("Full Name (Telugu)")} value={drawer.data.name_te || ''} onChange={(e) => setDrawer({ ...drawer, data: { ...drawer.data, name_te: sanitizeName(e.target.value) } })} />
+                <input className="input" maxLength={160} placeholder={tr("Full Name (Telugu)")} value={drawer.data.name_te || ''} onChange={(e) => setDrawer({ ...drawer, data: { ...drawer.data, name_te: sanitizeName(e.target.value) } })} />
               </div>
               <div>
                 <label className="label"><T>Designation</T></label>
@@ -291,7 +298,7 @@ function MembersTab() {
               </div>
               <div>
                 <label className="label"><T>Email</T></label>
-                <input type="text" inputMode="email" autoComplete="email" className={`input ${fieldErrors.email ? 'border-red-400' : ''}`} placeholder={tr("Enter Email Address")} value={drawer.data.email || ''}
+                <input type="text" inputMode="email" autoComplete="email" maxLength={100} className={`input ${fieldErrors.email ? 'border-red-400' : ''}`} placeholder={tr("Enter Email Address")} value={drawer.data.email || ''}
                   onChange={(e) => { setFieldErrors((p) => ({ ...p, email: null })); setDrawer({ ...drawer, data: { ...drawer.data, email: e.target.value } }) }} />
                 {fieldErrors.email && <div className="text-[0.7rem] text-red-500 mt-0.5">{fieldErrors.email}</div>}
               </div>
@@ -305,9 +312,10 @@ function MembersTab() {
               </div>
             </div>
             {err && <div className="px-6 text-[0.75rem] text-red-600">{err}</div>}
+            {/* Reset · Save (FORM-RULES 2026-12-09); no Cancel — the X / a click outside closes the drawer */}
             <div className="px-6 py-4 border-t border-gray-100 flex justify-end gap-2">
-              <button type="button" onClick={() => setDrawer(null)} className="btn-outline"><T>Cancel</T></button>
-              <button type="submit" className="btn-maroon"><Save size={15} /> <T>Save</T></button>
+              <ResetButton disabled={busy} onReset={() => { setErr(''); setFieldErrors({}); setDrawer({ ...drawer, data: { ...(drawer.orig || empty) } }) }} />
+              <button type="submit" disabled={busy} className="btn-maroon disabled:opacity-60"><Save size={15} /> {busy ? tr('Saving…') : tr('Save')}</button>
             </div>
           </form>
         </div>
@@ -347,7 +355,7 @@ function FestivalPricingTab() {
       })
       setPlans(uniqueItems)
     } catch (ex) {
-      setLoadErr(ex?.detail || LOAD_ERROR)
+      setLoadErr(getErrorMessage(ex, LOAD_ERROR))
       setPlans([])
     } finally {
       setLoading(false)
@@ -368,7 +376,7 @@ function FestivalPricingTab() {
   }
 
   const saveEdit = async () => {
-    if (!editPlan) return
+    if (!editPlan || saving) return
     if (feeError(editFee)) return            // shown under the field
     setSaving(true)
     try {
@@ -377,7 +385,7 @@ function FestivalPricingTab() {
       setEditPlan(null)
       load()
     } catch (ex) {
-      toast(ex?.detail || tr('Failed to update price.'), 'error')
+      toast(getErrorMessage(ex, tr('Failed to update price.')), 'error')
     } finally {
       setSaving(false)
     }
@@ -483,8 +491,8 @@ function FestivalPricingTab() {
               </div>
             </div>
 
+            {/* one main button (FORM-RULES 2026-12-09); the X / a click outside closes it */}
             <div className="flex justify-end gap-2 mt-6">
-              <button onClick={() => setEditPlan(null)} className="btn-outline"><T>Cancel</T></button>
               <button onClick={saveEdit} disabled={saving || !!feeError(editFee)} className="btn-maroon disabled:opacity-60">
                 {saving ? tr('Saving…') : tr('Update Price')}
               </button>

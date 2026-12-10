@@ -1,5 +1,6 @@
 import { useLang, tr, teText } from '../../i18n/LanguageContext.jsx'
 import React from 'react'
+import { getErrorMessage } from '../../api/client.js'
 
 // ── Count-up number that animates once when it scrolls into view ─────────────
 export function CountUp({ value, duration = 1400 }) {
@@ -606,7 +607,7 @@ export function SkeletonCard({ className = '' }) {
 export function ErrorMessage({ error, onRetry, className = '' }) {
   const { t } = useLang()
   if (!error) return null
-  const message = typeof error === 'string' ? error : (error?.detail || error?.message || 'An error occurred')
+  const message = typeof error === 'string' ? error : (getErrorMessage(error, 'An error occurred'))
   return (
     <div className={`bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 flex items-start gap-3 ${className}`} role="alert">
       <span className="text-red-500 mt-0.5">⚠️</span>

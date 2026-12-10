@@ -34,6 +34,15 @@ def _load_payable(db: Session, purpose: str, reference_id: int):
     return None, None
 
 
+def _assert_booking_payable(b) -> None:
+    """Only a live, unpaid booking can be paid for. The sandbox verify auto-succeeds, so without
+    this a cancelled (or already settled) booking could be turned Paid / Confirmed (2026-12-09)."""
+    if b.status == "Cancelled":
+        raise HTTPException(409, "This booking is cancelled — it cannot be paid for.")
+    if b.payment_status != "Pending" or b.status == "Completed":
+        raise HTTPException(409, "This booking is not waiting for payment.")
+
+
 def create_order(db: Session, *, purpose: str, reference_id: int, method: str | None = None,
                  created_by: str | None = None):
     """Create a PaymentOrder (+ provider order) for a payable entity.
@@ -43,6 +52,8 @@ def create_order(db: Session, *, purpose: str, reference_id: int, method: str | 
     entity, amount = _load_payable(db, purpose, reference_id)
     if entity is None:
         raise HTTPException(404, "Payable item not found")
+    if purpose == PURPOSE_SEVA:
+        _assert_booking_payable(entity)
     if amount is None or amount <= 0:
         raise HTTPException(422, "This item has no amount due (committee-decided or free).")
 
@@ -86,6 +97,11 @@ def verify_and_confirm(db: Session, *, po: PaymentOrder, provider_payment_id: st
     """Verify (HMAC for razorpay, auto for sandbox) and finalize the entity. Idempotent."""
     if po.status == "PAID":
         return po
+    if po.purpose == PURPOSE_SEVA:
+        b = db.get(Booking, po.reference_id)
+        if b is None:
+            raise HTTPException(404, "Payable item not found")
+        _assert_booking_payable(b)   # cancelled / paid elsewhere since the order was created
 
     if po.provider == "razorpay":
         try:

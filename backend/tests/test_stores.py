@@ -232,6 +232,11 @@ class Stores(unittest.TestCase):
         loc = r.create_location(r.LocationIn(name="Main Vault", loc_type="Valuables"), self.req, self.db, self.admin)
         self.assertTrue(loc["code"].startswith("LOC-"))
         self.status(409, lambda: r.create_location(r.LocationIn(name="main vault"), self.req, self.db, self.admin))
+        # a name of only spaces is refused (422), and a name is kept trimmed (form rules, 2026-12-09)
+        with self.assertRaises(ValidationError) as cm:
+            r.LocationIn(name="   ")
+        self.assertIn("Enter the location name.", str(cm.exception))
+        self.assertEqual(r.LocationIn(name="  Rack 9 ").name, "Rack 9")
         d = self.donation("Cloth / Vastram", 1, "Nos")
         self.tag("Donation", d.id, [{"location_id": 1}])
         self.assertIn("still kept here", self.status(409, lambda: r.update_location(

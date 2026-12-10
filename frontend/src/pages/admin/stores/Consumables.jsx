@@ -1,4 +1,4 @@
-import React, { Fragment, useCallback, useEffect, useState } from 'react'
+import React, { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { X, MinusCircle, BookOpen, CalendarDays, Ban, Printer, Receipt as ReceiptIcon, Trash2, Pencil, AlertTriangle, RotateCcw, ClipboardCheck, ArrowRightLeft, Clock, ChevronRight, ChevronDown } from 'lucide-react'
 import { PageTitle, Pill, fmtDate, fmtStamp } from '../../../components/admin/ui.jsx'
@@ -13,6 +13,7 @@ import { useTemple } from '../../../lib/SiteContext.jsx'
 import ShortageApprovals from './ShortageApprovals.jsx'
 import ConsumableHistory from './ConsumableHistory.jsx'
 import { guardExport } from '../../../lib/exportGuard.js'
+import ResetButton from '../../../components/common/ResetButton.jsx'
 
 const PURPOSES = ['Nithya Pooja – Deepam', 'Abhishekam', 'Annadanam', 'Prasadam', 'Festival', 'Homam', 'Other']
 const KIND_TONE = { Donation: 'blue', 'Manual entry': 'amber', Use: 'red', Move: 'gray' }
@@ -31,6 +32,9 @@ const changed = () => window.dispatchEvent(new Event('stores:changed'))   // sid
 const EXP_TONE = { Expired: 'red', Soon: 'red', Watch: 'amber', OK: 'green', 'No date': 'gray' }
 const daysText = (b) => (b.days_left == null ? tr('No date') : b.days_left < 0 ? `${tr('Expired')} ${-b.days_left} ${tr('days ago')}`
   : b.days_left === 0 ? tr('Expires today') : `${b.days_left} ${tr('days')}`)
+// Ledger rows that never touched the balance (a count shortage awaiting approval or rejected, a cancelled use):
+// greyed with their status, as on the History tab (2026-12-09)
+const LEDGER_OFF = { Cancelled: 'gray', Rejected: 'gray', 'Pending approval': 'amber' }
 export function ExpiryPill({ b }) {
   return <Pill tone={EXP_TONE[b.status] || 'gray'}>{daysText(b)}</Pill>
 }
@@ -53,6 +57,9 @@ export default function Consumables() {
   // ?tab=history opens History (client picked design 1, 2026-12-08)
   const [tab, setTab] = useState(() => { const t = new URLSearchParams(window.location.search).get('tab'); return ['batches', 'history'].includes(t) ? t : 'balance' })
   const [moveFor, setMoveFor] = useState(null)   // { item, from, to, quantity, note }
+  const [saving, setSaving] = useState(false)    // one click = one Record use / Move (2026-12-09)
+  const busy = useRef(false)                     // …even on a fast double click (state is not set yet)
+  const [formErr, setFormErr] = useState('')
   const { activeLocations } = useStoresMeta()
   // ▸ Quick look (2026-11-27): an item's row opens in place — who gave it (last 5) beside what it was used for
   const [quick, setQuick] = useState({})          // { category id: ledger | 'loading' | 'error' }
@@ -89,8 +96,33 @@ export default function Consumables() {
     if (cid) openLedger(cid).then(() => setLf({ ...NO_LEDGER_FILTER, q: params.get('q') || '' }))
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Every field checked here first (form rules, 2026-12-09); the server refuses the same
+  const whyCantRecordUse = (u) => {
+    const q = Number(u.quantity)
+    const max = u.from ? leftAt(u.item, u.from) : u.item.remaining
+    return !(q > 0) ? tr('Enter a quantity above zero.')
+      : !u.from ? tr('Choose the location it is taken from.')
+      : q > max + 1e-9 ? `${tr('Only')} ${q3(max)} ${tr(u.item.unit || '')} ${tr('left')}.`
+      : !u.used_on ? tr('Enter the date.')
+      : u.used_on > todayISO() ? tr('The date of use cannot be in the future.')
+      : data?.start_date && u.used_on < data.start_date ? `${tr('Donations are counted from')} ${fmtDate(data.start_date)}.`
+      : !u.purpose.trim() ? tr('Say what it was used for.') : ''
+  }
+  const moveWhy = (m) => {
+    const q = Number(m.quantity)
+    const max = m.from ? leftAt(m.item, m.from) : m.item.remaining
+    return !m.from ? tr('Choose the location it is taken from.')
+      : !m.to ? tr('Choose an active location to move it to.')
+      : m.to === m.from ? tr('It is already kept there — choose another location.')
+      : !(q > 0) ? tr('Enter a quantity above zero.')
+      : q > max + 1e-9 ? `${tr('Only')} ${q3(max)} ${tr(m.item.unit || '')} ${tr('left')}.` : ''
+  }
   async function saveUse(e) {
     e.preventDefault()
+    if (busy.current) return
+    const why = whyCantRecordUse(useFor)
+    if (why) { setFormErr(why); return }
+    busy.current = true; setSaving(true); setFormErr('')
     try {
       const r = await StoresAPI.recordUse({
         category_id: useFor.item.category_id, quantity: Number(useFor.quantity), purpose: useFor.purpose.trim(),
@@ -100,30 +132,37 @@ export default function Consumables() {
       })
       toast(`${r.code}: ${tr('recorded')} · ${q3(r.remaining)} ${tr(r.unit || '')} ${tr('left')}`)
       setUseFor(null); setSlip(r.slip); load(); changed()
-    } catch (ex) { toast(errText(ex, 'Could not record the use.'), 'error') }
+    } catch (ex) { setFormErr(errText(ex, 'Could not record the use.')) }
+    finally { busy.current = false; setSaving(false) }
   }
   // Move between locations: the balance stays, the best-before dates go with it
   async function saveMove(e) {
     e.preventDefault()
+    if (busy.current) return
+    const why = moveWhy(moveFor)
+    if (why) { setFormErr(why); return }
+    busy.current = true; setSaving(true); setFormErr('')
     try {
       const r = await StoresAPI.moveConsumable({ category_id: moveFor.item.category_id, quantity: Number(moveFor.quantity),
         from_location_id: moveFor.from === NONE ? null : Number(moveFor.from), to_location_id: Number(moveFor.to),
         note: moveFor.note.trim() || null })
       toast(`${r.code}: ${tr('moved')} · ${whereText(r.locations, moveFor.item.unit)}`)
       setMoveFor(null); load()
-    } catch (ex) { toast(errText(ex, 'Could not move it.'), 'error') }
+    } catch (ex) { setFormErr(errText(ex, 'Could not move it.')) }
+    finally { busy.current = false; setSaving(false) }
   }
   const locKey = (l) => (l.location_id == null ? NONE : String(l.location_id))
   const leftAt = (item, key) => (item.locations || []).find((l) => locKey(l) === key)?.left ?? 0
-  const openUse = (i) => setUseFor({ item: i, quantity: '', purpose: '', issued_to: '', used_on: todayISO(), notes: '',
+  const openUse = (i) => setFormErr('') || setUseFor({ item: i, quantity: '', purpose: '', issued_to: '', used_on: todayISO(), notes: '',
     from: (i.locations || []).length === 1 ? locKey(i.locations[0]) : '' })
-  const openMove = (i) => setMoveFor({ item: i, from: (i.locations || []).length === 1 ? locKey(i.locations[0]) : '', to: '', quantity: '', note: '' })
+  const openMove = (i) => setFormErr('') || setMoveFor({ item: i, from: (i.locations || []).length === 1 ? locKey(i.locations[0]) : '', to: '', quantity: '', note: '' })
   const openSlip = (id) => StoresAPI.useSlip(id).then(setSlip).catch((ex) => toast(errText(ex, 'Could not load the issue slip.'), 'error'))
   async function cancelUse(entry) {
     const res = await promptDialog({ title: `${tr('Cancel use')} ${entry.ref}`, tone: 'danger', confirmLabel: tr('Cancel entry'),
       message: tr('The entry stays in the ledger, marked cancelled, and its quantity goes back into stock.'),
       fields: [{ k: 'reason', label: tr('Reason'), required: true, placeholder: tr('e.g. Entered twice by mistake') }] })
     if (!res) return
+    if (res.reason.trim().length < 5) { toast(tr('Enter the reason (at least 5 characters).'), 'error'); return }
     try { await StoresAPI.cancelUse(entry.id, res.reason.trim()); toast(tr('Cancelled.')); load(); changed(); openLedger(ledger.category_id) }
     catch (ex) { toast(errText(ex, 'Could not cancel the entry.'), 'error') }
   }
@@ -131,9 +170,10 @@ export default function Consumables() {
   async function countItem(i) {
     const res = await promptDialog({ title: `${tr('Count stock')} — ${tr(i.name)}`, confirmLabel: tr('Save count'),
       message: `${tr('In the book')}: ${q3(i.remaining)} ${tr(i.unit || '')}. ${tr('Enter what is actually there.')}`,
-      fields: [{ k: 'counted', label: `${tr('Counted')} (${tr(i.unit || '')})`, type: 'number', required: true },
+      fields: [{ k: 'counted', label: `${tr('Counted')} (${tr(i.unit || '')})`, type: 'number', prefix: '', required: true },
                { k: 'note', label: tr('Note'), placeholder: tr('e.g. Monthly count, Store Room B') }] })
     if (!res) return
+    if (!(Number(res.counted) >= 0) || String(res.counted).trim() === '') { toast(tr('Enter what is actually there.'), 'error'); return }
     try {
       const r = await StoresAPI.countStock(i.category_id, { counted: Number(res.counted), note: (res.note || '').trim() || null })
       toast(r.result === 'Matches' ? tr('The count matches the book.')
@@ -145,16 +185,24 @@ export default function Consumables() {
   async function writeOff(i) {
     const res = await promptDialog({ title: `${tr('Write off expired')} — ${tr(i.name)}`, tone: 'danger', confirmLabel: tr('Write off'),
       message: `${q3(i.expired_left)} ${tr(i.unit || '')} ${tr('is past its expiry date. It is taken out of stock and shown in the ledger as "Expired — written off".')}`,
-      fields: [{ k: 'quantity', label: `${tr('Quantity')} (${tr(i.unit || '')})`, required: true, type: 'number', defaultValue: String(i.expired_left) },
+      fields: [{ k: 'quantity', label: `${tr('Quantity')} (${tr(i.unit || '')})`, required: true, type: 'number', prefix: '', defaultValue: String(i.expired_left) },
         { k: 'reason', label: tr('Reason'), required: true, placeholder: tr('e.g. Expired, smells bad') }] })
     if (!res) return
+    if (!(Number(res.quantity) > 0)) { toast(tr('Enter a quantity above zero.'), 'error'); return }
+    if (Number(res.quantity) > i.expired_left + 1e-9) { toast(`${tr('Only')} ${q3(i.expired_left)} ${tr(i.unit || '')} ${tr('is past its expiry date.')}`, 'error'); return }
+    if (res.reason.trim().length < 5) { toast(tr('Enter the reason (at least 5 characters).'), 'error'); return }
     try { const r = await StoresAPI.writeOffExpired(i.category_id, { quantity: Number(res.quantity), reason: res.reason.trim() }); toast(`${r.code}: ${tr('written off')}`); load(); changed() }
     catch (ex) { toast(errText(ex, 'Could not write it off.'), 'error') }
   }
   async function saveStart(e) {
     e.preventDefault()
+    if (busy.current) return
+    if (!startEdit) { toast(tr('Enter the date.'), 'error'); return }
+    if (startEdit > todayISO()) { toast(tr('The start date cannot be in the future.'), 'error'); return }
+    busy.current = true; setSaving(true)
     try { await StoresAPI.setConsumablesStart(startEdit); toast(tr('Start date saved.')); setStartEdit(null); load() }
     catch (ex) { toast(errText(ex, 'Could not change the start date.'), 'error') }
+    finally { busy.current = false; setSaving(false) }
   }
 
   const items = data?.items || []
@@ -186,8 +234,9 @@ export default function Consumables() {
           {isAdmin && startEdit !== null && (
             <form onSubmit={saveStart} className="flex items-center gap-2">
               <div className="w-[10rem]"><DateField required max={todayISO()} value={startEdit} onChange={(e) => setStartEdit(e.target.value)} className="input !py-1.5" /></div>
-              <button className="btn-maroon !py-1.5 !px-3 text-[0.78rem]"><T>Save</T></button>
-              <button type="button" onClick={() => setStartEdit(null)} className="btn-outline !py-1.5 !px-3 text-[0.78rem]"><T>Cancel</T></button>
+              {/* inline edit with no other way to close it: Cancel stays, left of Save (form rules, 2026-12-09) */}
+              <button type="button" disabled={saving} onClick={() => setStartEdit(null)} className="btn-outline !py-1.5 !px-3 text-[0.78rem] disabled:opacity-40"><T>Cancel</T></button>
+              <button disabled={saving || !startEdit} className="btn-maroon !py-1.5 !px-3 text-[0.78rem] disabled:opacity-60">{saving ? tr('Saving…') : tr('Save')}</button>
             </form>
           )}
         </div>
@@ -243,12 +292,12 @@ export default function Consumables() {
 
       {useFor && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/40" onClick={() => setUseFor(null)} />
+          <div className="absolute inset-0 bg-black/40" onClick={() => !saving && setUseFor(null)} />
           <form onSubmit={saveUse} className="relative bg-white rounded-xl shadow-2xl w-full max-w-md">
             <div className="px-5 py-4 border-b border-gray-100 flex items-start justify-between">
               <div><h3 className="font-serif text-lg font-bold text-maroon-800"><T>Record use</T></h3>
                 <div className="text-[0.75rem] text-gray-500">{tr(useFor.item.name)} · {q3(useFor.item.remaining)} {tr(useFor.item.unit || '')} {tr('left')}</div></div>
-              <button type="button" onClick={() => setUseFor(null)} className="text-gray-400 hover:text-maroon-700" aria-label={tr('Close')}><X size={18} /></button>
+              <button type="button" disabled={saving} onClick={() => setUseFor(null)} className="text-gray-400 hover:text-maroon-700" aria-label={tr('Close')}><X size={18} /></button>
             </div>
             <div className="px-5 py-4 grid grid-cols-2 gap-3">
               <div><label className="label">{tr('Quantity used')} ({tr(useFor.item.unit || '')}) *</label>
@@ -268,9 +317,13 @@ export default function Consumables() {
                 <input className="input" maxLength={500} value={useFor.notes} onChange={(e) => setUseFor({ ...useFor, notes: e.target.value })} /></div>
               {useFor.item.next_expiry && <div className="col-span-2 text-[0.75rem] text-gray-500">{tr('Taken from the batch that expires first')}: {useFor.item.next_expiry.ref} ({fmtDate(useFor.item.next_expiry.expiry_date)})</div>}
             </div>
-            <div className="px-5 py-4 border-t border-gray-100 flex gap-3">
-              <button type="button" onClick={() => setUseFor(null)} className="btn-outline flex-1 justify-center"><T>Cancel</T></button>
-              <button className="btn-maroon flex-1 justify-center"><MinusCircle size={15} className="mr-1" /><T>Record use</T></button>
+            {/* Reset · Record use (form rules, 2026-12-09): six fields, so Reset; no Cancel — the X closes it */}
+            <div className="px-5 py-4 border-t border-gray-100">
+              {formErr && <div className="text-[0.75rem] text-red-600 mb-2">{formErr}</div>}
+              <div className="flex gap-3">
+              <ResetButton onReset={() => { openUse(useFor.item) }} disabled={saving} className="justify-center !px-3 shrink-0" />
+              <button disabled={saving} className="btn-maroon flex-1 justify-center disabled:opacity-60"><MinusCircle size={15} className="mr-1" />{saving ? tr('Saving…') : tr('Record use')}</button>
+              </div>
             </div>
           </form>
         </div>
@@ -278,12 +331,12 @@ export default function Consumables() {
 
       {moveFor && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/40" onClick={() => setMoveFor(null)} />
+          <div className="absolute inset-0 bg-black/40" onClick={() => !saving && setMoveFor(null)} />
           <form onSubmit={saveMove} className="relative bg-white rounded-xl shadow-2xl w-full max-w-md">
             <div className="px-5 py-4 border-b border-gray-100 flex items-start justify-between">
               <div><h3 className="font-serif text-lg font-bold text-maroon-800">{tr('Move')} — {tr(moveFor.item.name)}</h3>
                 <div className="text-[0.75rem] text-gray-500">{whereText(moveFor.item.locations, moveFor.item.unit)}</div></div>
-              <button type="button" onClick={() => setMoveFor(null)} className="text-gray-400 hover:text-maroon-700" aria-label={tr('Close')}><X size={18} /></button>
+              <button type="button" disabled={saving} onClick={() => setMoveFor(null)} className="text-gray-400 hover:text-maroon-700" aria-label={tr('Close')}><X size={18} /></button>
             </div>
             <div className="px-5 py-4 grid grid-cols-2 gap-3">
               <div className="col-span-2"><label className="label"><T>From *</T></label>
@@ -303,9 +356,10 @@ export default function Consumables() {
                 <input className="input" maxLength={300} value={moveFor.note} onChange={(e) => setMoveFor({ ...moveFor, note: e.target.value })} placeholder={tr('e.g. For this week\'s Annadanam')} /></div>
               <div className="col-span-2 text-[0.75rem] text-gray-500">{tr('The balance does not change; best-before dates move with it.')}</div>
             </div>
-            <div className="px-5 py-4 border-t border-gray-100 flex gap-3">
-              <button type="button" onClick={() => setMoveFor(null)} className="btn-outline flex-1 justify-center"><T>Cancel</T></button>
-              <button className="btn-maroon flex-1 justify-center"><ArrowRightLeft size={15} className="mr-1" /><T>Move</T></button>
+            {/* one main button (form rules, 2026-12-09): no Cancel — the X closes it */}
+            <div className="px-5 py-4 border-t border-gray-100">
+              {formErr && <div className="text-[0.75rem] text-red-600 mb-2">{formErr}</div>}
+              <button disabled={saving} className="btn-maroon w-full justify-center disabled:opacity-60"><ArrowRightLeft size={15} className="mr-1" />{saving ? tr('Saving…') : tr('Move')}</button>
             </div>
           </form>
         </div>
@@ -353,9 +407,9 @@ export default function Consumables() {
                 </tr></thead>
                 <tbody className="divide-y divide-gray-100">
                   {ledgerView.rows.map((e, k) => (
-                    <tr key={k} className={e.status === 'Cancelled' ? 'text-gray-400 line-through' : ''}>
+                    <tr key={k} className={e.status === 'Cancelled' ? 'text-gray-400 line-through' : LEDGER_OFF[e.status] ? 'text-gray-400' : ''}>
                       <td className="px-4 py-2.5 whitespace-nowrap">{fmtDate(e.date)}</td>
-                      <td className="px-4 py-2.5"><Pill tone={e.status === 'Waiting' ? 'amber' : SOURCE_TONE[e.source] || KIND_TONE[e.kind] || 'gray'}>{tr(e.status === 'Waiting' ? 'Waiting' : e.kind === 'Use' ? 'Used' : e.kind === 'Move' ? 'Moved' : e.source || (e.kind === 'Manual entry' ? 'Purchased item' : e.kind))}</Pill><div className="font-mono text-[0.7rem] text-gray-500 mt-0.5">{sourceRef(e, e.ref)}</div></td>
+                      <td className="px-4 py-2.5"><Pill tone={e.status === 'Waiting' ? 'amber' : SOURCE_TONE[e.source] || KIND_TONE[e.kind] || 'gray'}>{tr(e.status === 'Waiting' ? 'Waiting' : e.kind === 'Use' ? 'Used' : e.kind === 'Move' ? 'Moved' : e.source || (e.kind === 'Manual entry' ? 'Purchased item' : e.kind))}</Pill>{LEDGER_OFF[e.status] && <span className="ml-1"><Pill tone={LEDGER_OFF[e.status]}>{tr(e.status)}</Pill></span>}<div className="font-mono text-[0.7rem] text-gray-500 mt-0.5">{sourceRef(e, e.ref)}</div></td>
                       <td className="px-4 py-2.5 text-[0.8125rem]">{e.kind === 'Donation' ? personName({ name: e.detail }, lang)
                         : e.kind === 'Move' ? `${q3(e.moved)} ${tr(ledger.unit || '')} · ${placeName(e.from)} → ${placeName(e.to)}`
                         : storeDetail(e.detail)}
@@ -364,7 +418,7 @@ export default function Consumables() {
                         {e.expiry_date && <div className="text-[0.6875rem] text-amber-700">{tr('Expiry date')} {fmtDate(e.expiry_date)}</div>}
                         <div className="text-[0.6875rem] text-gray-400">{staffName(e.by)} · {fmtStamp(e.at)}</div></td>
                       <td className="px-4 py-2.5 text-right tabular-nums text-emerald-700">{e.in != null ? `+${q3(e.in)}` : ''}</td>
-                      <td className="px-4 py-2.5 text-right tabular-nums text-red-600">{e.out != null ? `−${q3(e.out)}` : ''}</td>
+                      <td className={`px-4 py-2.5 text-right tabular-nums ${LEDGER_OFF[e.status] ? '' : 'text-red-600'}`}>{e.out != null ? `−${q3(e.out)}` : ''}</td>
                       <td className="px-4 py-2.5 text-right tabular-nums font-semibold">{q3(e.balance)}</td>
                       <td className="px-2 py-2.5 no-print"><div className="flex gap-1">
                         {e.kind === 'Use' && <button onClick={() => openSlip(e.id)} title={tr('Issue slip')} aria-label={tr('Issue slip')} className="w-7 h-7 grid place-items-center rounded-lg border border-blue-200 text-blue-700 hover:bg-blue-50"><ReceiptIcon size={13} /></button>}
@@ -487,16 +541,24 @@ function Batches({ canEdit }) {
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState('')
   const [edit, setEdit] = useState(null)
+  const [saving, setSaving] = useState(false)
+  const busy = useRef(false)                     // one click saves once
   const load = useCallback(() => {
     setLoading(true); setErr('')
     StoresAPI.batches({ show, days: 30 }).then((d) => setRows(d.items || []))
       .catch((ex) => { setRows([]); setErr(errText(ex, 'Could not load the batches.')) }).finally(() => setLoading(false))
   }, [show])
   useEffect(() => { load() }, [load])
+  // the date can be cleared (blank); one before the batch was received is refused here and on the server
+  const dateWhy = edit && edit.expiry_date && edit.received && edit.expiry_date < String(edit.received).slice(0, 10)
+    ? tr('The best-before date cannot be before the day it was received.') : ''
   async function saveDate(e) {
     e.preventDefault()
+    if (busy.current || dateWhy) return
+    busy.current = true; setSaving(true)
     try { await StoresAPI.setBatchExpiry(edit.kind, edit.id, edit.expiry_date || null); toast(tr('Expiry date saved.')); setEdit(null); load(); changed() }
     catch (ex) { toast(errText(ex, 'Could not save the date.'), 'error') }
+    finally { busy.current = false; setSaving(false) }
   }
   return (
     <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
@@ -527,14 +589,16 @@ function Batches({ canEdit }) {
       {rows.some((b) => b.status === 'Expired') && <div className="px-5 py-2.5 border-t border-gray-100 text-[0.75rem] text-red-700"><AlertTriangle size={13} className="inline mr-1" />{tr('Expired stock: use "Write off expired" on the Balance tab.')}</div>}
       {edit && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/40" onClick={() => setEdit(null)} />
+          <div className="absolute inset-0 bg-black/40" onClick={() => !saving && setEdit(null)} />
           <form onSubmit={saveDate} className="relative bg-white rounded-xl shadow-2xl w-full max-w-sm">
-            <div className="px-5 py-4 border-b border-gray-100"><h3 className="font-serif text-lg font-bold text-maroon-800"><T>Expiry date</T></h3>
+            <div className="px-5 py-4 border-b border-gray-100 relative pr-12">
+              <button type="button" disabled={saving} onClick={() => setEdit(null)} className="absolute right-4 top-4 text-gray-400 hover:text-maroon-700" aria-label={tr('Close')}><X size={18} /></button><h3 className="font-serif text-lg font-bold text-maroon-800"><T>Expiry date</T></h3>
               <div className="text-[0.75rem] text-gray-500">{tr(edit.name)} · {sourceRef(edit, edit.ref)} · {tr('received')} {fmtDate(edit.received)}</div></div>
             <div className="px-5 py-4"><DateField min={edit.received || undefined} value={edit.expiry_date} onChange={(e) => setEdit({ ...edit, expiry_date: e.target.value })} /></div>
-            <div className="px-5 py-4 border-t border-gray-100 flex gap-3">
-              <button type="button" onClick={() => setEdit(null)} className="btn-outline flex-1 justify-center"><T>Cancel</T></button>
-              <button className="btn-maroon flex-1 justify-center"><T>Save</T></button>
+            {/* one main button (form rules, 2026-12-09): no Cancel — the X and a click outside close it */}
+            <div className="px-5 py-4 border-t border-gray-100">
+              {dateWhy && <div className="text-[0.75rem] text-red-600 mb-2">{dateWhy}</div>}
+              <button disabled={saving || !!dateWhy} className="btn-maroon w-full justify-center disabled:opacity-60">{saving ? tr('Saving…') : tr('Save')}</button>
             </div>
           </form>
         </div>)}

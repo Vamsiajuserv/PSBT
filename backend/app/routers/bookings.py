@@ -20,7 +20,7 @@ from ..helpers import assert_utr, booking_code, ticket_no, next_code_seq, assert
 from ..helpers import ist_day, ist_date_of
 from .settings import time_slots, max_advance_days
 from .poojas import plan_slots
-from .refunds import record_refund
+from .refunds import record_refund, refunded_so_far
 from .almanac import assert_pournami, off_tithi_reason
 from . import almanac as _almanac
 from .. import notifications as notif
@@ -246,8 +246,8 @@ def _apply_booking_rules(db: Session, data: dict, plan, *, require_devotee_for_l
     validity and performance quota, and the scheduled poojari when none was
     chosen. Raises HTTPException on any violation."""
     today = ist_today()
-    if "mobile" in data:   # a typed mobile must be a real one (+91 checked on screen; a foreign one is kept)
-        data["mobile"] = clean_mobile(data.get("mobile"), foreign_ok=True)
+    if "mobile" in data:   # a typed mobile must be a valid Indian one; a foreign one only with its +code
+        data["mobile"] = clean_mobile(data.get("mobile"), foreign_needs_code=True)
     # The pooja and plan billed must be real, offered, and belong together — the price comes
     # from the plan, so a plan of another pooja would bill the wrong amount (audit 2026-11-15).
     pj = db.get(Pooja, data["pooja_id"]) if data.get("pooja_id") else None
@@ -692,6 +692,13 @@ def batch_options_for(day: date | None = None, time_slot: str = "", pooja_id: in
 def create_booking(body: BookingCreate, request: Request,
                    db: Session = Depends(get_db), user=Depends(bill)):
     data = body.model_dump()
+    # This endpoint takes no payment, so it only creates an unpaid (Pending) booking. A client could
+    # send status / payment_status "Paid" and get a ticket with no money taken; paid bookings come only
+    # from the counter's billing (mode checked, UTR for UPI) or /payments/verify (2026-12-09).
+    if (data.get("payment_status") or "Pending") != "Pending" or (data.get("status") or "Pending") != "Pending":
+        raise HTTPException(422, "A new booking is created unpaid. Take the payment at the Counter (Cash, or UPI with its UTR).")
+    data["status"] = "Pending"
+    data["payment_status"] = "Pending"
 
     # Validate foreign keys before booking creation
     if data.get("devotee_id"):
@@ -721,9 +728,7 @@ def create_booking(body: BookingCreate, request: Request,
     seq = next_code_seq(db, "booking", db.query(func.max(Booking.id)).scalar() or 0)
     code = booking_code(seq)
     # Receipt/ticket is issued only once payment is confirmed (see /payments/verify).
-    paid = data.get("payment_status") == "Paid"
-    b = Booking(booking_code=code, receipt_no=(f"RCPT{code[2:]}" if paid else None),
-                created_by=user.username, **data)
+    b = Booking(booking_code=code, receipt_no=None, created_by=user.username, **data)
     db.add(b)
     if b.devotee_id:
         d = db.get(Devotee, b.devotee_id)
@@ -735,16 +740,11 @@ def create_booking(body: BookingCreate, request: Request,
                 b.gothram = d.gothram
             if not b.nakshatram:
                 b.nakshatram = d.nakshatram
-    db.flush()
-    if paid and not b.ticket_no:
-        b.ticket_no = ticket_no(b.id)   # auto ticket on immediate payment
     db.commit()
     db.refresh(b)
     log_action(db, username=user.username, action="CREATE", entity="Booking",
                detail=f"{b.seva_name} ₹{b.amount} ({b.status})", ip=client_ip(request))
-    if paid:   # ticket issued at the counter → notify now (else notified on /payments/verify)
-        _booking_notify(db, b, "booking_confirmed", user)
-    return b
+    return b   # notified once paid (/payments/verify)
 
 
 def _same_day_booking(db: Session, devotee_id, mobile, pooja_id, day):
@@ -862,7 +862,9 @@ def lookup_ticket(ticket: str, db: Session = Depends(get_db), user=Depends(read)
     if bill:
         items = [_ticket_view(db, x, user) for x in bill]
         return {"bill": True, "bill_no": bill[0].bill_no, "devotee_name": bill[0].devotee_name,
-                "mobile": bill[0].mobile, "total": sum(i["amount"] for i in items),
+                "mobile": bill[0].mobile,
+                # a cancelled line was taken off the bill — not part of what it now totals
+                "total": sum(i["amount"] for i in items if i["status"] != "Cancelled"),
                 "valid_count": sum(1 for i in items if i["valid"]), "items": items}
     b = (db.query(Booking)
          .filter(or_(_ticket_key(Booking.ticket_no) == code, _ticket_key(Booking.receipt_no) == code,
@@ -871,6 +873,19 @@ def lookup_ticket(ticket: str, db: Session = Depends(get_db), user=Depends(read)
     if not b:
         raise HTTPException(404, "No booking found for this ticket / receipt number.")
     return _ticket_view(db, b, user)
+
+
+def _next_perform_day(db: Session, b: Booking, today: date):
+    """The next day this booking may be performed (its next booked date, or its plan's next tithi
+    day) — shown with Verify Ticket's "not today" verdict — or None."""
+    fixed = _almanac.booked_dates(b)
+    if fixed:
+        nxt = next((d for d in fixed if d > today), None)
+    else:
+        tithi = _almanac.booking_tithi(db, b)
+        days = _almanac.almanac_days(db, today + timedelta(days=1), today + timedelta(days=45), (tithi,)) if tithi else []
+        nxt = days[0].event_date if days else None
+    return nxt if nxt and not (b.valid_until and nxt > b.valid_until) else None
 
 
 def _ticket_view(db: Session, b: Booking, user) -> dict:
@@ -894,6 +909,11 @@ def _ticket_view(db: Session, b: Booking, user) -> dict:
         verdict = f"Not started — valid from {b.scheduled_date:%d %b %Y}"
     elif b.last_performed_on == today:
         vcode, verdict, ok = "done_today", "Already performed today", False
+    elif (off := off_tithi_reason(db, b, today)):
+        # Not a day this pooja is performed (Sai Vratam off Pournami, a Yearly plan off its booked
+        # dates) — the same rule recording a performance uses; it used to say "Valid" (2026-12-09)
+        vcode, verdict, ok = "not_today", off, False
+        vdate = _next_perform_day(db, b, today)
     else:
         vcode, verdict, ok = "valid", "Valid — proceed with the pooja", True
 
@@ -1142,7 +1162,9 @@ def cancel_booking(bid: int, body: dict | None = None, request: Request = None,
         # Validate: refund amount must be between 0 and original amount (inclusive)
         if amt < 0:
             raise HTTPException(422, "Refund amount cannot be negative")
-        amt = min(amt, float(b.amount))   # never refund more than was collected
+        # never refund more than was collected, less anything already paid back for it
+        left = max(float(b.amount) - float(refunded_so_far(db, "Booking", b.id)), 0.0)
+        amt = min(amt, left)
         if amt > 0:
             record_refund(db, entity_type="Booking", entity_id=b.id,
                           entity_code=b.receipt_no or b.booking_code, amount=amt,
@@ -1168,9 +1190,11 @@ def delete_booking(bid: int, request: Request,
         raise HTTPException(409, "A completed pooja cannot be voided")
     if b.status != "Cancelled":
         if b.payment_status == "Paid" and float(b.amount or 0) > 0:
-            record_refund(db, entity_type="Booking", entity_id=b.id,
-                          entity_code=b.receipt_no or b.booking_code, amount=float(b.amount),
-                          mode=b.payment_method, reason="Booking voided", created_by=user.username)
+            left = float(b.amount) - float(refunded_so_far(db, "Booking", b.id))   # less earlier refunds
+            if left > 0:
+                record_refund(db, entity_type="Booking", entity_id=b.id,
+                              entity_code=b.receipt_no or b.booking_code, amount=left,
+                              mode=b.payment_method, reason="Booking voided", created_by=user.username)
         b.status = "Cancelled"
     log_action(db, username=user.username, action="UPDATE", entity="Booking",
                detail=f"Voided {b.booking_code}", ip=client_ip(request))

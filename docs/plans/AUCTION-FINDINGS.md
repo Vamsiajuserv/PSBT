@@ -94,3 +94,46 @@ working (result, payment, re-auction).
   - The calendar stops at +90 days.
 - Layout sweep (1440 en, 1280 large te, 390 en) over Auction is clean.
 - `npm run build` and `check:telugu` pass at 100%.
+
+## Decision log — result approval by the member present (client, 2026-12-10)
+Replaces the 2026-11-13 "approve before the auction" rule.
+1. **Create** (Counter Staff / Administrator): no approval; the base price stands. The date must be today or
+   later (single, lot, re-auction and date edits). One **committee member who will be present** must be picked.
+2. **Recording the result** (Sold: winner + bid · Unsold) sends it for approval to **that member only**
+   (bell alert + Approve / Reject) and the Administrator.
+3. **Who approves:** the chosen member or the Administrator — not the person who recorded the result. When the
+   Administrator approves in the member's place, the audit log and the auction history say "on behalf of {member}".
+4. **Until approved:** no payment, no receipt; Unsold cannot be re-auctioned; a lot moves no stock (sold pieces
+   out / unsold back to store only after approval).
+5. **Rejected:** with a reason → Counter Staff correct the result and send it again (same member).
+6. **Lot auctions:** every item has its own base price (table on the create screen, total at the bottom); each
+   buyer's amount is checked against the base of the pieces they bought.
+7. **Old auctions:** anything waiting for the old before-auction approval counts as approved; with no member
+   assigned, their results are approved by the Administrator.
+8. **Member logins — to decide later:** the picker lists all active committee members; when the chosen member
+   has no linked login only the Administrator can approve (the screen says so).
+
+### Built (2026-12-10)
+- **Backend** (`routers/misc.py`, `routers/auction_lots.py`): no approval before the auction (`approval_status`
+  is Approved for new auctions; `/approve`, `/decline`, `/resubmit` removed). `present_member()` — the committee
+  member present is required and active on lot create and re-auction; dates today or later (lot create,
+  re-auction, Administrator date edits). Recording / correcting a result sets `verification_status` Pending;
+  `/verify` and `/reject` (reason ≥ 5) are allowed only for the login linked to that member or an
+  Administrator ("… by {admin} on behalf of {member}" in audit log + history), never the recorder.
+  `assert_result_approved()` guards payment (single + lot buyer), "did not pay" and re-auction (409). Lot stock
+  moves only on approval (`apply_outcome`); correcting an approved result undoes it and waits again.
+  Lots: `items: [{piece_id, base_price}]` (each > 0), lot base = sum, each buyer ≥ the base of their pieces;
+  a lot re-auction keeps each piece's earlier base unless one new per-piece base is given.
+  `GET /api/auctions/members` for the picker. `AuctionOut` adds `committee_member_id / _name / _name_te`,
+  `member_has_login`.
+- **Migration**: `auctions.committee_member_id`; `settle_old_auction_approvals()` sets old Pending to Approved.
+- **Alerts**: result → the member's login(s) + Administrator; approved / rejected → Counter Staff + Administrator
+  (see STAFF-ALERTS-PLAN "Auctions").
+- **Screens**: Auction from Stock — table of the picked items with a base price per row (+ "same price for every
+  piece"), total at the bottom, member picker. Auction register — "Result Approval" column ("Waiting for approval
+  by {member}" / "… — the Administrator approves"), Approve / Reject only for that member's login and the
+  Administrator, Collect / receipt only after approval; re-auction asks for the member. Daily Closing,
+  dashboard and analytics already count only paid auction money (unchanged).
+- **Tests**: `test_auction_workflow.py`, `test_auction_lots.py`, `test_auction_alerts.py`, `test_auction_rules.py`
+  rewritten to the new rules (+ store bundle / deity-used / placement / issue / open-sale call sites).
+

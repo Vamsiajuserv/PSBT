@@ -153,7 +153,7 @@ class Placement(unittest.TestCase):
         a, b = self.awaiting(d, 2)
         self.status(409, lambda: r.move_item(a, r.MoveIn(location_id=1), self.req, self.db, self.officer))
         self.assertIn("not In Store", self.status(409, lambda: auction_lots.create_lot(
-            self.db, self.counter, 1, [a], Decimal("100"), date.today() + timedelta(days=1), "10:00 AM", None, None)))
+            self.db, self.counter, 1, [a], {a: Decimal("100")}, date.today() + timedelta(days=1), "10:00 AM", None, None)))
         self.db.get(StockItem, a).unsold_count = 1; self.db.commit()     # even a previously-unsold piece
         self.status(409, lambda: open_sale.move_to_open_sale(open_sale.MoveIn(piece_ids=[a], price=50), self.req, self.db,
                                                              login("committee1", "Committee")))

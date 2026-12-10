@@ -11,21 +11,22 @@ closing" against the signed-off figures.
 """
 import json
 from collections import defaultdict
+from collections.abc import Callable
 from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..helpers import ist_today
-from ..models import DonationCategory, ManualStockEntry, StoreLocation, StoresDayClosing
+from ..models import AuditLog, DonationCategory, ManualStockEntry, StockItem, StoreLocation, StoresDayClosing
 from ..security import RequireModule, RequireRole, require_admin, log_action, client_ip, STORES_OFFICER
 from .stock_report import _piece_histories, _quantity_rows
 from .stores import (PLACED, TAGGED_UNPLACED, ACT_ISSUED, ACT_KEPT, ACT_RETURNED, ACT_MISSING, ACT_FOUND, _who, pending_count,
-                     receive_counts, donation_codes, ACT_TAKEN, ACT_PART, ACT_BACK, ACT_INTO)
+                     receive_counts, donation_codes, ACT_TAKEN, ACT_PART, ACT_BACK, ACT_INTO, RENAMED)
 
 BUNDLE_MOVES = (ACT_TAKEN, ACT_PART, ACT_BACK, ACT_INTO)   # pieces between a bundle and its parts: not in / out
 
@@ -53,6 +54,39 @@ def location_after(action: str, detail: str | None) -> str | None:
     return None
 
 
+def location_names(db: Session, items: dict, events: dict) -> Callable[[str | None], str | None]:
+    """Piece histories name locations as they were called then. Returns name → today's name, so a renamed
+    location's older history is grouped under its current name (2026-12-09). Old names come from the
+    rename audit ("<code>: renamed Old → New"), and — for renames made before that was logged — from
+    pieces whose history last names a location that no longer exists while they sit in a known one."""
+    locs = db.query(StoreLocation).all()
+    current = {l.name.lower(): l.name for l in locs if l.name}
+    by_code = {l.code: l.name for l in locs}
+    by_id = {l.id: l.name for l in locs}
+    alias: dict[str, str] = {}
+    for (detail,) in (db.query(AuditLog.detail).filter(AuditLog.entity == "StoreLocation", AuditLog.action == "UPDATE",
+                                                       AuditLog.detail.like(f"%: {RENAMED} %")).order_by(AuditLog.id)):
+        code, _, rest = detail.partition(f": {RENAMED} ")
+        old, arrow, _new = rest.rpartition(" → ")
+        if arrow and code in by_code and old.strip().lower() not in current:
+            alias[old.strip().lower()] = by_code[code]
+    guess: dict[str, set] = defaultdict(set)
+    for iid, item in items.items():
+        last = None
+        for _d, action, detail, *_ in events.get(iid, []):
+            last = location_after(action, detail) or last
+        if last and last.lower() not in current and last.lower() not in alias and item.location_id in by_id:
+            guess[last.lower()].add(by_id[item.location_id])
+    alias.update({k: next(iter(v)) for k, v in guess.items() if len(v) == 1})
+
+    def resolve(name: str | None) -> str | None:
+        if not name:
+            return name
+        key = name.lower()
+        return current.get(key) or alias.get(key) or name
+    return resolve
+
+
 def _blank_loc() -> dict:
     return {"opening": 0, "placed_in": 0, "moved_in": 0, "returned": 0, "back_from_issue": 0,
             "moved_out": 0, "issued_out": 0, "left": 0, "closing": 0}
@@ -63,6 +97,7 @@ def build_day(db: Session, day: date, user=None) -> dict:
     items, events = _piece_histories(db)
     codes = donation_codes(db, items.values())
     current = {l.id: l.name for l in db.query(StoreLocation).all()}
+    named = location_names(db, items, events)          # names in old history → today's names
     kpis = {"received": 0, "placed": 0, "moved": 0, "issued": 0, "returned": 0, "sold": 0, "written_off": 0,
             "missing": 0, "unplaced": 0, "out_on_issue": 0}
     received: dict[str, dict] = {}
@@ -74,13 +109,13 @@ def build_day(db: Session, day: date, user=None) -> dict:
         n = 0                                          # pieces this record holds (a bundle of 8 → 8)
         fallback = current.get(item.location_id)      # for a history that never names its location
         start = None
-        tagged_today = False
+        tagged_today = sold_today = False
         for ev_day, action, detail, _by, _at, k, new in events.get(iid, []):
             if ev_day is None or ev_day > day:
                 break
             if ev_day == day and start is None:
                 start = (state, where, n)
-            new_where = location_after(action, detail) or where or (fallback if new in SHELF else None)
+            new_where = named(location_after(action, detail)) or where or (fallback if new in SHELF else None)
             if ev_day == day and action not in BUNDLE_MOVES:
                 on_before, on_after = state in SHELF, new in SHELF
                 if on_before and on_after and new_where != where:
@@ -106,6 +141,10 @@ def build_day(db: Session, day: date, user=None) -> dict:
                     kpis["moved"] += k
                 if new == "sold" and state != "sold" and action in SOLD_ACTIONS:
                     kpis["sold"] += k
+                    sold_today = True
+                elif state == "sold" and new != "sold" and sold_today:   # result corrected / sale voided today
+                    kpis["sold"] -= k
+                    sold_today = False
                 if new == "out" and state != "out":
                     if action == ACT_KEPT:      # kept by the poojari after use — its own figure (2026-11-15);
                         kpis["kept"] = kpis.get("kept", 0) + k   # only on days that had one, so older
@@ -154,18 +193,24 @@ def build_day(db: Session, day: date, user=None) -> dict:
     kpis["received_at_store"] = len({r["receipt_no"] for r in store_receipts})     # a hundi lists one row per line
     kpis["short_at_store"] = len({r["receipt_no"] for r in store_receipts if r["short"] > 0})
     rcv = receive_counts(db)
-    overdue = (db.query(func.count(IssueLine.id)).join(IssueSlip, IssueSlip.id == IssueLine.slip_id)
-               .filter(IssueLine.returned_at.is_(None), IssueSlip.return_by < ist_today()).scalar() or 0)
+    # Needs attention counts pieces (a bundle part of 5 out on one slip line is 5), like the rest of the
+    # report; "missing" is only pieces not found — a Damaged write-off request is not missing (2026-12-09)
+    pcs = func.coalesce(func.sum(func.coalesce(StockItem.pieces, 1)), 0)
+    out_lines = (db.query(pcs).select_from(IssueLine).join(StockItem, StockItem.id == IssueLine.stock_item_id)
+                 .filter(IssueLine.returned_at.is_(None)))
+    overdue = int(out_lines.join(IssueSlip, IssueSlip.id == IssueLine.slip_id).filter(IssueSlip.return_by < ist_today()).scalar() or 0)
+    missing = int(db.query(pcs).select_from(MissingCase).join(StockItem, StockItem.id == MissingCase.stock_item_id)
+                  .filter(MissingCase.status.in_(("Missing", "Write-off requested")),
+                          or_(MissingCase.kind.is_(None), MissingCase.kind != "Damaged")).scalar() or 0)
     return {
         "date": str(day), "kpis": kpis,
         "received": sorted(received.values(), key=lambda g: (g["source_type"] or "", g["source_ref"] or "")),
         "store_receipts": store_receipts, "locations": rows, "consumables": consumables,
         "consumables_sources": consumables_sources,
         "attention": {"unplaced": kpis["unplaced"], "to_receive": rcv["to_receive"], "shortages": rcv["shortages"],
-                      "out_on_issue": db.query(func.count(IssueLine.id)).filter(IssueLine.returned_at.is_(None)).scalar() or 0,
+                      "out_on_issue": int(out_lines.scalar() or 0),
                       "overdue": overdue,
-                      "missing": db.query(func.count(MissingCase.id))
-                      .filter(MissingCase.status.in_(("Missing", "Write-off requested"))).scalar() or 0,
+                      "missing": missing,
                       "pending_tagging": pending_count(db=db, user=user)["total"],
                       "manual_pending": db.query(func.count(ManualStockEntry.id))
                       .filter(ManualStockEntry.status == "Pending Verification").scalar() or 0},

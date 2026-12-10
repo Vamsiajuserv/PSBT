@@ -76,7 +76,7 @@ class IssueReturn(Base_):
         self.assertIn("Only pieces In Store", self.status(409, lambda: self.issue([1])))        # not twice
         # issued pieces are not on a shelf: no stock check, auction or move
         self.assertEqual([i.id for i in sr._expected(self.db, 1)], [3, 4])
-        self.status(409, lambda: auction_lots.create_lot(self.db, self.counter, 1, [1], Decimal("100"),
+        self.status(409, lambda: auction_lots.create_lot(self.db, self.counter, 1, [1], {1: Decimal("100")},
                                                          date.today() + timedelta(1), "10:00 AM", None, None))
         self.status(409, lambda: r.move_item(1, r.MoveIn(location_id=2), self.req, self.db, self.officer))
         # one comes back damaged to its own shelf; the other stays out
@@ -233,7 +233,7 @@ class WriteOffRequest(Base_):
         self.assertEqual([(x["tag_id"], x["kind"]) for x in open_], [("SLV-00001", "Damaged")])
         # held: not issued, auctioned, checked or asked twice meanwhile
         self.status(409, lambda: self.issue([1]))
-        self.status(409, lambda: auction_lots.create_lot(self.db, self.counter, 1, [1], Decimal("100"),
+        self.status(409, lambda: auction_lots.create_lot(self.db, self.counter, 1, [1], {1: Decimal("100")},
                                                          date.today() + timedelta(1), "10:00 AM", None, None))
         self.assertNotIn(1, [i.id for i in sr._expected(self.db, 1)])
         self.status(409, lambda: self.ask())

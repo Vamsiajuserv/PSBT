@@ -47,8 +47,8 @@ export default function StockReport({ view = 'tagged' }) {
     { key: 'received_donated', label: tr('Received: donated') }, { key: 'received_purchased', label: tr('Received: purchased') }, { key: 'received_other', label: tr('Received: opening & other') },
     { key: 'out', label: tr('Used') }, { key: 'closing', label: tr('Closing') },
   ] : [
+    // tagged rows carry no by-source split (that is consumables only) — no empty columns (2026-12-09)
     { key: 'name', label: tr('Item type') }, { key: 'opening', label: tr('Opening') }, { key: 'received', label: tr('Received') },
-    { key: 'received_donated', label: tr('Received: donated') }, { key: 'received_purchased', label: tr('Received: purchased') }, { key: 'received_other', label: tr('Received: opening & other') },
     { key: 'sold', label: tr('Sold') }, { key: 'sold_open_sale', label: tr('of which Open Sale') }, { key: 'out', label: tr('Used / Written Off') }, { key: 'closing', label: tr('Closing') },
     { key: 'awaiting_placement', label: tr('Awaiting Placement') }, { key: 'in_store', label: tr('In Store') },
     { key: 'issued', label: tr('Issued') }, { key: 'missing', label: tr('Missing') },

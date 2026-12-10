@@ -5,9 +5,10 @@ import {
   CheckCircle2, XCircle, Clock, Download,
 } from 'lucide-react'
 import { toast } from '../../components/common/Dialog.jsx'
+import { TableStates, LOAD_ERROR } from '../../components/common/states.jsx'
 import { useFilterableSortableTable, SortFilterPanel, SortableFilterableTh, filtersToParam } from '../../components/common/SortableTable.jsx'
 import { PageTitle, StatTile, KpiGrid, Pill, Pager, num, fmtDate, FilterPanel } from '../../components/admin/ui.jsx'
-import { PoojaHistoryAPI, PoojasAPI } from '../../api/client.js'
+import { PoojaHistoryAPI, PoojasAPI, getErrorMessage } from '../../api/client.js'
 import { Select, DateField } from '../../components/common/Field.jsx'
 import { T, tr, personName, useLang, stamp, clock12 } from '../../i18n/LanguageContext.jsx'
 import { useFilterParams } from '../../hooks/useUrlState.js'
@@ -59,6 +60,8 @@ export default function PoojaHistory() {
   const exportFilters = () => [['Search', q], ['Pooja', pooja], ['Plan', plan], ['Status', status], ...colFilters(filters, sortColumns)]
   const [showPrintModal, setShowPrintModal] = useState(false)
   const [reloadTrigger, setReloadTrigger] = useState(0)
+  const [loading, setLoading] = useState(true)
+  const [loadErr, setLoadErr] = useState('')
 
   // Handle date change - DEF-006: Clear end date if new start is after current end
   const handleStartChange = (e) => {
@@ -74,10 +77,10 @@ export default function PoojaHistory() {
   const [printData, setPrintData] = useState([])
   const [loadingAll, setLoadingAll] = useState(false)
 
-  // Fetch ALL filtered records for download/print (when date filter is applied)
+  // Fetch ALL filtered records for download/print — always, not just the page on screen (it used to
+  // export only the visible 20 rows when no date was picked). null = the fetch failed: nothing is exported.
   // Sorts by scheduled_date ascending (oldest first: 01-10, 02-10, 03-10...)
   const fetchAllFiltered = async () => {
-    if (!start && !end) return displayRows // No date filter, use current displayed rows
     setLoadingAll(true)
     try {
       const sortDir = 'asc' // Always ascending for print (oldest first)
@@ -92,7 +95,7 @@ export default function PoojaHistory() {
       return items
     } catch (err) {
       toast(tr('Failed to fetch all records'), 'error')
-      return displayRows
+      return null
     } finally {
       setLoadingAll(false)
     }
@@ -101,7 +104,8 @@ export default function PoojaHistory() {
   // Handle print button click - fetch all data first if filter applied
   const handlePrint = async () => {
     if (!displayRows.length) return
-    const data = (start || end) ? await fetchAllFiltered() : displayRows
+    const data = await fetchAllFiltered()
+    if (!data) return
     const heading = await guardExport({ screen: 'Pooja History', format: 'Print', start, end, filters: exportFilters(), count: data.length, available: total, user })
     if (heading == null) return
     setPrintHeading(heading)
@@ -114,9 +118,8 @@ export default function PoojaHistory() {
   const downloadCSV = async () => {
     if (!displayRows.length) return
 
-    // If date filter applied, fetch all records; otherwise use current page
-    const dataToExport = (start || end) ? await fetchAllFiltered() : displayRows
-    if (!dataToExport.length) return
+    const dataToExport = await fetchAllFiltered()
+    if (!dataToExport?.length) return
     const heading = await guardExport({ screen: 'Pooja History', format: 'CSV', start, end, filters: exportFilters(), count: dataToExport.length, available: total, user })
     if (heading == null) return
 
@@ -192,11 +195,17 @@ export default function PoojaHistory() {
   const displayRows = filteredSortedRows
 
   const load = useCallback(async () => {
-    const [d, s] = await Promise.all([
-      PoojaHistoryAPI.list({ q, pooja, plan, status, start, end, page, size: SIZE, sort_by: sorts[0]?.key || 'scheduled_date', sort_dir: sorts[0]?.direction || 'desc', col_filters: filtersToParam(filters) }),
-      PoojaHistoryAPI.stats().catch(() => null),
-    ])
-    setRows(d.items); setTotal(d.total); if (s) setStats(s)
+    // A failed load shows an error with Retry (it used to be swallowed, leaving an empty / stale list)
+    setLoading(true); setLoadErr('')
+    try {
+      const [d, s] = await Promise.all([
+        PoojaHistoryAPI.list({ q, pooja, plan, status, start, end, page, size: SIZE, sort_by: sorts[0]?.key || 'scheduled_date', sort_dir: sorts[0]?.direction || 'desc', col_filters: filtersToParam(filters) }),
+        PoojaHistoryAPI.stats().catch(() => null),
+      ])
+      setRows(Array.isArray(d?.items) ? d.items : []); setTotal(d?.total ?? 0); if (s) setStats(s)
+    } catch (ex) {
+      setLoadErr(getErrorMessage(ex, LOAD_ERROR)); setRows([]); setTotal(0)
+    } finally { setLoading(false) }
   }, [q, pooja, plan, status, start, end, page, sorts, filters])
   // Load on initial mount, page changes, or reload trigger
   useEffect(() => { load() }, [page, reloadTrigger, listTrigger]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -300,7 +309,7 @@ export default function PoojaHistory() {
                   </td>
                 </tr>
               ))}
-              {rows.length === 0 && <tr><td colSpan={9} className="px-4 py-12 text-center text-gray-600"><T>No pooja records found.</T></td></tr>}
+              {rows.length === 0 && <TableStates colSpan={9} loading={loading} error={loadErr} onRetry={load} empty={tr('No pooja records found.')} />}
             </tbody>
           </table>
         </div>

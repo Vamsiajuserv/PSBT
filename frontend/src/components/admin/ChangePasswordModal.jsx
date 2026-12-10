@@ -3,7 +3,7 @@
 // valid new password is set.
 import React, { useState } from 'react'
 import { KeyRound, Eye, EyeOff, Loader2, AlertCircle, CheckCircle2 } from 'lucide-react'
-import { AuthAPI } from '../../api/client.js'
+import { AuthAPI, getErrorMessage } from '../../api/client.js'
 import { useAuth } from '../../auth/AuthContext.jsx'
 import { useLang, T, tr } from '../../i18n/LanguageContext.jsx'
 import { toast } from '../common/Dialog.jsx'
@@ -27,6 +27,10 @@ export default function ChangePasswordModal() {
   const pwdMatch = form.newPwd && form.confirm && form.newPwd === form.confirm
   const pwdMismatch = form.newPwd && form.confirm && form.newPwd !== form.confirm
   const canSubmit = form.current && form.newPwd && pwdValidation.valid && form.confirm && pwdMatch && !saving
+  // A greyed-out button says why, in one line (FORM-RULES 2026-12-09)
+  const blockedWhy = saving ? '' : !form.current ? tr('Enter your current password.')
+    : !form.newPwd ? tr('Enter a new password.') : !pwdValidation.valid ? pwdValidation.error
+    : !form.confirm ? tr('Confirm the new password.') : !pwdMatch ? tr('Passwords do not match') : ''
 
   async function handleSubmit(e) {
     e.preventDefault()
@@ -40,7 +44,7 @@ export default function ChangePasswordModal() {
       completeLogin(res)  // Stores new token and updates user state
       toast(tr('Password changed successfully'), 'success')
     } catch (err) {
-      setError(err.detail || err.message || tr('Failed to change password'))
+      setError(getErrorMessage(err, tr('Failed to change password')))
     } finally {
       setSaving(false)
     }
@@ -167,6 +171,7 @@ export default function ChangePasswordModal() {
 
         {/* Footer with submit button */}
         <div className="px-6 py-4 bg-cream/60 border-t border-gold-100">
+          {blockedWhy && <p className="text-[0.6875rem] text-gray-500 text-center mb-2">{blockedWhy}</p>}
           <button
             type="submit"
             disabled={!canSubmit}

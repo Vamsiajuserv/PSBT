@@ -316,13 +316,18 @@ export default function Donations() {
   // Consumables with "Track expiry" in Donation Master (ghee, oil…): optional best-before date
   const askExpiry = drawer?.donation_type === 'Material' && fundCat?.tracking === 'Quantity' && !!fundCat?.track_expiry
 
-  async function save(e, print) {
+  // Save records the donation and opens its receipt (FORM-RULES 2026-12-09: one main button, print from the receipt)
+  async function save(e) {
     e.preventDefault()
     if (saving) return
     const m = drawer
 
     // Every check runs, so all wrong fields show together (client, 2026-11-26)
     const errs = {}
+    if (!(m.donor_name || '').trim()) errs.donor = tr('Please enter the donor name.')
+    if (isAdmin && m.donated_on && (m.donated_on > todayISO() || (cfg.backdays > 0 && m.donated_on < daysBack(cfg.backdays)))) {
+      errs.date = tr('Administrator: up to {n} days back (Settings › Donations & Payments).').replace('{n}', cfg.backdays)
+    }
     if (!(m.fund || '').trim()) errs.fund = tr('Please select a Donation Category.')
     if (m.donation_type === 'Material') {
       if (Number(m.quantity || 0) <= 0) errs.quantity = tr('Quantity must be greater than zero for material donations.')
@@ -364,7 +369,8 @@ export default function Donations() {
       donation_type: m.donation_type,
       devotee_id: m.devotee_id ? Number(m.devotee_id) : null,
       donor_name: (m.donor_name || '').trim() || 'Anonymous',
-      mobile: (m.mobile || '').trim() || null,
+      // a foreign number goes with its country code (the server needs it to tell it from an Indian one)
+      mobile: (m.mobile || '').trim() ? ((m.country_code || '+91') === '+91' ? m.mobile.trim() : `${m.country_code}${m.mobile.trim()}`) : null,
       confirmed,
       donated_on: isAdmin && m.donated_on ? m.donated_on : undefined,
       fund: m.fund, mode: m.donation_type === 'Material' ? '-' : m.mode,
@@ -381,7 +387,7 @@ export default function Donations() {
     try {
       const created = await DonationsAPI.create(payload)
       setDrawer(null); setDq(''); setDevResults([]); setFormErr(null); load()
-      if (print) setPrintDoc(created)
+      setPrintDoc(created)
       const cat = cats.find((c) => c.name === created.fund)
       // The counter only receives the item; the Stores Officer tags it from Stores › Pending Tagging
       // (client, 2026-11-26) — the tag screen opens here only for the Stores Officer / Administrator
@@ -576,10 +582,10 @@ export default function Donations() {
               ))}
             </div>
             {drawer.donation_type === 'Annadanam' ? (
-              <AnnadanamForm onCancel={() => setDrawer(null)}
+              <AnnadanamForm
                 onSaved={(created) => { setDrawer(null); setAnnadanamKey((k) => k + 1); setAnnadanamDoc(created) }} />
             ) : (
-          <form onSubmit={(e) => save(e, true)} autoComplete="off" className="flex-1 flex flex-col">
+          <form onSubmit={save} autoComplete="off" className="flex-1 flex flex-col">
             <div className="px-6 py-5 space-y-5 flex-1">
               <div>
                 <label className="label"><T>Devotee (optional — leave blank for walk-in)</T></label>
@@ -611,8 +617,8 @@ export default function Donations() {
               </div>
 
               <div className="space-y-4">
-                <div><label className="label"><T>Donor Name *</T></label>
-                  <input autoComplete="off" required className="input" placeholder={tr("Donor Name")} value={personName({ name: drawer.donor_name }, lang)} onChange={(e) => setDrawer({ ...drawer, donor_name: sanitizeName(e.target.value) })} /></div>
+                <div data-err-field="donor"><label className="label"><T>Donor Name *</T></label>
+                  <input autoComplete="off" required maxLength={120} className={`input ${errRing('donor')}`} placeholder={tr("Donor Name")} value={personName({ name: drawer.donor_name }, lang)} onChange={(e) => { setDrawer({ ...drawer, donor_name: sanitizeName(e.target.value) }); clearErr('donor') }} /><ErrText f="donor" /></div>
                 <div data-err-field="mobile"><label className="label"><T>Mobile (Optional)</T></label>
                   <div className="flex">
                     <CountryCodeSelect value={drawer.country_code || '+91'} onChange={(e) => { setDrawer({ ...drawer, country_code: e.target.value, ...(drawer.devotee_id ? { devotee_id: '', donor_name: '' } : {}) }); setMobileError('') }} />
@@ -692,14 +698,14 @@ export default function Donations() {
                     ))}</div>
                   </div>
                   {drawer.mode === 'UPI/QR Code'
-                    ? <div data-err-field="utr"><label className="label"><T>UTR / Transaction ID</T></label><input autoComplete="off" className={`input ${errRing('utr')}`} placeholder={tr("Enter UTR / transaction reference")} value={drawer.txn_ref} onChange={(e) => { setDrawer({ ...drawer, txn_ref: e.target.value }); clearErr('utr') }} /><ErrText f="utr" /></div>
+                    ? <div data-err-field="utr"><label className="label"><T>UTR / Transaction ID</T></label><input autoComplete="off" className={`input ${errRing('utr')}`} placeholder={tr("Enter UTR / transaction reference")} maxLength={40} value={drawer.txn_ref} onChange={(e) => { setDrawer({ ...drawer, txn_ref: e.target.value }); clearErr('utr') }} /><ErrText f="utr" /></div>
                     : <div className="bg-blue-50/70 border border-blue-100 rounded-lg px-3 py-2.5 text-[0.75rem] text-gray-600 flex items-start gap-2"><Info size={15} className="text-blue-500 shrink-0 mt-0.5" />{' '}<T>UTR / Transaction ID is required only for online payments.</T></div>}
                 </>
               )}
 
-              <div><label className="label"><T>Donation Date *</T></label>
+              <div data-err-field="date"><label className="label"><T>Donation Date *</T></label>
                 {isAdmin && cfg.backdays > 0 ? (<>
-                  <DateField value={drawer.donated_on || todayISO()} min={daysBack(cfg.backdays)} max={todayISO()} onChange={(e) => setDrawer({ ...drawer, donated_on: e.target.value })} />
+                  <DateField value={drawer.donated_on || todayISO()} min={daysBack(cfg.backdays)} max={todayISO()} onChange={(e) => { setDrawer({ ...drawer, donated_on: e.target.value }); clearErr('date') }} /><ErrText f="date" />
                   <div className="text-[0.6875rem] text-gray-500 mt-1">{tr('Administrator: up to {n} days back (Settings › Donations & Payments).').replace('{n}', cfg.backdays)}</div>
                 </>) : (
                   <div className="relative"><input autoComplete="off" className="input bg-gray-50 pr-9" value={todayStamp()} readOnly /><Calendar size={15} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400" /></div>)}</div>
@@ -714,7 +720,7 @@ export default function Donations() {
               <div data-err-field="pan"><label className="label">{tr("PAN")} {isMedicalFund(drawer.fund)
                   ? <><span className="text-red-500">*</span><span className="text-[0.6875rem] text-gray-400 font-normal"> <T>(required for 80G)</T></span></>
                   : <span className="text-[0.6875rem] text-gray-400 font-normal"> <T>(Optional)</T></span>}</label>
-                <input autoComplete="off" className={`input uppercase ${errOf('pan') ? errRing('pan') : isMedicalFund(drawer.fund) && !drawer.pan ? 'border-amber-400' : ''}`} placeholder={tr("Enter PAN Card Number")}
+                <input autoComplete="off" maxLength={10} className={`input uppercase ${errOf('pan') ? errRing('pan') : isMedicalFund(drawer.fund) && !drawer.pan ? 'border-amber-400' : ''}`} placeholder={tr("Enter PAN Card Number")}
                   value={drawer.pan} onChange={(e) => { setDrawer({ ...drawer, pan: e.target.value.toUpperCase() }); clearErr('pan') }} />
                 <ErrText f="pan" /></div>
 
@@ -724,11 +730,11 @@ export default function Donations() {
             </div>
             <div className="px-6 py-4 border-t border-gray-100 sticky bottom-0 bg-white">
               {errOf('form') && <div className="text-[0.75rem] text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2 mb-3 text-center">{errOf('form')}</div>}
-              {/* Small buttons with short names on every tab (client, 2026-11-26): Reset · Save · Print (saves, then prints) */}
+              {/* Reset · Save (FORM-RULES 2026-12-09): Save records it and opens the receipt, which has its own
+                  Print button; no Cancel — the drawer's X / a click outside closes it */}
               <div className="flex items-center justify-end gap-3">
                 <ResetButton onReset={resetDrawer} disabled={saving} className="!py-2 !px-4 !text-[0.875rem] !gap-1.5" />
-                <button type="button" disabled={saving} onClick={(e) => save(e, false)} className="btn-outline !py-2 !px-5 !text-[0.875rem] disabled:opacity-50"><T>Save</T></button>
-                <button disabled={saving} title={tr('Save & Print Receipt')} className="btn-maroon !py-2 !px-5 !text-[0.875rem] !gap-1.5 disabled:opacity-60">{saving ? tr('Saving…') : <><Printer size={14} />{tr('Print')}</>}</button>
+                <button type="submit" disabled={saving} className="btn-maroon !py-2 !px-5 !text-[0.875rem] disabled:opacity-60">{saving ? tr('Saving…') : tr('Save')}</button>
               </div>
             </div>
           </form>
@@ -758,6 +764,8 @@ export default function Donations() {
                   ...(printDoc.donation_type === 'Material' && printDoc.quantity ? [{ en: metalOf(printDoc.fund) && isGrams(printDoc.unit) ? 'Weight' : 'Quantity', value: `${num(printDoc.quantity)} ${printDoc.unit || ''}`.trim() }] : [{ en: 'Payment Mode', value: printDoc.mode === 'UPI/QR Code' ? 'Online' : printDoc.mode }]),
                   ...(printDoc.item_desc ? [{ en: 'Item', value: printDoc.item_desc }] : []),
                   ...(printDoc.txn_ref ? [{ en: 'Transaction', value: printDoc.txn_ref, valueTe: printDoc.txn_ref }] : []),
+                  // the donor's PAN (masked by the API, like every PAN it returns) — needed on an 80G receipt
+                  ...(printDoc.pan ? [{ en: 'PAN', value: printDoc.pan, valueTe: printDoc.pan }] : []),
                   { en: 'Tax Exemption', value: printDoc.g80 ? tr('Eligible (80G)') : '—' },
                 ]}
                 footerNote={printDoc.g80 ? tr('Eligible for 80G tax exemption.') : undefined} />

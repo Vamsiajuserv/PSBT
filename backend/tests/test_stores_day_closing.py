@@ -116,6 +116,48 @@ class DayClosing(unittest.TestCase):
         self.assertEqual((ghee["opening"], ghee["used"], ghee["closing"], ghee["low"]), (8, 4, 4, True))
         self.assertEqual(rep["attention"]["unplaced"], 2)
 
+    def test_renamed_location_is_grouped_under_its_new_name(self):
+        """History names locations by their name then; after a rename the day groups it under the new name,
+        never as a second, phantom row (2026-12-09)."""
+        admin = login("admin", "Administrator")
+        r.update_location(1, r.LocationIn(name="Rack Two"), self.req, self.db, admin)      # logged as a rename
+        rep = sd.build_day(self.db, DAY, self.officer)
+        locs = {x["location"]: x for x in rep["locations"]}
+        self.assertNotIn("Rack 2", locs)
+        self.assertEqual({k: locs["Rack Two"][k] for k in ("opening", "placed_in", "moved_out", "left", "closing")},
+                         {"opening": 3, "placed_in": 1, "moved_out": 1, "left": 2, "closing": 1})
+        # a rename made before renames were logged: worked out from where the pieces now sit
+        self.db.query(StoreLocation).filter(StoreLocation.id == 3).update({"name": "Locker A"})
+        self.db.add(StockItem(id=20, tag_id="PAN-00020", category_id=1, item_name="Cloth / Vastram", status="In Store",
+                              source_type="Manual", location_id=3))
+        self.db.add(StockMovement(item_id=20, action="Tagged", detail="From M1 — placed in Locker 1", by="Store1", at=YESTERDAY_AT))
+        self.db.commit()
+        locs = {x["location"]: x for x in sd.build_day(self.db, DAY, self.officer)["locations"]}
+        self.assertNotIn("Locker 1", locs)
+        self.assertEqual((locs["Locker A"]["opening"], locs["Locker A"]["closing"]), (1, 1))
+
+    def test_needs_attention_counts_pieces_and_not_damaged(self):
+        from app.models import IssueLine, IssueSlip, MissingCase
+        self.db.add_all([
+            StockItem(id=30, tag_id="PAN-00030/1", category_id=1, item_name="Cloth / Vastram", status=r.ISSUED,
+                      source_type="Manual", location_id=1, pieces=5, tagged_pieces=5, bundle_id=7),
+            StockItem(id=31, tag_id="PAN-00031", category_id=1, item_name="Cloth / Vastram", status=r.ISSUED,
+                      source_type="Manual", location_id=1),
+            StockItem(id=32, tag_id="PAN-00032", category_id=1, item_name="Cloth / Vastram", status=r.MISSING,
+                      source_type="Manual", location_id=1),
+            StockItem(id=33, tag_id="PAN-00033", category_id=1, item_name="Cloth / Vastram", status=r.WRITEOFF_REQ,
+                      source_type="Manual", location_id=1),
+            IssueSlip(id=1, code="ISS-0001", issued_to="Poojari", purpose="Pooja", return_by=date(2026, 10, 18)),
+        ])
+        self.db.flush()
+        self.db.add_all([IssueLine(slip_id=1, stock_item_id=30, tag_id="PAN-00030/1"),
+                         IssueLine(slip_id=1, stock_item_id=31, tag_id="PAN-00031"),
+                         MissingCase(stock_item_id=32, tag_id="PAN-00032", status="Missing", kind="Missing"),
+                         MissingCase(stock_item_id=33, tag_id="PAN-00033", status="Write-off requested", kind="Damaged")])
+        self.db.commit()
+        att = sd.build_day(self.db, DAY, self.officer)["attention"]
+        self.assertEqual((att["out_on_issue"], att["overdue"], att["missing"]), (6, 6, 1))   # 5 + 1 pieces; damaged is not missing
+
     def test_matches_stock_report_closing(self):
         rep = sd.build_day(self.db, DAY, self.officer)
         on_shelf = sum(x["closing"] for x in rep["locations"])            # incl. "Not placed"

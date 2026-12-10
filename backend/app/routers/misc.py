@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from ..database import get_db
 from ..models import HundiCollection, HundiCollectionItem, Auction, Annadanam, CommitteeMember, StoreLocation, StoreReceipt
-from ..schemas import (AuctionApproveIn, AuctionResubmitIn, HundiCreate, HundiOut, HundiRejectIn, HundiResubmitIn, HundiDepositIn, HundiStoreIn,
+from ..schemas import (HundiCreate, HundiOut, HundiRejectIn, HundiResubmitIn, HundiDepositIn, HundiStoreIn,
                        AuctionCreate, AuctionOut, AuctionResultIn, AuctionEditIn, AuctionReauctionIn,
                        AuctionRejectIn, AuctionPaymentIn,
                        AnnadanamCreate, AnnadanamOut, DonationVoidIn)
@@ -163,6 +163,17 @@ def _calc_cash_valuables(items: list) -> tuple[Decimal, Decimal]:
             # Unknown type defaults to cash
             cash_total += value
     return cash_total, valuables_total
+
+
+def _has_valuables(items: list) -> bool:
+    """Gold / silver / other valuables were counted — by ₹ estimate OR by quantity / weight. Gold and
+    silver by weight usually carry no ₹ estimate (blank = ₹0), yet they must still go to custody."""
+    for item in items:
+        get = (lambda k: item.get(k)) if isinstance(item, dict) else (lambda k: getattr(item, k, None))
+        if get("item_type") in VALUABLES_TYPES and (Decimal(str(get("value") or 0)) > 0
+                                                    or Decimal(str(get("quantity") or 0)) > 0):
+            return True
+    return False
 
 
 @hundi_router.get("/stats")
@@ -364,7 +375,10 @@ def create_hundi(body: HundiCreate, request: Request,
         data["counted_amount"] = sum((Decimal(str(li.get("value") or 0)) for li in item_lines), Decimal("0"))
     if data.get("counted_amount") is None:
         raise HTTPException(422, "Provide the counted amount or an item-wise breakdown.")
-    assert_positive(data.get("counted_amount"), "Counted amount")
+    if not item_lines:
+        # With an item-wise breakdown every line was checked above (a gold / silver-only count by
+        # weight may total ₹0); a bare amount must be above zero.
+        assert_positive(data.get("counted_amount"), "Counted amount")
     assert_txn_date_open(db, data.get("collected_on"), label="collection date")
     # Counting happens after the hundi is opened and cannot be finished in the future.
     # The form sends local (IST) time; a few minutes' slack covers a counter PC clock
@@ -372,7 +386,7 @@ def create_hundi(body: HundiCreate, request: Request,
     data["counting_completed_on"] = _check_counted_at(data.get("counting_completed_on"), data.get("collected_on"))
     # Determine if there are valuables in this collection
     cash_total, valuables_total = _calc_cash_valuables(item_lines)
-    has_valuables = valuables_total > 0
+    has_valuables = _has_valuables(item_lines)
     has_cash = cash_total > 0
     seq = next_code_seq(db, "hundi", db.query(func.max(HundiCollection.id)).scalar() or 0)
     h = HundiCollection(code=f"HUN-{year}-{str(seq).zfill(5)}", created_by=user.username,
@@ -514,7 +528,7 @@ def resubmit_hundi(hid: int, body: HundiResubmitIn, request: Request, db: Sessio
     h.counted_amount = sum((Decimal(str(li.get("value") or 0)) for li in lines), Decimal("0"))
     cash_total, valuables_total = _calc_cash_valuables(lines)
     h.deposit_status = "Pending Deposit" if cash_total > 0 else "N/A"
-    h.valuables_status = "Pending Custody" if valuables_total > 0 else None
+    h.valuables_status = "Pending Custody" if _has_valuables(lines) else None
     h.verification_status = h.status = "Pending Verification"
     h.verified_by = h.verified_on = None
     h.approvals = "[]"
@@ -756,11 +770,11 @@ def auction_stats(db: Session = Depends(get_db), user=Depends(a_read)):
         "total": db.query(func.count(Auction.id)).filter(Auction.status != "Void").scalar() or 0,
         "scheduled": c("Scheduled"), "in_progress": c("In Progress"), "completed": c("Completed"),
         "unsold": c("Unsold"),
-        # Committee approval before the auction
-        "pending_approval": db.query(func.count(Auction.id)).filter(
-            Auction.status != "Void", Auction.approval_status == "Pending").scalar() or 0,
-        "approval_rejected": db.query(func.count(Auction.id)).filter(
-            Auction.status != "Void", Auction.approval_status == "Rejected").scalar() or 0,
+        # Results waiting for the committee member present (2026-12-10) — a Committee login counts
+        # only the results assigned to its member
+        "result_pending": _awaiting(db.query(func.count(Auction.id)), user).scalar() or 0,
+        "result_rejected": db.query(func.count(Auction.id)).filter(
+            Auction.status.in_(RESULT_STATES), Auction.verification_status == "Rejected").scalar() or 0,
         # Verification stats
         "pending_verification": vc("Pending"),
         "verified": vc("Verified"),
@@ -806,7 +820,9 @@ def list_auctions(q: str = "", status: str = "",
                              | Auction.pieces.any(AuctionPiece.tag_id.ilike(like)))   # a piece ID finds its lot
     if status:
         query = query.filter(Auction.status == status)
-    if verification:
+    if verification == "Pending":          # results waiting for approval (a Committee login: its own)
+        query = _awaiting(query, user)
+    elif verification:
         query = query.filter(Auction.verification_status == verification)
     if payment:
         query = query.filter(Auction.payment_status == payment)
@@ -832,18 +848,52 @@ def list_auctions(q: str = "", status: str = "",
         query = query.order_by(Auction.auction_date.desc().nullslast(), Auction.id.desc())
 
     rows = query.offset((page - 1) * size).limit(size).all()
+    _note_logins(db, rows)
     return {"total": total, "page": page, "size": size,
             "items": [AuctionOut.model_validate(r).model_dump() for r in rows]}
 
 
-# Auction workflow (client 2026-11-13):
-#   Create (Counter Staff / Administrator) → ONE Committee member approves it before it is held,
-#   and may change the base price (or rejects it with a reason → corrected & resubmitted)
-#   → Record result (Sold / Unsold) — final, no second approval; it can be corrected until payment
-#   → Sold: payment collected (record locked) · Unsold: re-auctioned as a new auction (approved again).
-# The old "committee approves the result" step (verify / reject) is kept only for results recorded
-# before this rule; new results are marked Verified when recorded. Only the Administrator edits
-# details (with a reason).
+def _awaiting(query, user):
+    """Results (Sold / Unsold) waiting for approval; for a Committee login only those assigned to
+    its member (2026-12-10)."""
+    query = query.filter(Auction.status.in_(RESULT_STATES), Auction.verification_status == "Pending")
+    if getattr(user, "role", None) == "Committee":
+        query = query.filter(Auction.committee_member_id == (getattr(user, "committee_member_id", None) or 0))
+    return query
+
+
+def _note_logins(db: Session, rows) -> None:
+    """One query for "does the chosen member have a login" over a whole list."""
+    from ..models import User
+    ids = {r.committee_member_id for r in rows if r.committee_member_id}
+    linked = {m for (m,) in db.query(User.committee_member_id).filter(
+        User.committee_member_id.in_(ids), User.is_active.is_(True))} if ids else set()
+    for r in rows:
+        r.__dict__["_member_login"] = r.committee_member_id in linked
+
+
+@auction_router.get("/members")
+def auction_members(db: Session = Depends(get_db), user=Depends(a_read)):
+    """Active committee members for the "member present" picker, and whether each has a login
+    (no login: only the Administrator can approve the result)."""
+    from ..models import User
+    linked = {m for (m,) in db.query(User.committee_member_id).filter(
+        User.committee_member_id.isnot(None), User.is_active.is_(True))}
+    rows = db.query(CommitteeMember).filter(CommitteeMember.active.is_(True)).order_by(CommitteeMember.name).all()
+    return {"items": [{"id": m.id, "code": m.code, "name": m.name, "name_te": m.name_te,
+                       "designation": m.designation, "has_login": m.id in linked} for m in rows]}
+
+
+# Auction workflow (client 2026-12-10, docs/plans/AUCTION-FINDINGS.md last section):
+#   Create (Counter Staff / Administrator) — no approval before the auction; the date is today or later
+#   and the committee member who will be present is picked
+#   → Record result (Sold / Unsold) → waits for THAT member's approval (or the Administrator's, "on behalf
+#     of" the member) — never the person who recorded it. Rejected (with a reason) → Counter Staff correct
+#     it and it waits again. It can be corrected until payment (it then waits for approval again).
+#   → Approved: Sold → payment collected (record locked) · Unsold → re-auctioned. Until then: no payment,
+#     no receipt, no re-auction, and a lot moves no stock.
+# Old auctions: anything waiting for the 2026-11-13 before-auction approval was migrated to Approved;
+# a result with no member is approved by the Administrator. Only the Administrator edits details (with a reason).
 RESULT_STATES = ("Completed", "Unsold")
 
 
@@ -881,38 +931,48 @@ def _inr(v) -> str:
     return f"₹{Decimal(str(v or 0)):,.0f}"
 
 
-def _assert_approved(au: Auction) -> None:
-    """Bids and results are recorded only for an auction the Committee approved."""
-    if au.approval_status == "Pending":
-        raise HTTPException(409, "This auction is waiting for committee approval — record bids or the result once it is approved.")
-    if au.approval_status == "Rejected":
-        raise HTTPException(409, "The committee rejected this auction — correct it and resubmit it for approval.")
+def present_member(db: Session, member_id: int | None) -> CommitteeMember:
+    """The committee member who will be present at the auction: required, and in use (2026-12-10)."""
+    if not member_id:
+        raise HTTPException(422, "Choose the committee member who will be present at the auction.")
+    m = db.get(CommitteeMember, member_id)
+    if not m:
+        raise HTTPException(422, "Choose the committee member from the Committee Member Master.")
+    if not m.active:
+        raise HTTPException(422, "This committee member is not active — choose another member.")
+    return m
 
 
-def _finalise_result(au: Auction, user) -> None:
-    """A result recorded for an approved auction is final (no second committee approval)."""
-    au.verification_status = "Verified"
-    au.verified_by = au.approved_by or (getattr(user, "name", None) or user.username)
-    au.verified_at = datetime.now(timezone.utc)
+def _member_name(au: Auction) -> str:
+    return au.committee_member.name if au.committee_member else "the Administrator"
+
+
+def assert_result_approved(au: Auction) -> None:
+    """Payment, the receipt, "did not pay" and a re-auction wait until the member present (or the
+    Administrator) approves the result (2026-12-10)."""
+    if au.verification_status == "Verified":
+        return
+    if au.verification_status == "Rejected":
+        raise HTTPException(409, "The result was rejected — correct it and send it for approval again.")
+    if au.committee_member:
+        raise HTTPException(409, f"The result is waiting for approval by {au.committee_member.name}.")
+    raise HTTPException(409, "The result is waiting for the Administrator's approval.")
+
+
+def _send_for_approval(au: Auction, user) -> None:
+    """A recorded (or corrected) result waits for the member present (2026-12-10)."""
+    au.verification_status, au.verified_by, au.verified_at = "Pending", None, None
     au.rejection_reason = None
     au.result_by = user.username
 
 
-def _set_base(au: Auction, new_base: Decimal) -> None:
-    """Change the base price before the auction (lot: `new_base` is per piece)."""
-    if au.from_stock:
-        for p in au.pieces:
-            p.base_price = new_base
-        au.base_amount = new_base * len(au.pieces)
-    else:
-        au.base_amount = new_base
-    if Decimal(str(au.current_amount or 0)) < Decimal(str(au.base_amount)):
-        au.current_amount = au.base_amount
-
-
-def _base_of(au: Auction) -> Decimal:
-    """The base price as the screen asks for it: per piece for a lot."""
-    return Decimal(str(au.pieces[0].base_price)) if au.from_stock and au.pieces else Decimal(str(au.base_amount or 0))
+def _finalise_result(au: Auction, user) -> None:
+    """The Administrator's own change of a result (winner did not pay) is final at once."""
+    au.verification_status = "Verified"
+    au.verified_by = getattr(user, "name", None) or user.username
+    au.verified_at = datetime.now(timezone.utc)
+    au.rejection_reason = None
+    au.result_by = user.username
 
 
 @auction_router.post("", response_model=AuctionOut, status_code=201)
@@ -922,38 +982,17 @@ def create_auction(body: AuctionCreate, request: Request,
     # (a single piece is a lot of one) — its piece then follows the sale. Older free-text auctions
     # keep working (result, payment, re-auction).
     raise HTTPException(422, "New auctions are made from Stock — use \"Auction from Stock\" and pick the piece(s).")
-    year = date.today().year
-    seq = next_code_seq(db, "auction", db.query(func.max(Auction.id)).scalar() or 0)
-    data = body.model_dump()
-    assert_positive(data.get("base_amount"), "Base amount")
-    # Results are recorded afterwards (Record Result), so they go to the committee.
-    if data.get("status") not in ("Scheduled", "In Progress"):
-        raise HTTPException(422, "A new auction starts as Scheduled — record its result once it is held.")
-    if data.get("current_amount") is None:
-        data["current_amount"] = data.get("base_amount") or 0
-    # A bid can never be below the base (reserve) price.
-    if Decimal(str(data["current_amount"])) < Decimal(str(data["base_amount"])):
-        raise HTTPException(422, "The highest/winning bid cannot be below the base amount.")
-    assert_txn_date_open(db, data.get("auction_date"), allow_future=True, label="auction date")
-    au = Auction(code=f"AUC-{year}-{str(seq).zfill(4)}", created_by=user.username, approval_status="Pending", **data)
-    _au_log(au, user, "Created", f"Base {_inr(au.base_amount)} — sent for committee approval")
-    db.add(au); db.commit(); db.refresh(au)
-    log_action(db, username=user.username, action="CREATE", entity="Auction",
-               detail=au.item, ip=client_ip(request))
-    staff_alerts.auction_alert(db, au, "approve", actor=user)      # the Committee
-    return au
 
 
 @auction_router.put("/{aid}", response_model=AuctionOut)
 def record_result(aid: int, body: AuctionResultIn, request: Request,
                   db: Session = Depends(get_db), user=Depends(a_write)):
-    """Record the auction's result — bids so far (In Progress), Sold or Unsold — for an auction
-    the Committee approved. The result is final (no second approval) and can be recorded again
-    (corrected) until payment is collected or the item is re-auctioned."""
+    """Record the auction's result — bids so far (In Progress), Sold or Unsold. A Sold / Unsold
+    result waits for the committee member present (or the Administrator) to approve it; it can be
+    corrected until payment (it then waits again) or the item is re-auctioned."""
     au = _get_auction(db, aid)
     if au.from_stock:
         raise HTTPException(409, "This is a lot auction from stock — record the result per buyer.")
-    _assert_approved(au)
     if au.reauctioned_to:
         raise HTTPException(409, f"This item is already re-auctioned as {au.reauctioned_to} — the result cannot change.")
     corrected = au.status in RESULT_STATES
@@ -990,27 +1029,32 @@ def record_result(aid: int, body: AuctionResultIn, request: Request,
             summary = f"Bids so far: {_inr(au.current_amount)}"
     au.status = body.status
     if body.status in RESULT_STATES:
-        _finalise_result(au, user)
+        _send_for_approval(au, user)
+        summary += f" — waiting for approval by {_member_name(au)}"
     else:
         au.verification_status, au.verified_by, au.verified_at = "Pending", None, None
     _au_log(au, user, ("Result corrected" if corrected else "Result recorded") if body.status in RESULT_STATES
             else "Bid recorded", summary)
     db.commit(); db.refresh(au)
     log_action(db, username=user.username, action="UPDATE", entity="Auction",
-               detail=f"{au.code} {summary}", ip=client_ip(request))
+               detail=f"{au.code} {summary}"[:250], ip=client_ip(request))
+    if body.status in RESULT_STATES:
+        staff_alerts.auction_alert(db, au, "result", actor=user, changed=corrected)   # the member + Administrator
     return au
 
 
 @auction_router.put("/{aid}/edit", response_model=AuctionOut)
 def edit_auction(aid: int, body: AuctionEditIn, request: Request,
                  db: Session = Depends(get_db), user=Depends(require_admin)):
-    """Administrator corrects an auction's details any time before payment, with a
-    mandatory reason. Changing the base price of an approved auction that is not yet held
-    sends it back to the Committee for approval."""
+    """Administrator corrects an auction's details any time before payment, with a mandatory
+    reason. No approval before the auction (2026-12-10): a new base price stands; a new date is
+    today or later."""
     au = _get_auction(db, aid)
     fields = ("item", "description", "base_amount", "auction_date", "start_time", "notes",
               "winner", "current_amount", "bids")
     data = body.model_dump(exclude_unset=True)
+    if "item" in data and data["item"] is not None and not data["item"].strip():
+        raise HTTPException(422, "Enter the auction item.")   # FORM-RULES 2026-12-09: as on the screen
     changes = []
     for f in fields:
         if f not in data or data[f] is None:
@@ -1024,10 +1068,11 @@ def edit_auction(aid: int, body: AuctionEditIn, request: Request,
     if not changes:
         raise HTTPException(422, "Nothing was changed.")
     if au.from_stock and any(f in ("winner", "current_amount", "bids", "base_amount") for f, _, _ in changes):
-        raise HTTPException(422, "A lot auction's buyers, amounts and base price are corrected through Record Result "
-                                 "(the committee rejects the result first).")
+        raise HTTPException(422, "A lot auction's buyers, amounts and base price are corrected through Record Result.")
     if any(f in ("winner", "current_amount") for f, _, _ in changes) and au.status not in RESULT_STATES:
         raise HTTPException(422, "Record the result first — the winner and amount are set by Record Result.")
+    if any(f == "auction_date" for f, _, _ in changes):
+        check_auction_date(db, data["auction_date"], user)          # today or later (2026-12-10)
     for f, _, new in changes:
         setattr(au, f, new)
     if "base_amount" in data and data["base_amount"] is not None:
@@ -1038,17 +1083,10 @@ def edit_auction(aid: int, body: AuctionEditIn, request: Request,
               "start_time": "Time", "notes": "Notes", "winner": "Winner", "current_amount": "Amount", "bids": "Bids"}
     fmt = lambda f, v: _inr(v) if f in ("base_amount", "current_amount") else (v if v not in (None, "") else "—")
     detail = "; ".join(f"{labels[f]}: {fmt(f, o)} → {fmt(f, n)}" for f, o, n in changes) + f" — Reason: {body.reason}"
-    reapprove = (any(f == "base_amount" for f, _, _ in changes) and au.approval_status == "Approved"
-                 and au.status not in RESULT_STATES)
-    if reapprove:
-        au.approval_status, au.approved_by, au.approved_at = "Pending", None, None
-        detail += " (sent back for committee approval)"
     _au_log(au, user, "Edited by admin", detail)
     db.commit(); db.refresh(au)
     log_action(db, username=user.username, action="UPDATE", entity="Auction",
                detail=f"Edited {au.code}: {detail[:200]}", ip=client_ip(request))
-    if reapprove:
-        staff_alerts.auction_alert(db, au, "approve", actor=user, changed=True)
     return au
 
 
@@ -1064,111 +1102,44 @@ def delete_auction(aid: int, request: Request,
     log_action(db, username=user.username, action="UPDATE", entity="Auction",
                detail=f"Voided {au.item}", ip=client_ip(request))
     db.commit()
+    if au.verification_status == "Pending":
+        staff_alerts.settle_auction_result(db, au)       # nothing left for the member to approve
 
 
-# ── Committee approval before the auction ──
-@auction_router.post("/{aid}/approve", response_model=AuctionOut)
-def approve_auction(aid: int, body: AuctionApproveIn, request: Request,
-                    db: Session = Depends(get_db), user=Depends(RequireRole("Committee"))):
-    """One Committee member (or an Administrator) approves an auction before it is held. They may
-    set a new base price (lot: per piece); the screen then shows the approved price and what was
-    asked for. Counter Staff and the Administrator are alerted."""
-    au = _get_auction(db, aid)
-    if au.approval_status != "Pending":
-        raise HTTPException(409, f"This auction is already {au.approval_status.lower()}.")
-    if user.username == au.created_by:
-        raise HTTPException(403, "The person who created the auction cannot approve it — another committee member must.")
-    old = _base_of(au)
-    detail = f"Base {_inr(old)}" + (" each" if au.from_stock else "")
-    changed = body.base_amount is not None and Decimal(str(body.base_amount)) != old
-    if changed:
-        if au.status in RESULT_STATES:
-            raise HTTPException(409, "The result is already recorded — the base price cannot change now.")
-        au.requested_base = au.base_amount
-        _set_base(au, Decimal(str(body.base_amount)))
-        detail = f"Base changed {_inr(old)} → {_inr(body.base_amount)}" + (" each" if au.from_stock else "")
-    note = (body.note or "").strip() or None
-    au.approval_status = "Approved"
-    au.approved_by = user.name or user.username
-    au.approved_at = datetime.now(timezone.utc)
-    au.approval_note = note
-    _au_log(au, user, "Approved by committee", detail + (f" — {note}" if note else ""))
-    db.commit(); db.refresh(au)
-    log_action(db, username=user.username, action="UPDATE", entity="Auction",
-               detail=f"Approved {au.code}: {detail}", ip=client_ip(request))
-    staff_alerts.auction_alert(db, au, "approved", actor=user, old_base=old if changed else None)
-    return au
-
-
-@auction_router.post("/{aid}/decline", response_model=AuctionOut)
-def decline_auction(aid: int, body: AuctionRejectIn, request: Request,
-                    db: Session = Depends(get_db), user=Depends(RequireRole("Committee"))):
-    """The Committee rejects an auction before it is held (reason mandatory). It can be
-    corrected and resubmitted, or voided by the Administrator."""
-    au = _get_auction(db, aid)
-    if au.approval_status != "Pending":
-        raise HTTPException(409, f"This auction is already {au.approval_status.lower()}.")
-    if user.username == au.created_by:
-        raise HTTPException(403, "The person who created the auction cannot reject it — another committee member must.")
-    reason = body.reason.strip()
-    au.approval_status = "Rejected"
-    au.approved_by = user.name or user.username
-    au.approved_at = datetime.now(timezone.utc)
-    au.approval_note = reason
-    _au_log(au, user, "Rejected by committee", reason)
-    db.commit(); db.refresh(au)
-    log_action(db, username=user.username, action="UPDATE", entity="Auction",
-               detail=f"Committee rejected {au.code}: {reason[:80]}", ip=client_ip(request))
-    staff_alerts.auction_alert(db, au, "rejected", actor=user, reason=reason)
-    return au
-
-
-@auction_router.post("/{aid}/resubmit", response_model=AuctionOut)
-def resubmit_auction(aid: int, body: AuctionResubmitIn, request: Request,
-                     db: Session = Depends(get_db), user=Depends(a_create)):
-    """Correct a rejected auction (base price, date, time) and send it back to the Committee."""
-    au = _get_auction(db, aid)
-    if au.approval_status != "Rejected":
-        raise HTTPException(409, "Only an auction the committee rejected can be resubmitted.")
-    changes = []
-    if body.base_amount is not None and Decimal(str(body.base_amount)) != _base_of(au):
-        changes.append(f"Base {_inr(_base_of(au))} → {_inr(body.base_amount)}")
-        _set_base(au, Decimal(str(body.base_amount)))
-    if body.auction_date is not None and body.auction_date != au.auction_date:
-        check_auction_date(db, body.auction_date, user)
-        changes.append(f"Date {au.auction_date} → {body.auction_date}")
-        au.auction_date = body.auction_date
-    if body.start_time is not None and body.start_time.strip() != (au.start_time or ""):
-        changes.append(f"Time {au.start_time or '—'} → {body.start_time.strip()}")
-        au.start_time = body.start_time.strip()
-    au.approval_status, au.approved_by, au.approved_at = "Pending", None, None
-    au.requested_base = None
-    detail = "; ".join(changes + [body.note])
-    _au_log(au, user, "Resubmitted for approval", detail)
-    db.commit(); db.refresh(au)
-    log_action(db, username=user.username, action="UPDATE", entity="Auction",
-               detail=f"Resubmitted {au.code}: {detail[:200]}", ip=client_ip(request))
-    staff_alerts.auction_alert(db, au, "approve", actor=user, changed=True)
-    return au
-
-
-def _pending_result(db: Session, aid: int, user) -> Auction:
+# ── Result approval by the committee member present (2026-12-10) ──
+def _pending_result(db: Session, aid: int, user) -> tuple[Auction, str | None]:
+    """The result waiting for approval, and — when an Administrator acts in the member's place —
+    the member's name ("on behalf of"). Only the member's own login or an Administrator; never
+    the person who recorded the result."""
     au = _get_auction(db, aid)
     if au.status not in RESULT_STATES:
-        raise HTTPException(409, "Record the auction result (Sold or Unsold) before the committee decides.")
+        raise HTTPException(409, "Record the auction result (Sold or Unsold) before it is approved.")
     if au.verification_status != "Pending":
         raise HTTPException(409, f"This result is already {au.verification_status.lower()}.")
-    if user.username in (au.created_by, au.result_by):
-        raise HTTPException(403, "The person who created the auction or recorded its result cannot approve or reject it.")
-    return au
+    if au.result_by and user.username == au.result_by:
+        raise HTTPException(403, "The person who recorded the result cannot approve or reject it.")
+    mine = bool(au.committee_member_id) and getattr(user, "committee_member_id", None) == au.committee_member_id
+    if mine and user.role not in ADMIN_ROLES:
+        return au, None
+    if user.role in ADMIN_ROLES:
+        return au, (au.committee_member.name if au.committee_member and not mine else None)
+    if au.committee_member:
+        raise HTTPException(403, f"Only {au.committee_member.name} (the committee member present) or the "
+                                 "Administrator can approve or reject this result.")
+    raise HTTPException(403, "No committee member was chosen for this auction — the Administrator approves its result.")
+
+
+def _by(user, on_behalf: str | None) -> str:
+    who = getattr(user, "name", None) or user.username
+    return f"{who} on behalf of {on_behalf}" if on_behalf else who
 
 
 @auction_router.post("/{aid}/verify", response_model=AuctionOut)
 def verify_auction(aid: int, request: Request,
                    db: Session = Depends(get_db), user=Depends(RequireRole("Committee"))):
-    """Committee approves a Sold or Unsold result — only results recorded before the
-    approve-before-the-auction rule are still Pending (new results are final when recorded)."""
-    au = _pending_result(db, aid, user)
+    """The committee member present (or an Administrator, on their behalf) approves a Sold or
+    Unsold result. A lot now moves its stock: sold pieces out, unsold pieces back to the store."""
+    au, on_behalf = _pending_result(db, aid, user)
     if au.from_stock:
         from .auction_lots import apply_outcome
         outcome = apply_outcome(db, au, user)
@@ -1177,50 +1148,55 @@ def verify_auction(aid: int, request: Request,
             _check_sold(au)
         outcome = f"Sold to {au.winner} for {_inr(au.current_amount)}" if au.status == "Completed" else "Unsold"
     au.verification_status = "Verified"
-    au.verified_by = user.name or user.username
+    au.verified_by = _by(user, on_behalf)
     au.verified_at = datetime.now(timezone.utc)
     au.rejection_reason = None
-    _au_log(au, user, "Approved", outcome)
+    _au_log(au, user, "Result approved", f"{outcome} — by {_by(user, on_behalf)}")
     db.commit(); db.refresh(au)
     log_action(db, username=user.username, action="UPDATE", entity="Auction",
-               detail=f"Verified {au.code}: {outcome}", ip=client_ip(request))
+               detail=f"Approved the result of {au.code} by {_by(user, on_behalf)}: {outcome}"[:250],
+               ip=client_ip(request))
+    staff_alerts.auction_alert(db, au, "result_approved", actor=user)    # Counter Staff + Administrator
     return au
 
 
 @auction_router.post("/{aid}/reject", response_model=AuctionOut)
 def reject_auction(aid: int, body: AuctionRejectIn, request: Request,
                    db: Session = Depends(get_db), user=Depends(RequireRole("Committee"))):
-    """Committee rejects a Sold or Unsold result (e.g. wrong winner or amount). The result
-    can then be recorded again and comes back for approval.
-
-    API-007: Uses typed AuctionRejectIn schema for input validation.
-    """
-    au = _pending_result(db, aid, user)
+    """The committee member present (or an Administrator, on their behalf) rejects a result with a
+    reason (5+ characters). Counter Staff correct it and it waits for the same member again."""
+    au, on_behalf = _pending_result(db, aid, user)
     reason = body.reason.strip()
     au.verification_status = "Rejected"
     au.rejection_reason = reason
-    au.verified_by = user.name or user.username
+    au.verified_by = _by(user, on_behalf)
     au.verified_at = datetime.now(timezone.utc)
-    _au_log(au, user, "Rejected", reason)
+    _au_log(au, user, "Result rejected", f"{reason} — by {_by(user, on_behalf)}")
     db.commit(); db.refresh(au)
     log_action(db, username=user.username, action="UPDATE", entity="Auction",
-               detail=f"Rejected {au.code}: {reason[:80]}", ip=client_ip(request))
+               detail=f"Rejected the result of {au.code} by {_by(user, on_behalf)}: {reason[:80]}", ip=client_ip(request))
+    staff_alerts.auction_alert(db, au, "result_rejected", actor=user, reason=reason)   # Counter Staff + Administrator
     return au
 
 
 @auction_router.post("/{aid}/payment", response_model=AuctionOut)
 def collect_auction_payment(aid: int, body: AuctionPaymentIn, request: Request,
                             db: Session = Depends(get_db), user=Depends(a_pay)):
-    """Record payment collection from the auction winner. Only a sold auction with a final
-    result can be paid; once paid the auction is locked.
+    """Record payment collection from the auction winner. Only a sold auction whose result is
+    approved can be paid; once paid the auction is locked.
 
     API-008: Uses typed AuctionPaymentIn schema for input validation.
     """
+    # Lock the row so a double-clicked / repeated request cannot record the payment twice
+    # (_get_auction then refuses an already-paid auction with 409).
+    db.query(Auction).filter(Auction.id == aid).with_for_update().first()
     au = _get_auction(db, aid)
     if au.from_stock:
         raise HTTPException(409, "This is a lot auction — collect payment from each buyer separately.")
-    if au.status != "Completed" or au.verification_status != "Verified":
-        raise HTTPException(409, "Payment can only be collected for a sold auction with a final result.")
+    if au.status != "Completed":
+        raise HTTPException(409, "Payment can only be collected for a sold auction.")
+    assert_result_approved(au)
+    assert_txn_date_open(db, ist_today(), label="payment date")   # money is collected today
     # Validation is handled by AuctionPaymentIn schema
     # Generate receipt number
     year = ist_today().year
@@ -1250,6 +1226,7 @@ def winner_did_not_pay(aid: int, body: DonationVoidIn, request: Request,
         raise HTTPException(409, "This is a lot auction — mark the buyer who did not pay.")
     if au.status != "Completed":
         raise HTTPException(409, "Only a sold auction can be marked as not paid.")
+    assert_result_approved(au)
     detail = f"{au.winner} ({au.winner_mobile or '—'}) did not pay {_inr(au.current_amount)} — {body.reason}"
     au.notes = f"{(au.notes + ' | ') if au.notes else ''}Not paid: {detail}"
     au.status, au.winner, au.winner_mobile, au.devotee_id, au.current_amount = "Unsold", None, None, None, 0
@@ -1264,13 +1241,16 @@ def winner_did_not_pay(aid: int, body: DonationVoidIn, request: Request,
 @auction_router.post("/{aid}/reauction", response_model=AuctionOut, status_code=201)
 def reauction(aid: int, body: AuctionReauctionIn, request: Request,
               db: Session = Depends(get_db), user=Depends(a_create)):
-    """Schedule a new auction for an Unsold item. The original stays as history, linked both
-    ways; the new auction goes to the Committee for approval like any other."""
+    """Schedule a new auction for an Unsold item whose result is approved. The original stays as
+    history, linked both ways; the new one names the committee member who will be present and is
+    usable at once (no approval before the auction, 2026-12-10)."""
     orig = _get_auction(db, aid)
-    if orig.status != "Unsold" or orig.verification_status != "Verified":
-        raise HTTPException(409, "Only an Unsold auction can be re-auctioned (an old result must be approved first).")
+    if orig.status != "Unsold":
+        raise HTTPException(409, "Only an Unsold auction can be re-auctioned.")
+    assert_result_approved(orig)
     if orig.reauctioned_to:
         raise HTTPException(409, f"This item is already re-auctioned as {orig.reauctioned_to}.")
+    member = present_member(db, body.committee_member_id)
     if orig.from_stock:
         from .auction_lots import create_lot
         from ..models import StockItem
@@ -1281,44 +1261,48 @@ def reauction(aid: int, body: AuctionReauctionIn, request: Request,
         # A bundle's unsold pieces went back into the bundle (2026-11-27): auction as many again from it
         from .stores import MERGED
         again: dict[int, int] = {}
+        each: dict[int, Decimal] = {}                                # a piece's earlier base, per piece
+        for p in orig.pieces:
+            each[p.stock_item_id] = Decimal(str(p.base_price)) / (p.pieces or 1)
         for part in db.query(StockItem).filter(StockItem.id.in_([p.stock_item_id for p in orig.pieces]),
                                                StockItem.status == MERGED, StockItem.last_auction_code == orig.code).all():
             root = db.get(StockItem, part.bundle_id)
             if root and root.status == "In Store" and (root.pieces or 0) > 0:
                 again[root.id] = min((root.pieces or 0), again.get(root.id, 0) + (part.tagged_pieces or 1))
+                each.setdefault(root.id, each.get(part.id, Decimal("0")))
         piece_ids += [rid for rid in again if rid not in piece_ids]
         if not piece_ids:
             raise HTTPException(409, "None of this lot's pieces are still in store to re-auction.")
-        per_piece = body.base_amount if body.base_amount is not None else orig.pieces[0].base_price
-        if orig.pieces and orig.pieces[0].pieces and orig.pieces[0].pieces > 1 and body.base_amount is None:
-            per_piece = Decimal(str(orig.pieces[0].base_price)) / orig.pieces[0].pieces   # a bundle line's base is for all its pieces
-        new = create_lot(db, user, orig.stock_category_id, piece_ids, per_piece, body.auction_date, body.start_time,
+        # Each piece keeps its earlier base (per piece) unless one new base per piece is given
+        per_piece = {pid: (Decimal(str(body.base_amount)) if body.base_amount is not None else each.get(pid, Decimal("0")))
+                     for pid in piece_ids}
+        new = create_lot(db, user, orig.stock_category_id, piece_ids, None, body.auction_date, body.start_time,
                          orig.description, body.notes or f"Re-auction of {orig.code}", reauction_of=orig.code,
-                         pieces=again)
+                         pieces=again, member=member, per_piece=per_piece)
         orig.reauctioned_to = new.code
-        _au_log(orig, user, "Re-auctioned", f"as {new.code} on {body.auction_date} — base {_inr(per_piece)} each")
+        _au_log(orig, user, "Re-auctioned", f"as {new.code} on {body.auction_date} — base {_inr(new.base_amount)}; "
+                                            f"member present: {member.name}")
         db.commit(); db.refresh(new)
         log_action(db, username=user.username, action="CREATE", entity="Auction",
                    detail=f"{new.code} re-auction of {orig.code}", ip=client_ip(request))
-        staff_alerts.auction_alert(db, new, "approve", actor=user)
         return new
     check_auction_date(db, body.auction_date, user)
     base = body.base_amount if body.base_amount is not None else orig.base_amount
     assert_positive(base, "Base amount")
     seq = next_code_seq(db, "auction", db.query(func.max(Auction.id)).scalar() or 0)
-    new = Auction(code=f"AUC-{date.today().year}-{str(seq).zfill(4)}", item=orig.item,
+    new = Auction(code=f"AUC-{ist_today().year}-{str(seq).zfill(4)}", item=orig.item,
                   description=orig.description, base_amount=base, current_amount=base, bids=0,
                   status="Scheduled", auction_date=body.auction_date, start_time=body.start_time,
                   notes=body.notes or f"Re-auction of {orig.code}", reauction_of=orig.code,
-                  created_by=user.username, approval_status="Pending")
-    _au_log(new, user, "Created", f"Re-auction of {orig.code} (unsold at {_inr(orig.base_amount)}) — base {_inr(base)}")
+                  created_by=user.username, approval_status="Approved", committee_member_id=member.id)
+    _au_log(new, user, "Created", f"Re-auction of {orig.code} (unsold at {_inr(orig.base_amount)}) — base {_inr(base)}; "
+                                  f"member present: {member.name}")
     db.add(new); db.flush()
     orig.reauctioned_to = new.code
     _au_log(orig, user, "Re-auctioned", f"as {new.code} on {body.auction_date} — base {_inr(base)}")
     db.commit(); db.refresh(new)
     log_action(db, username=user.username, action="CREATE", entity="Auction",
                detail=f"{new.code} re-auction of {orig.code}", ip=client_ip(request))
-    staff_alerts.auction_alert(db, new, "approve", actor=user)
     return new
 
 
@@ -1423,7 +1407,7 @@ def create_annadanam(body: AnnadanamCreate, request: Request,
         days = donation_backdate_days(db)
         if (ist_today() - day).days > days:
             raise HTTPException(422, f"A donation can be dated at most {days} days back (Settings › Donations & Payments).")
-    assert_txn_date_open(db, data.get("paid_at"), label="payment date")
+    assert_txn_date_open(db, day, label="payment date")   # no date sent = today, which may be closed too
     data["paid_at"] = data.get("paid_at") or ist_now().replace(microsecond=0)   # always when it was paid (IST)
     # A walk-in donor's mobile links (or registers) the devotee — one devotee per phone
     data["mobile"] = clean_mobile(data.get("mobile"), foreign_ok=True) if "mobile" in data else None
@@ -1467,7 +1451,7 @@ def void_annadanam(aid: int, body: DonationVoidIn, request: Request,
     # paid_at is IST clock time; created_at is UTC (2026-11-15)
     for day in {a.paid_at.date() if a.paid_at else None, ist_date_of(a.created_at)} - {None}:
         if day_is_closed(db, day):
-            raise HTTPException(409, f"{day:%d %b %Y} is closed in Daily Closing — record a refund today instead of voiding.")
+            raise HTTPException(409, f"{day:%d %b %Y} is closed in Daily Closing — reopen that day in Daily Closing to void this receipt.")
     a.voided, a.void_reason = True, body.reason
     log_action(db, username=user.username, action="UPDATE", entity="Annadanam",
                detail=f"Voided {a.code} — Reason: {body.reason}", ip=client_ip(request))

@@ -143,7 +143,9 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
         pw_changed = user.password_changed_at
         if pw_changed.tzinfo is None:
             pw_changed = pw_changed.replace(tzinfo=timezone.utc)
-        if iat < pw_changed:
+        # iat is whole seconds; compare at that precision so a token issued in the
+        # same second as the change is not rejected.
+        if iat < pw_changed.replace(microsecond=0):
             raise HTTPException(status.HTTP_401_UNAUTHORIZED,
                                 "Session expired due to password change. Please login again.")
     # the role decides whether devotee mobiles in the answer are masked (app/privacy.py)

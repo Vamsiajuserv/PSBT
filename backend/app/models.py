@@ -436,14 +436,18 @@ class Auction(Base):
     verified_by = Column(String(120), nullable=True)           # committee member who verified
     verified_at = Column(DateTime, nullable=True)
     rejection_reason = Column(Text, nullable=True)
-    # Committee approval BEFORE the auction is held (client 2026-11-13). One Committee member (or an
-    # Administrator) approves it, and may change the base price; the result needs no second approval.
-    # Auctions created before this rule default to Approved.
-    approval_status = Column(String(20), default="Pending", server_default="Approved", nullable=False)  # Pending | Approved | Rejected
+    # Committee approval BEFORE the auction (client 2026-11-13) — replaced on 2026-12-10: no approval
+    # before the auction any more (new auctions are Approved at once; old Pending ones were migrated to
+    # Approved). The columns stay for history.
+    approval_status = Column(String(20), default="Approved", server_default="Approved", nullable=False)  # Pending | Approved | Rejected
     approved_by = Column(String(120), nullable=True)
     approved_at = Column(DateTime, nullable=True)
     approval_note = Column(Text, nullable=True)                # committee note, or the rejection reason
     requested_base = Column(Numeric(12, 2), nullable=True)     # base asked for, when the committee changed it
+    # The committee member present at the auction (2026-12-10): the result (Sold / Unsold) waits for
+    # their approval (verification_status Pending → Verified / Rejected) — or the Administrator's. Old rows: NULL.
+    committee_member_id = Column(Integer, ForeignKey("committee_members.id"), nullable=True)
+    committee_member = relationship("CommitteeMember", lazy="joined")
     # Payment collection fields
     payment_status = Column(String(20), default="Pending", nullable=False)  # Pending | Paid
     payment_mode = Column(String(30), nullable=True)           # Cash | UPI/QR Code
@@ -464,6 +468,29 @@ class Auction(Base):
                          order_by="AuctionSale.id")
     created_by = Column(String(60), nullable=True)
     created_at = Column(DateTime, server_default=func.now())
+
+    @property
+    def committee_member_name(self):
+        return self.committee_member.name if self.committee_member else None
+
+    @property
+    def committee_member_name_te(self):
+        return self.committee_member.name_te if self.committee_member else None
+
+    @property
+    def member_has_login(self) -> bool:
+        """The chosen member has an active login (else only the Administrator approves the result)."""
+        cached = self.__dict__.get("_member_login")
+        if cached is not None:
+            return cached
+        if not self.committee_member_id:
+            return False
+        from sqlalchemy.orm import object_session
+        sess = object_session(self)
+        ok = bool(sess and sess.query(User.id).filter(User.committee_member_id == self.committee_member_id,
+                                                       User.is_active.is_(True)).first())
+        self.__dict__["_member_login"] = ok
+        return ok
 
 
 # ── Annadanam ────────────────────────────────────────────────────────────────

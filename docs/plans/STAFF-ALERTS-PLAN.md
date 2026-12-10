@@ -64,26 +64,31 @@ Links (2026-12-08): every Hundi / Auction / Other Sales alert opens its list wit
 (`?verification=Pending%20Verification`, `?approval=Pending`, `?verification=Pending`), the others
 searched to the record (`?q=<code>`). Built by `list_link()` in `staff_alerts.py`.
 
-## Auctions (client decision 2026-11-13), category "Auction"
-**Workflow change:** the Committee now approves the auction **before** it is held (one member is
-enough; the creator can't approve their own). When approving they may change the base price. The
-screen then shows the approved base, with the price the counter asked for struck through. The
-result (Sold / Unsold) needs **no second approval**: it is final when recorded and can be corrected
-until payment. Lot auctions move stock at once. Results recorded before this change that still
-wait for approval keep the old Approve / Reject result buttons. Old auctions count as Approved
-(`migrate.py` default).
+## Auctions (client decision 2026-12-10, replaces 2026-11-13), category "Auction"
+**Workflow change:** no approval before the auction. Creating (single re-auction or lot from stock) needs a
+date today or later and the **committee member who will be present**. The **result** (Sold / Unsold) waits
+for that member's approval — or the Administrator's, recorded "on behalf of {member}" in the audit log and
+the auction history; never the person who recorded it. Until approved: no payment, no receipt, no
+re-auction, and a lot moves no stock. Rejected (reason ≥ 5 characters) → Counter Staff correct it and it
+waits for the same member again. Lot auctions: each item has its own base price (lot base = the sum).
+Old auctions still waiting for the before-auction approval were set to Approved (`migrate.settle_old_auction_approvals`);
+a result with no member is approved by the Administrator. See `docs/plans/AUCTION-FINDINGS.md` (last section).
 
-New fields on `auctions`: `approval_status` (Pending / Approved / Rejected), `approved_by`, `approved_at`,
-`approval_note`, `requested_base`. Endpoints: `POST /api/auctions/{id}/approve` (`base_amount?`, `note?`),
-`/decline` (reason), `/resubmit` (base / date / time + note).
+New field: `auctions.committee_member_id` (FK committee_members). The result state reuses
+`verification_status` (Pending → Verified / Rejected). Endpoints: `POST /api/auctions/{id}/verify`,
+`/reject` (reason), `GET /api/auctions/members` (picker: active members + `has_login`). The 2026-11-13
+`/approve`, `/decline`, `/resubmit` endpoints were removed (the columns stay for history).
 
 | Step | Who |
 |---|---|
-| Created / re-auction / resubmitted / base changed by Admin edit | Committee ("waiting for approval") |
-| Approved (maybe with a new base) | Counter Staff + Administrator; the Committee alert is marked read for every member |
-| Rejected | Counter Staff + Administrator, with the reason |
-| Result recorded | No alert (no approval needed) |
-Code: `auction_alert()` in `staff_alerts.py`; tests in `tests/test_auction_alerts.py`,
+| Created / re-auction | No alert |
+| Result recorded or corrected (`stage: result`) | The login(s) linked to the chosen member ("waiting for your approval") + Administrator; member with no login → Administrator only. Other committee members get nothing |
+| Result approved (`result_approved`) | Counter Staff + Administrator; the "waiting" alert is marked read for the member and the Administrators |
+| Result rejected (`result_rejected`) | Counter Staff + Administrator, with the reason; the "waiting" alert is settled |
+The "Waiting Approval" tile / `?verification=Pending` list shows results waiting for approval — a Committee
+login sees only those assigned to its member. Alerts saved before 2026-12-10 (stages approve / approved /
+rejected) keep their text on screen.
+Code: `auction_alert()` / `settle_auction_result()` in `staff_alerts.py`; tests in `tests/test_auction_alerts.py`,
 `test_auction_workflow.py`, `test_auction_lots.py`.
 
 ## Adding an event later

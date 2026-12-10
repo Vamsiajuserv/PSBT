@@ -82,6 +82,14 @@ class LocationIn(BaseModel):
     custodian: str | None = Field(default=None, max_length=120)
     active: bool = True
 
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v):
+        v = (v or "").strip()          # a name of only spaces is refused (form rules, 2026-12-09)
+        if not v:
+            raise ValueError("Enter the location name.")
+        return v
+
 
 class TagRow(BaseModel):
     category_id: int | None = None          # required for hundi pieces; donation/manual use the source's category
@@ -541,6 +549,9 @@ def create_location(body: LocationIn, request: Request, db: Session = Depends(ge
     return _loc_dict(loc, {})
 
 
+RENAMED = "renamed"            # audit detail of a location rename: "<code>: renamed <old> → <new>"
+
+
 @router.put("/locations/{lid}")
 def update_location(lid: int, body: LocationIn, request: Request, db: Session = Depends(get_db),
                     user=Depends(manage_locations)):
@@ -578,9 +589,13 @@ def update_location(lid: int, body: LocationIn, request: Request, db: Session = 
         # hundi custody names its location by name — keep the link when the location is renamed
         db.query(HundiCollection).filter(func.lower(HundiCollection.store_location) == (loc.name or "").lower()) \
           .update({HundiCollection.store_location: name}, synchronize_session=False)
+    old = loc.name
     loc.name, loc.loc_type, loc.custodian, loc.active = name, body.loc_type, body.custodian, body.active
     db.commit(); db.refresh(loc)
-    log_action(db, username=user.username, action="UPDATE", entity="StoreLocation", detail=loc.name, ip=client_ip(request))
+    # a rename is logged as "LOC-0001: renamed Old → New" — piece histories name locations by name, and
+    # Stores Day Closing reads this to group a renamed location's older history under its new name (2026-12-09)
+    log_action(db, username=user.username, action="UPDATE", entity="StoreLocation",
+               detail=f"{loc.code}: {RENAMED} {old} → {name}" if old != name else loc.name, ip=client_ip(request))
     return _loc_dict(loc, {lid: in_store})
 
 
@@ -1138,8 +1153,16 @@ def summary(category_id: int | None = None, db: Session = Depends(get_db), user=
         ManualStockEntry.status == "Pending Verification").scalar() or 0
     deity = _register_filters(db.query(func.coalesce(func.sum(StockItem.pieces), 0)).filter(
         StockItem.deity_used.is_(True), StockItem.status == "In Store"), **{**flt, "deity_used": None})
+    # "Register balances" (2026-12-09): a real check, not a sum against its own parts — every piece ever
+    # tagged (a record's tagged_pieces, set once at tagging; parts are not new pieces) must still be
+    # held by some record in a known status. Over the whole register (an item type at most): the
+    # list filters would split a bundle from its parts.
+    tagged_q = db.query(func.coalesce(func.sum(StockItem.tagged_pieces), 0)).filter(StockItem.bundle_id.is_(None))
+    held_q = db.query(func.coalesce(func.sum(StockItem.pieces), 0)).filter(StockItem.status.in_(STATUSES + (MERGED,)))
+    if category_id:
+        tagged_q, held_q = tagged_q.filter(StockItem.category_id == category_id), held_q.filter(StockItem.category_id == category_id)
     return {"received": received, "by_status": by,
-            "balanced": received == sum(by[s]["count"] for s in STATUSES),
+            "balanced": int(tagged_q.scalar() or 0) == int(held_q.scalar() or 0),
             "pending_manual": pending_manual, "deity_used_in_store": deity.scalar() or 0}
 
 
@@ -1657,9 +1680,9 @@ def create_manual(body: ManualIn, request: Request, db: Session = Depends(get_db
     if not bought:
         body.shop_name = body.bill_no = body.bill_date = body.bill_amount = None
     with_bill = bought and bool(body.bill_no)
+    if bought and body.bill_date and body.bill_date > ist_today():      # with a bill no. or without (2026-12-09)
+        raise HTTPException(422, "The bill date cannot be in the future.")
     if with_bill:
-        if body.bill_date and body.bill_date > ist_today():
-            raise HTTPException(422, "The bill date cannot be in the future.")
         dup = (db.query(ManualStockEntry).filter(ManualStockEntry.source == BOUGHT_SOURCE,
                                                  ManualStockEntry.category_id == cat.id,
                                                  func.lower(ManualStockEntry.bill_no) == body.bill_no.lower(),

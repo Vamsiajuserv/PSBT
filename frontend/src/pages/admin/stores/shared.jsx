@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { useAuth } from '../../../auth/AuthContext.jsx'
 import { visibleTabs } from '../../../lib/storesMenu.js'
@@ -239,15 +239,18 @@ export function TagItemsDrawer({ source, onClose, onDone }) {
   const [rows, setRows] = useState([])
   const [bulk, setBulk] = useState({ description: '', details: '', est_value: '', location_id: '' })
   const [saving, setSaving] = useState(false)
+  const busy = useRef(false)                    // one click saves once
+  const [err, setErr] = useState('')
   const [stickers, setStickers] = useState(null)
   const [loadErr, setLoadErr] = useState('')
   // Bundle tags (client, 2026-11-27): one ID for a group of pieces (8 panchas = PAN-00041) instead of one each
   const [bundleMode, setBundleMode] = useState(false)
   // Reset (client, 2026-11-20): bumping `start` rebuilds the rows exactly as when the form opened
   const [start, setStart] = useState(0)
-  const resetTags = () => { setBulk({ description: '', details: '', est_value: '', location_id: '' }); setRows([]); setBundleMode(false); setStart((n) => n + 1) }
+  const resetTags = () => { setBulk({ description: '', details: '', est_value: '', location_id: '' }); setRows([]); setBundleMode(false); setErr(''); setStart((n) => n + 1) }
 
   const isHundi = source.type === 'Hundi'
+  const p = src?.progress
   useEffect(() => {
     StoresAPI.source(source.type, source.id).then((s) => {
       setSrc(s)
@@ -348,24 +351,29 @@ export function TagItemsDrawer({ source, onClose, onDone }) {
     ...(src?.piece_value != null ? { est_value: String(src.piece_value * Math.max(1, leftCount - bundled)) } : {}) })])
 
   async function save() {
-    if (!rows.length) return
-    // Location is optional: a blank one leaves the piece Awaiting Placement (placed later)
+    if (!rows.length || busy.current) return
+    // every field checked here first (form rules, 2026-12-09); the server refuses the same
+    // Every piece goes on a shelf when it is tagged (Awaiting Placement removed, 2026-11-15): the server refuses a blank
+    if (rows.some((r) => !r.location_id)) { setErr(tr('Choose the store location for every piece.')); return }
     const missing = rows.findIndex((r) => (isHundi && !r.category_id) || (isWeightRow(r) && !(Number(r.weight_g) > 0)))
     if (missing >= 0) {
-      toast(`${tr('Row')} ${missing + 1}: ${tr('fill in the category and weight (g) where asked.')}`, 'error')
+      setErr(`${tr('Row')} ${missing + 1}: ${tr('fill in the category and weight (g) where asked.')}`)
       return
+    }
+    if (!isHundi && src?.weight && p && weightAdding > p.needed - p.done + 0.01) {
+      setErr(`${tr('These pieces')}: ${qty(weightAdding)} g · ${tr('left to tag')}: ${qty(p.needed - p.done)} g`); return
     }
     if (bundleMode) {
       const bad = rows.findIndex((r) => !(Number(r.pieces) >= 1) || !Number.isInteger(Number(r.pieces)))
-      if (bad >= 0) { toast(`${tr('Bundle')} ${bad + 1}: ${tr('enter how many pieces are in it.')}`, 'error'); return }
-      if (bundled > leftCount) { toast(`${tr('Only')} ${leftCount} ${tr('piece(s) are left to tag — the bundles have')} ${bundled}.`, 'error'); return }
+      if (bad >= 0) { setErr(`${tr('Bundle')} ${bad + 1}: ${tr('enter how many pieces are in it.')}`); return }
+      if (bundled > leftCount) { setErr(`${tr('Only')} ${leftCount} ${tr('piece(s) are left to tag — the bundles have')} ${bundled}.`); return }
     }
     const noReason = rows.findIndex((r) => differs(r) && !(r.value_note || '').trim())
     if (noReason >= 0) {
-      toast(`${tr('Row')} ${noReason + 1}: ${tr('the value differs from the receipt value — write why, or use the receipt value.')}`, 'error')
+      setErr(`${tr('Row')} ${noReason + 1}: ${tr('the value differs from the receipt value — write why, or use the receipt value.')}`)
       return
     }
-    setSaving(true)
+    busy.current = true; setSaving(true); setErr('')
     try {
       const res = await StoresAPI.tag({
         source_type: source.type, source_id: source.id,
@@ -384,13 +392,12 @@ export function TagItemsDrawer({ source, onClose, onDone }) {
       setStickers(res.items)
       onDone?.(res.items)
     } catch (ex) {
-      toast(errText(ex, 'Could not tag these pieces.'), 'error')
-    } finally { setSaving(false) }
+      setErr(errText(ex, 'Could not tag these pieces.'))
+    } finally { busy.current = false; setSaving(false) }
   }
 
   if (stickers) return <StickerSheet items={stickers} title={src ? sourceRef(src) : ''} onClose={onClose} />
 
-  const p = src?.progress
   // Closing without tagging everything: say where the pieces wait, so nothing is forgotten
   const close = () => {
     if (src && p && !p.complete) {
@@ -402,14 +409,14 @@ export function TagItemsDrawer({ source, onClose, onDone }) {
   }
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-black/30" onClick={close} />
+      <div className="absolute inset-0 bg-black/30" onClick={() => !saving && close()} />
       <div className="relative w-full max-w-3xl bg-white h-full overflow-y-auto shadow-2xl flex flex-col">
         <div className="px-6 py-5 border-b border-gray-100 flex items-start justify-between">
           <div><h3 className="font-serif text-xl font-bold text-maroon-800"><T>Tag Items</T></h3>
             <p className="text-[0.8125rem] text-gray-500 mt-0.5">{bundleMode
               ? <T>Each bundle gets one ID. Write the ID on one sticker, tie it to the bundle and keep it at the location chosen.</T>
-              : <><T>Each piece gets its own ID. Write the ID on a sticker and keep the piece at the location chosen.</T>{' '}<T>Leave the location blank to place it later from the Stock Register.</T></>}</p></div>
-          <button onClick={close} className="text-gray-400 hover:text-maroon-700" aria-label={tr('Close')}><X size={20} /></button>
+              : <><T>Each piece gets its own ID. Write the ID on a sticker and keep the piece at the location chosen.</T></>}</p></div>
+          <button onClick={close} disabled={saving} className="text-gray-400 hover:text-maroon-700" aria-label={tr('Close')}><X size={20} /></button>
         </div>
         {loadErr && <div className="m-6 text-red-700 bg-red-50 border border-red-100 rounded-lg px-4 py-3 text-sm">{loadErr}</div>}
         {src && (
@@ -452,10 +459,10 @@ export function TagItemsDrawer({ source, onClose, onDone }) {
 
             {!p.complete && rows.length > 0 && !isHundi && !bundleMode && (
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 items-end border border-gold-200 bg-cream/50 rounded-lg p-3">
-                <div className="col-span-2 sm:col-span-1"><label className="label"><T>Description for all</T></label><input className="input" value={bulk.description} onChange={(e) => setBulk({ ...bulk, description: e.target.value })} placeholder={tr('e.g. Pancha, silk border')} /></div>
-                <div><label className="label"><T>Size / colour</T></label><input className="input" value={bulk.details} onChange={(e) => setBulk({ ...bulk, details: e.target.value })} /></div>
+                <div className="col-span-2 sm:col-span-1"><label className="label"><T>Description for all</T></label><input className="input" maxLength={200} value={bulk.description} onChange={(e) => setBulk({ ...bulk, description: e.target.value })} placeholder={tr('e.g. Pancha, silk border')} /></div>
+                <div><label className="label"><T>Size / colour</T></label><input className="input" maxLength={120} value={bulk.details} onChange={(e) => setBulk({ ...bulk, details: e.target.value })} /></div>
                 <div><label className="label"><T>Value ₹</T></label><NumberField min="0" step="1" value={bulk.est_value} onChange={(e) => setBulk({ ...bulk, est_value: e.target.value })} placeholder={src.default_value != null ? String(src.default_value) : ''} /></div>
-                <div><label className="label"><T>Location</T></label><Select className="input" value={bulk.location_id} onChange={(e) => setBulk({ ...bulk, location_id: e.target.value })}><option value="">{tr('Place later')}</option>{activeLocations.map((l) => <option key={l.id} value={l.id}>{tr(l.name)}</option>)}</Select></div>
+                <div><label className="label"><T>Location</T></label><Select className="input" value={bulk.location_id} onChange={(e) => setBulk({ ...bulk, location_id: e.target.value })}><option value="">{tr('Select')}</option>{activeLocations.map((l) => <option key={l.id} value={l.id}>{tr(l.name)}</option>)}</Select></div>
                 <button type="button" onClick={applyAll} className="btn-outline justify-center !py-2"><T>Apply to all rows</T></button>
               </div>
             )}
@@ -494,15 +501,22 @@ export function TagItemsDrawer({ source, onClose, onDone }) {
             {!activeLocations.length && <div className="text-[0.8125rem] text-red-700 bg-red-50 rounded-lg px-3 py-2"><T>No store locations yet. Ask the administrator to add them under Store Locations.</T></div>}
           </div>
         )}
-        <div className="px-6 py-4 border-t border-gray-100 flex gap-3 sticky bottom-0 bg-white">
-          <button onClick={close} className="btn-outline flex-1 justify-center">{p?.complete ? <T>Close</T> : <T>Tag later</T>}</button>
-          {p && !p.complete && <ResetButton onReset={resetTags} disabled={saving} className="justify-center !px-3 shrink-0" />}
-          {p && !p.complete && (
+        {/* Reset · Tag later · Tag (form rules, 2026-12-09): no Close / Cancel — the drawer's X closes it;
+            "Tag later" stays as the second action (it says where the untagged pieces wait) */}
+        {p && !p.complete && (
+        <div className="px-6 py-4 border-t border-gray-100 sticky bottom-0 bg-white">
+          {err && <div className="text-[0.75rem] text-red-600 mb-2">{err}</div>}
+          {!err && !saving && (!rows.length || (bundleMode && bundled > leftCount)) && <div className="text-[0.6875rem] text-gray-400 text-right mb-2">{!rows.length
+            ? tr('Add a piece to tag.') : `${tr('Only')} ${leftCount} ${tr('piece(s) are left to tag — the bundles have')} ${bundled}.`}</div>}
+          <div className="flex gap-3">
+          <ResetButton onReset={resetTags} disabled={saving} className="justify-center !px-3 shrink-0" />
+          <button onClick={close} disabled={saving} className="btn-outline flex-1 justify-center disabled:opacity-40"><T>Tag later</T></button>
             <button disabled={saving || !rows.length || (bundleMode && bundled > leftCount)} onClick={save} className="btn-maroon flex-1 justify-center disabled:opacity-60">
               <Tag size={15} className="mr-1" />{saving ? tr('Saving…') : bundleMode
                 ? `${tr('Tag')} ${rows.length} ${tr('bundle(s)')} (${bundled} ${tr('pieces')})` : `${tr('Tag')} ${rows.length} ${tr('piece(s)')}`}</button>
-          )}
+          </div>
         </div>
+        )}
       </div>
     </div>
   )
@@ -523,16 +537,16 @@ function TagRow({ r, i, weight, bundle, categories = [], hundi, locations, setRo
           </Select></div>
       )}
       <div className={`col-span-2 ${hundi ? 'sm:col-span-2' : 'sm:col-span-3'}`}><label className="label"><T>Description</T></label>
-        <input className="input" value={r.description} onChange={(e) => setRow(i, { description: e.target.value })} /></div>
+        <input className="input" maxLength={200} value={r.description} onChange={(e) => setRow(i, { description: e.target.value })} /></div>
       {weight ? (<>
         {/* Purity removed (client, 2026-11-20): grams only */}
         <div className={hundi ? 'sm:col-span-2' : 'sm:col-span-3'}><label className="label"><T>Weight g *</T></label><NumberField min="0" step="0.001" value={r.weight_g} onChange={(e) => setRow(i, { weight_g: e.target.value })} /></div>
       </>) : !hundi && (
-        <div className="col-span-2 sm:col-span-2"><label className="label"><T>Size / colour</T></label><input className="input" value={r.details} onChange={(e) => setRow(i, { details: e.target.value })} /></div>
+        <div className="col-span-2 sm:col-span-2"><label className="label"><T>Size / colour</T></label><input className="input" maxLength={120} value={r.details} onChange={(e) => setRow(i, { details: e.target.value })} /></div>
       )}
       {(!weight || expected != null) && <div className={weight || !hundi ? 'sm:col-span-2' : ''}><label className="label">{bundle ? <T>Bundle value ₹</T> : <T>Value ₹</T>}</label><NumberField min="0" step="1" value={r.est_value} onChange={(e) => setRow(i, { est_value: e.target.value })} placeholder={defaultValue != null ? String(defaultValue) : ''} /></div>}
-      <div className={`col-span-2 ${hundi || weight ? 'sm:col-span-2' : 'sm:col-span-3'}`}><label className="label"><T>Location</T></label>
-        <Select className="input" value={r.location_id} onChange={(e) => setRow(i, { location_id: e.target.value })}>
+      <div className={`col-span-2 ${hundi || weight ? 'sm:col-span-2' : 'sm:col-span-3'}`}><label className="label"><T>Location *</T></label>
+        <Select required className="input" value={r.location_id} onChange={(e) => setRow(i, { location_id: e.target.value })}>
           <option value="">{tr('Select')}</option>{locations.map((l) => <option key={l.id} value={l.id}>{tr(l.name)}</option>)}
         </Select></div>
       {r.added

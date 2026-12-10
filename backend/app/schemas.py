@@ -439,7 +439,7 @@ class BookingOut(ORM):
 class DonationCreate(BaseModel):
     devotee_id: Optional[int] = None
     donor_name: str
-    mobile: Optional[str] = Field(default=None, max_length=15)   # walk-in donor's mobile (links / registers the devotee)
+    mobile: Optional[str] = Field(default=None, max_length=20)   # walk-in donor's mobile (links / registers the devotee)
     confirmed: bool = False   # the counter confirmed an amount above Settings › "confirm donations above"
     donation_type: DonationType = DonationType.CASH
     fund: str
@@ -643,16 +643,35 @@ class AuctionSaleOut(ORM):
     paid_by: Optional[str] = None
 
 
+class LotItemIn(BaseModel):
+    """One picked piece (a Stock Register item id) and its own base price (2026-12-10). For a
+    bundle line the price is for all the pieces taken from it."""
+    piece_id: int
+    base_price: Decimal = Field(..., le=100000000)
+
+    @field_validator("base_price")
+    @classmethod
+    def _above_zero(cls, v):
+        if v is None or v <= 0:
+            raise ValueError("Enter a base price above ₹0 for every item.")
+        return v
+
+
 class AuctionStockCreate(BaseModel):
-    """A lot auction of tagged pieces from the Stock Register."""
+    """A lot auction of tagged pieces from the Stock Register — each piece with its own base price;
+    the committee member who will be present approves the result (2026-12-10)."""
     category_id: int
-    piece_ids: list[int] = Field(..., min_length=1, max_length=500)
-    base_price: Decimal = Field(..., gt=0, le=100000000)        # reserve price per piece
+    items: list[LotItemIn] = Field(..., min_length=1, max_length=500)
     pieces: dict[int, int] = Field(default_factory=dict)      # bundles: how many of each (by id); left out = all
+    committee_member_id: Optional[int] = None                # required — checked in the router (plain 422)
     auction_date: date
     start_time: str = Field(..., min_length=1, max_length=20)
     description: Optional[str] = Field(default=None, max_length=500)
     notes: Optional[str] = Field(default=None, max_length=500)
+
+    @property
+    def piece_ids(self) -> list[int]:
+        return [i.piece_id for i in self.items]
 
 
 class LotLineIn(BaseModel):
@@ -705,6 +724,11 @@ class AuctionOut(ORM):
     approved_at: Optional[datetime] = None
     approval_note: Optional[str] = None
     requested_base: Optional[Decimal] = None
+    # The committee member present, who approves the result (2026-12-10)
+    committee_member_id: Optional[int] = None
+    committee_member_name: Optional[str] = None
+    committee_member_name_te: Optional[str] = None
+    member_has_login: bool = False
     # Payment fields
     payment_status: str = "Pending"
     payment_mode: Optional[str] = None
@@ -806,6 +830,17 @@ class QuickCreateBookingIn(BaseModel):
     devotee_id: Optional[int] = None
     devotee_name: str = Field(..., min_length=1, max_length=200)
     mobile: Optional[str] = Field(default=None, max_length=15)
+
+    @field_validator("devotee_name")
+    @classmethod
+    def _devotee_name(cls, v: str) -> str:
+        """The billing screen's name rule, kept on the server (FORM-RULES 2026-12-09): a name in letters."""
+        v = (v or "").strip()
+        if not v:
+            raise ValueError("Please enter the devotee name.")
+        if any(ch.isdigit() for ch in v):
+            raise ValueError("Name cannot contain numbers")
+        return v
 
     # Pooja/Plan info
     pooja_id: Optional[int] = None
@@ -1023,38 +1058,26 @@ class AuctionEditIn(BaseModel):
 
 
 class AuctionReauctionIn(BaseModel):
-    """Schedule a new auction for an Unsold item."""
+    """Schedule a new auction for an Unsold item, with the committee member who will be present.
+    A lot keeps each piece's earlier base price unless `base_amount` (per piece) is given."""
     auction_date: date
     start_time: str = Field(..., min_length=1, max_length=20)
     base_amount: Optional[Decimal] = Field(default=None, gt=0, le=100000000)
+    committee_member_id: Optional[int] = None                # required — checked in the router (plain 422)
     notes: Optional[str] = Field(default=None, max_length=500)
 
 
-class AuctionApproveIn(BaseModel):
-    """Committee approves an auction before it is held, optionally with a new base price
-    (for a lot auction: the base price per piece)."""
-    base_amount: Optional[Decimal] = Field(default=None, gt=0, le=100000000)
-    note: Optional[str] = Field(default=None, max_length=500)
-
-
-class AuctionResubmitIn(BaseModel):
-    """Counter Staff / Administrator corrects a rejected auction and sends it back to the Committee."""
-    base_amount: Optional[Decimal] = Field(default=None, gt=0, le=100000000)   # lot: per piece
-    auction_date: Optional[date] = None
-    start_time: Optional[str] = Field(default=None, min_length=1, max_length=20)
-    note: str = Field(..., min_length=1, max_length=500)
-
-    @field_validator("note")
-    @classmethod
-    def _note(cls, v):
-        if not v.strip():
-            raise ValueError("Say what was changed.")
-        return v.strip()
-
-
 class AuctionRejectIn(BaseModel):
-    """Reject a completed auction with a reason."""
-    reason: str = Field(..., min_length=1, max_length=500)
+    """The committee member present (or the Administrator) rejects a result — reason of 5+ characters."""
+    reason: str = Field(..., max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def _reason(cls, v):
+        v = (v or "").strip()
+        if len(v) < 5:
+            raise ValueError("Enter the reason for rejecting (at least 5 characters).")
+        return v
 
 
 class AuctionPaymentIn(BaseModel):

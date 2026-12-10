@@ -154,6 +154,21 @@ class CounterBilling(unittest.TestCase):
         self.one(mobile="12345")
         self.assertEqual(self.db.query(Devotee).count(), 0)
 
+    # ── mobile (2026-12-09): digits alone must be an Indian mobile; a foreign one needs its +code ──
+    def test_invalid_indian_mobile_is_refused(self):
+        for bad in ("1234567890", "4155550123", "98765432101", "+9112345"):
+            self.assertIn("valid 10-digit mobile", self.error(self.one(mobile=bad)), bad)
+        self.assertEqual(self.db.query(Booking).count(), 0)
+
+    def test_foreign_mobile_with_country_code_is_kept(self):
+        out = self.one(mobile="+14155550123")
+        self.assertEqual(self.db.get(Booking, out["success"][0]["id"]).mobile, "+14155550123")
+        self.assertEqual(self.db.query(Devotee).count(), 0)          # only an Indian number is registered
+
+    def test_plus91_mobile_is_kept_as_ten_digits(self):
+        out = self.one(mobile="+91 90000 00101")
+        self.assertEqual(self.db.get(Booking, out["success"][0]["id"]).mobile, "9000000101")
+
     # ── rules that already held — kept covered ──
     def test_second_active_monthly_is_refused(self):
         self.one(plan_id=2, plan_name="Monthly", scheduled_date=DAY + timedelta(days=1))
@@ -174,6 +189,16 @@ class CounterBilling(unittest.TestCase):
         out = rb.quick_create(QuickCreateBookingIn(**self.item(mobile="9000000202")), REQ, db=self.db, user=COUNTER)
         self.assertEqual(out["payment_status"], "Paid")
         self.assertIsNotNone(self.db.get(Booking, out["id"]).devotee_id)
+
+    # ── the billing form's name rule (FORM-RULES 2026-12-09): refused before anything is booked (422) ──
+    def test_devotee_name_blank_or_with_digits_is_refused(self):
+        from pydantic import ValidationError
+        for bad in ("   ", "Ravi 2"):
+            with self.assertRaises(ValidationError):
+                self.bill(self.item(devotee_name=bad))
+        self.assertEqual(self.db.query(Booking).count(), 0)
+        out = self.one(devotee_name="  Ravi  ")
+        self.assertEqual(self.db.get(Booking, out["success"][0]["id"]).devotee_name, "Ravi")
 
     # ── payment (Advance Booking decisions D7, D8 — also Counter Billing) ──
     def test_only_cash_and_online_are_taken(self):

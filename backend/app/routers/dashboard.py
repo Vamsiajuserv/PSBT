@@ -94,7 +94,10 @@ def dashboard(start: str = "", end: str = "", day: str = "",
     booking_amt = csum(Booking.amount, Booking)
     donation_amt = csum(Donation.amount, Donation)
     hundi_amt = csum(HundiCollection.counted_amount, HundiCollection)
-    auction_amt = csum(Auction.current_amount, Auction)
+    # Auction money by the day it was PAID — single auctions and each lot buyer (as in Daily Closing)
+    from .misc import auction_receipts
+    _auc = auction_receipts(db, s, e)
+    auction_amt = float(sum(r["amount"] for r in _auc))
     waste_amt = csum(WasteSale.amount, WasteSale)
     waste_weight = csum(WasteSale.weight_kg, WasteSale)
     _os_rng = (ist_day(OpenSale.sold_at) >= s, ist_day(OpenSale.sold_at) <= e)
@@ -119,7 +122,7 @@ def dashboard(start: str = "", end: str = "", day: str = "",
         {"label": "Donations Received", "count": ccount(Donation), "amount": donation_amt},
         {"label": "Annadanam Sponsors", "count": annadanam_count, "amount": csum(Annadanam.amount, Annadanam)},
         {"label": "Hundi Collection", "count": ccount(HundiCollection), "amount": hundi_amt},
-        {"label": "Auction Sales", "count": ccount(Auction), "amount": auction_amt},
+        {"label": "Auction Sales", "count": len(_auc), "amount": auction_amt},
         {"label": "Other Material Sales", "count": ccount(WasteSale), "amount": waste_amt},
         {"label": "Open Sale (Stores)", "count": _os_count, "amount": _os_amt},
     ]
@@ -131,11 +134,13 @@ def dashboard(start: str = "", end: str = "", day: str = "",
     lbl_fmt = "%a %d %b" if span <= 10 else "%d %b"
     days = []
     for dd in bucket_days:
-        c = db.query(func.count(Booking.id)).filter(ist_day(Booking.created_at) == dd).scalar() or 0
+        c = db.query(func.count(Booking.id)).filter(ist_day(Booking.created_at) == dd, *_live(Booking)).scalar() or 0
         days.append({"label": dd.strftime(lbl_fmt), "count": int(c)})
     this_period = ccount(Booking)
+    # like with like: paid, not-cancelled bookings in both periods (and in the daily bars)
     prev_period = int(db.query(func.count(Booking.id)).filter(
-        ist_day(Booking.created_at) >= prev_start, ist_day(Booking.created_at) <= prev_end).scalar() or 0)
+        ist_day(Booking.created_at) >= prev_start, ist_day(Booking.created_at) <= prev_end,
+        *_live(Booking)).scalar() or 0)
     change = round(((this_period - prev_period) / prev_period * 100), 2) if prev_period else 0.0
 
     # ── Recent pooja bookings ──
@@ -181,7 +186,7 @@ def dashboard(start: str = "", end: str = "", day: str = "",
                        "text": f"{pend_ver} hundi collection(s) awaiting committee verification"})
     pend_dep = db.query(func.count(HundiCollection.id)).filter(
         HundiCollection.verification_status == "Verified",
-        HundiCollection.deposit_status != "Deposited").scalar() or 0
+        HundiCollection.deposit_status == "Pending Deposit").scalar() or 0   # "N/A" = no cash to deposit
     if pend_dep:
         alerts.append({"type": "hundi", "key": "hundi_pending_deposit",
                        "params": {"count": pend_dep},

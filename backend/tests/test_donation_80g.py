@@ -86,8 +86,11 @@ class Donation80G(unittest.TestCase):
     def test_donor_mobile_must_be_a_real_number(self):
         # client, 2026-11-26: "12345" was saved as typed; a foreign number (country picker) is still taken
         self.assertEqual(self.status(lambda: self.give("General Donation", mobile="12345")), 422)
-        d = self.give("General Donation", mobile="4155550123")             # foreign — kept, no devotee made
-        self.assertEqual((d.mobile, d.devotee_id), ("4155550123", None))
+        # 2026-12-09: a foreign number now comes with its "+code" (the screen adds it); bare digits
+        # that are not an Indian mobile are refused
+        self.assertEqual(self.status(lambda: self.give("General Donation", mobile="4155550123")), 422)
+        d = self.give("General Donation", mobile="+14155550123")          # foreign — kept, no devotee made
+        self.assertEqual((d.mobile, d.devotee_id), ("+14155550123", None))
 
     def test_80g_refused_for_a_normal_donation(self):
         self.assertEqual(self.status(lambda: self.give("General Donation", g80=True, pan="ABCDE1234F")), 422)

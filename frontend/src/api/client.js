@@ -201,6 +201,8 @@ export const AuthAPI = {
   verify2fa: (challenge_token, code) => api.post('/auth/verify-2fa', { challenge_token, code }, { auth: false }),
   me: () => api.get('/auth/me'),
   changePassword: (current_password, new_password) => api.post('/auth/change-password', { current_password, new_password }),
+  // Ends the session on the server too (token revoked, HttpOnly cookie cleared)
+  logout: () => api.post('/auth/logout'),
 }
 
 export const DevoteesAPI = {
@@ -307,11 +309,10 @@ export const AuctionAPI = {
   create: (b) => api.post('/auctions', b),
   update: (id, b) => api.put(`/auctions/${id}`, b),
   remove: (id) => api.del(`/auctions/${id}`),
+  // the committee member present (or the Administrator) approves / rejects the RESULT (2026-12-10)
   verify: (id) => api.post(`/auctions/${id}/verify`),
   reject: (id, reason) => api.post(`/auctions/${id}/reject`, { reason }),
-  approve: (id, b) => api.post(`/auctions/${id}/approve`, b),        // committee, before the auction
-  decline: (id, reason) => api.post(`/auctions/${id}/decline`, { reason }),
-  resubmit: (id, b) => api.post(`/auctions/${id}/resubmit`, b),
+  members: () => api.get('/auctions/members'),                       // "member present" picker
   payment: (id, b) => api.post(`/auctions/${id}/payment`, b),
   edit: (id, b) => api.put(`/auctions/${id}/edit`, b),
   reauction: (id, b) => api.post(`/auctions/${id}/reauction`, b),

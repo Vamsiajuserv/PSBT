@@ -4,7 +4,7 @@ import {
   BellRing, Smartphone, ArrowUp, ArrowDown, ChevronsUpDown, Languages,
 } from 'lucide-react'
 import { PageTitle, StatTile, KpiGrid, Pill, Pager, num, fmtStamp } from '../../components/admin/ui.jsx'
-import { NotificationsAPI } from '../../api/client.js'
+import { NotificationsAPI, getErrorMessage } from '../../api/client.js'
 import { Select } from '../../components/common/Field.jsx'
 import { useSortableTable, SortPanel } from '../../components/common/SortableTable.jsx'
 import { promptDialog, toast } from '../../components/common/Dialog.jsx'
@@ -66,7 +66,7 @@ export default function Notifications() {
     if (!l || l === language) return
     setBusy('language')
     try { const r = await NotificationsAPI.updateConfig({ language: l }); setLanguage(r.language); toast(tr('Message language saved.')) }
-    catch (ex) { toast(ex?.detail || tr('Failed'), 'error') }
+    catch (ex) { toast(getErrorMessage(ex, tr('Failed')), 'error') }
     finally { setBusy('') }
   }
   async function sendTest(ch) {
@@ -82,7 +82,7 @@ export default function Notifications() {
       const r = await NotificationsAPI.test({ channel: ch, to })
       setMsg({ ch, ...r })
       loadConfig(); loadLogs()
-    } catch (ex) { setMsg({ ch, status: 'ERROR', error: ex.detail || tr('Failed') }) }
+    } catch (ex) { setMsg({ ch, status: 'ERROR', error: getErrorMessage(ex, tr('Failed')) }) }
     finally { setBusy('') }
   }
 

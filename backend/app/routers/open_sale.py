@@ -7,7 +7,7 @@ its store location (still the temple's stock) until it is sold, taken back to st
 Committee, or marked damaged (stores.write_off).
 """
 import re
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -70,7 +70,7 @@ class SellIn(BaseModel):
     @model_validator(mode="after")
     def _ref(self):
         if self.buyer_mobile and not re.fullmatch(r"[6-9]\d{9}", self.buyer_mobile.strip()):
-            raise ValueError("Mobile number must be 10 digits.")
+            raise ValueError("Enter a valid 10-digit mobile number (starts with 6, 7, 8 or 9).")   # same words as the screen (2026-12-09)
         return self
 
 
@@ -197,12 +197,29 @@ def back_to_store(iid: int, request: Request, db: Session = Depends(get_db), use
     return _item_dict(item, _loc_names(db))
 
 
+REPEAT_SECONDS = 10
+
+
+def _refuse_repeat(db: Session, item: StockItem, body: SellIn, user) -> None:
+    """A double-click / re-sent Sell must not sell twice (2026-12-09): the same clerk selling the same
+    piece (or another part of the same bundle) to the same buyer within a few seconds is refused."""
+    since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(seconds=REPEAT_SECONDS)   # sold_at is naive UTC
+    family = [StockItem.id == item.id] + ([StockItem.bundle_id == item.bundle_id] if item.bundle_id else [])
+    dup = (db.query(OpenSale.receipt_no).join(StockItem, StockItem.id == OpenSale.stock_item_id)
+           .filter(or_(*family), OpenSale.sold_by == user.username, OpenSale.sold_at >= since,
+                   func.lower(OpenSale.buyer_name) == body.buyer_name.lower())
+           .order_by(OpenSale.id.desc()).first())
+    if dup:
+        raise HTTPException(409, f"{item.tag_id} was just sold to this buyer ({dup[0]}) — reload the list before selling again.")
+
+
 @router.post("/{iid}/sell", status_code=201)
 def sell(iid: int, body: SellIn, request: Request, db: Session = Depends(get_db), user=Depends(seller)):
     """Counter Staff / Administrator sell at the Committee's price — never another amount."""
     item = _on_sale(db, iid, lock=True)
     if body.pieces and body.pieces > (item.pieces or 1):
         raise HTTPException(422, f"{item.tag_id}: only {item.pieces} piece(s) are on sale.")
+    _refuse_repeat(db, item, body, user)
     today = ist_today()                                              # the temple's day, not the server's
     assert_txn_date_open(db, today, label="today")                 # money lands today: not on a closed day
     # One UTR rule on every bill (6–40 letters / digits, never on two bills) — 2026-11-15

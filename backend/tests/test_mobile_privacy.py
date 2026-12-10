@@ -154,8 +154,9 @@ class Middleware(unittest.TestCase):
 
 class AuctionSavesWithAMaskedNumber(unittest.TestCase):
     """The Committee records / corrects auction results but sees buyers' numbers masked."""
-    setUp, tearDown, refused, lot, single, sell = (ar.AuctionRules.setUp, ar.AuctionRules.tearDown, ar.AuctionRules.refused,
-                                                   ar.AuctionRules.lot, ar.AuctionRules.single, ar.AuctionRules.sell)
+    setUp, tearDown, refused, lot, single, sell, approved = (
+        ar.AuctionRules.setUp, ar.AuctionRules.tearDown, ar.AuctionRules.refused, ar.AuctionRules.lot,
+        ar.AuctionRules.single, ar.AuctionRules.sell, ar.AuctionRules.approved)
 
     def resell(self, au, mobile, user=ar.COMMITTEE, **kw):
         return r.record_result(au.id, AuctionResultIn(status="Completed", winner="Ravi", winner_mobile=mobile,

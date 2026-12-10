@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import Booking, Devotee, PoojaPlan, Poojari
 from ..security import RequireModule
-from ..helpers import sort_expr, apply_column_filters
+from ..helpers import sort_expr, apply_column_filters, ist_today, ist_day
 
 router = APIRouter(prefix="/api/pooja-history", tags=["pooja-history"])
 
@@ -59,17 +59,21 @@ def _row(b: Booking) -> dict:
 
 @router.get("/stats")
 def stats(db: Session = Depends(get_db), user=Depends(read)):
-    today = date.today()
+    today = ist_today()   # the temple's day (the server clock is UTC)
     month_start = today.replace(day=1)
     total_completed = db.query(func.count(Booking.id)).filter(Booking.status == "Completed").scalar() or 0
     completed_month = db.query(func.count(Booking.id)).filter(
         Booking.status == "Completed",
         or_(func.date(Booking.scheduled_date) >= month_start,
-            func.date(Booking.created_at) >= month_start)).scalar() or 0
+            ist_day(Booking.created_at) >= month_start)).scalar()   # IST day of the UTC timestamp or 0
     devotees_served = db.query(func.count(func.distinct(Booking.devotee_id))).filter(
         Booking.devotee_id.isnot(None)).scalar() or 0
+    # Active = paid, not finished or cancelled, and not past its last valid day (Completed and
+    # expired plans used to be counted as active)
     active_long_term = db.query(func.count(Booking.id)).filter(
-        Booking.plan_name.in_(LONG_TERM_PLANS), Booking.status != "Cancelled").scalar() or 0
+        Booking.plan_name.in_(LONG_TERM_PLANS), Booking.status.notin_(("Cancelled", "Completed")),
+        Booking.payment_status == "Paid",
+        or_(Booking.valid_until.is_(None), Booking.valid_until >= today)).scalar() or 0
     return {"total_completed": total_completed, "completed_this_month": completed_month,
             "devotees_served": devotees_served, "active_long_term": active_long_term}
 

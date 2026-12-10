@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { X, Printer, Search, Plus, Trash2, Undo2, Send } from 'lucide-react'
-import { fmtDate, fmtStamp, Pill } from '../../../components/admin/ui.jsx'
+import { fmtDate, fmtStamp, Pill, parseAsUTC } from '../../../components/admin/ui.jsx'
 import { StoresAPI, getErrorMessage } from '../../../api/client.js'
 import { Select, DateField, Combobox } from '../../../components/common/Field.jsx'
 import { toast } from '../../../components/common/Dialog.jsx'
@@ -26,6 +26,8 @@ export function IssueDrawer({ preset = [], onClose, onDone }) {
   // Return date optional (2026-11-15): most things come back the same day; blank = never overdue
   const [f, setF] = useState(emptyIssue)
   const [saving, setSaving] = useState(false)
+  const busy = useRef(false)                    // one click saves once
+  const [err, setErr] = useState('')
   const [slip, setSlip] = useState(null)
 
   useEffect(() => { StoresAPI.issueMeta().then(setMeta).catch(() => {}) }, [])
@@ -47,24 +49,29 @@ export function IssueDrawer({ preset = [], onClose, onDone }) {
 
   async function save(e) {
     e.preventDefault()
-    if (!picked.length) { toast(tr('Pick at least one item.'), 'error'); return }
+    if (busy.current) return
+    // every field checked here first (2026-12-09); the server refuses the same
+    if (!picked.length) { setErr(tr('Pick at least one item.')); return }
     const badN = picked.find((i) => i.bundle && !(Number.isInteger(Number(howMany[i.id])) && Number(howMany[i.id]) >= 1 && Number(howMany[i.id]) <= i.pieces))
-    if (badN) { toast(`${badN.tag_id}: ${tr('enter how many items — 1 to')} ${badN.pieces}.`, 'error'); return }
-    setSaving(true)
+    if (badN) { setErr(`${badN.tag_id}: ${tr('enter how many items — 1 to')} ${badN.pieces}.`); return }
+    if (f.issued_to.trim().length < 2) { setErr(tr('Enter who the items are issued to.')); return }
+    if (f.purpose.trim().length < 2) { setErr(tr('Choose or type the purpose.')); return }
+    if (f.return_by && f.return_by < today()) { setErr(tr('The return date cannot be in the past.')); return }
+    busy.current = true; setSaving(true); setErr('')
     try {
       const pieces = Object.fromEntries(picked.filter((i) => i.bundle).map((i) => [i.id, Number(howMany[i.id])]))
       const s = await StoresAPI.issue({ ids: picked.map((p) => p.id), issued_to: f.issued_to.trim(), poojari_id: f.poojari_id || null,
         purpose: f.purpose.trim(), return_by: f.return_by || null, notes: f.notes.trim() || null, pieces })
       toast(`${s.code}: ${s.lines.reduce((n, l) => n + (l.pieces || 1), 0)} ${tr('item(s) issued to')} ${staffName(s.issued_to)}`)
       changed(); setSlip(s); onDone?.(s)
-    } catch (ex) { toast(errText(ex, 'Could not issue these items.'), 'error') }
-    finally { setSaving(false) }
+    } catch (ex) { setErr(errText(ex, 'Could not issue these items.')) }
+    finally { busy.current = false; setSaving(false) }
   }
 
   if (slip) return <PieceIssueSlip slip={slip} onClose={onClose} />
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-black/30" onClick={onClose} />
+      <div className="absolute inset-0 bg-black/30" onClick={() => !saving && onClose()} />
       <form onSubmit={save} className="relative w-full max-w-2xl bg-white h-full overflow-y-auto shadow-2xl flex flex-col">
         <div className="px-6 py-5 border-b border-gray-100 flex items-start justify-between">
           <div><h3 className="font-serif text-xl font-bold text-maroon-800"><T>Issue items</T></h3>
@@ -110,12 +117,16 @@ export function IssueDrawer({ preset = [], onClose, onDone }) {
               <input className="input" maxLength={500} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} placeholder={tr('e.g. For Karthika deepotsavam')} /></div>
           </div>
         </div>
-        <div className="px-6 py-4 border-t border-gray-100 flex gap-3 sticky bottom-0 bg-white">
-          <button type="button" onClick={onClose} className="btn-outline flex-1 justify-center"><T>Cancel</T></button>
+        {/* Reset · Issue (form rules, 2026-12-09): no Cancel — the drawer's X and a click outside close it */}
+        <div className="px-6 py-4 border-t border-gray-100 sticky bottom-0 bg-white">
+        {err && <div className="text-[0.75rem] text-red-600 mb-2">{err}</div>}
+        {!err && !picked.length && <div className="text-[0.6875rem] text-gray-400 text-right mb-2"><T>Pick at least one item.</T></div>}
+        <div className="flex gap-3">
           {/* Reset (client, 2026-11-20): back to a freshly opened slip (pieces picked from the Stock Register stay picked) */}
-          <ResetButton onReset={() => { setPicked(preset); setQ(''); setFound([]); setF(emptyIssue()) }} disabled={saving} className="justify-center !px-3 shrink-0" />
+          <ResetButton onReset={() => { setPicked(preset); setQ(''); setFound([]); setF(emptyIssue()); setErr('') }} disabled={saving} className="justify-center !px-3 shrink-0" />
           <button disabled={saving || !picked.length} className="btn-maroon flex-1 justify-center disabled:opacity-60">
             <Send size={15} className="mr-1" />{saving ? tr('Saving…') : `${tr('Issue')} ${picked.reduce((n, i) => n + (i.bundle ? (Number(howMany[i.id]) || 0) : 1), 0)} ${tr('item(s)')}`}</button>
+        </div>
         </div>
       </form>
     </div>
@@ -151,7 +162,7 @@ export function PieceIssueSlip({ slip, onClose }) {
                 <td className="py-1.5 font-mono font-semibold">{l.tag_id}</td>
                 <td className="py-1.5">{tr(l.description || l.item_name)}{itemsText(l)}</td>
                 <td className="py-1.5 text-right">{l.weight_g != null ? `${qty(l.weight_g)} ${gramUnit()}` : '—'}</td>
-                <td className="py-1.5 text-right text-[0.75rem]">{l.returned_at ? `${fmtDate(l.returned_at)}${l.condition === 'Damaged' ? ` · ${tr('Damaged')}` : l.condition === 'Kept' ? ` · ${tr('Kept by poojari')}` : ''}` : '☐'}</td>
+                <td className="py-1.5 text-right text-[0.75rem]">{l.returned_at ? `${fmtDate(parseAsUTC(l.returned_at))}${l.condition === 'Damaged' ? ` · ${tr('Damaged')}` : l.condition === 'Kept' ? ` · ${tr('Kept by poojari')}` : ''}` : '☐'}</td>
               </tr>))}</tbody>
           </table>
           <div className="mt-3 space-y-2 text-[0.875rem]">
@@ -179,6 +190,8 @@ export function ReturnDialog({ slip, locations, onClose, onDone }) {
   const [rows, setRows] = useState(() => Object.fromEntries(open.map((l) => [l.id, { tick: true, condition: 'Good', note: '', weight: '', kept: '' }])))
   const [locationId, setLocationId] = useState('')
   const [saving, setSaving] = useState(false)
+  const busy = useRef(false)                    // one click saves once
+  const [err, setErr] = useState('')
   const set = (id, patch) => setRows((r) => ({ ...r, [id]: { ...r[id], ...patch } }))
   const ticked = open.filter((l) => rows[l.id]?.tick)
   // "Previous location" — named when every item came from the same place (client, 2026-11-27)
@@ -187,17 +200,20 @@ export function ReturnDialog({ slip, locations, onClose, onDone }) {
 
   async function save(e) {
     e.preventDefault()
-    if (!ticked.length) { toast(tr('Tick the items that came back.'), 'error'); return }
+    if (busy.current) return
+    if (!ticked.length) { setErr(tr('Tick the items that came back.')); return }
     // gold / silver come back on the scale (2026-11-15)
     const unweighed = ticked.find((l) => l.weight_g != null && !(Number(rows[l.id].weight) > 0))
-    if (unweighed) { toast(`${unweighed.tag_id}: ${tr('weigh it and enter the weight (g).')}`, 'error'); return }
-    // a bundle's pieces: some kept by the poojari, the rest back (2026-11-27)
-    const keptOf = (l) => (rows[l.id].condition !== 'Kept' && l.pieces > 1 ? Math.round(Number(rows[l.id].kept) || 0) : 0)
+    if (unweighed) { setErr(`${unweighed.tag_id}: ${tr('weigh it and enter the weight (g).')}`); return }
+    // a bundle's pieces: some kept by the poojari, the rest back (2026-11-27) — a whole number
+    const notWhole = ticked.find((l) => rows[l.id].condition !== 'Kept' && l.pieces > 1 && rows[l.id].kept !== '' && !Number.isInteger(Number(rows[l.id].kept)))
+    if (notWhole) { setErr(`${notWhole.tag_id}: ${tr('Enter a whole number of pieces.')}`); return }
+    const keptOf = (l) => (rows[l.id].condition !== 'Kept' && l.pieces > 1 ? Number(rows[l.id].kept) || 0 : 0)
     const badKept = ticked.find((l) => keptOf(l) < 0 || keptOf(l) >= l.pieces)
-    if (badKept) { toast(`${badKept.tag_id}: ${tr('choose Kept by poojari when every item was kept.')}`, 'error'); return }
+    if (badKept) { setErr(`${badKept.tag_id}: ${tr('choose Kept by poojari when every item was kept.')}`); return }
     const noWhy = ticked.find((l) => (rows[l.id].condition === 'Kept' || keptOf(l) > 0) && rows[l.id].note.trim().length < 3)
-    if (noWhy) { toast(`${noWhy.tag_id}: ${tr('write why the poojari kept it.')}`, 'error'); return }
-    setSaving(true)
+    if (noWhy) { setErr(`${noWhy.tag_id}: ${tr('write why the poojari kept it.')}`); return }
+    busy.current = true; setSaving(true); setErr('')
     try {
       const s = await StoresAPI.returnIssue(slip.id, { location_id: locationId ? Number(locationId) : null,
         lines: ticked.map((l) => ({ line_id: l.id, condition: rows[l.id].condition, note: rows[l.id].note.trim() || null,
@@ -205,16 +221,17 @@ export function ReturnDialog({ slip, locations, onClose, onDone }) {
       const kept = ticked.filter((l) => rows[l.id].condition === 'Kept').length
       toast(`${s.code}: ${ticked.length - kept} ${tr('item(s) returned')}${kept ? ` · ${kept} ${tr('kept by the poojari')}` : ''}${s.out ? ` · ${s.out} ${tr('still out')}` : ''}`)
       changed(); onDone?.(s)
-    } catch (ex) { toast(errText(ex, 'Could not record the return.'), 'error') }
-    finally { setSaving(false) }
+    } catch (ex) { setErr(errText(ex, 'Could not record the return.')) }
+    finally { busy.current = false; setSaving(false) }
   }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-black/40" onClick={() => !saving && onClose()} />
       <form onSubmit={save} className="relative bg-white rounded-xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col">
-        <div className="px-5 py-4 border-b border-gray-100"><h3 className="font-serif text-lg font-bold text-maroon-800"><T>Return items</T> — {slip.code}</h3>
+        <div className="px-5 py-4 border-b border-gray-100 flex items-start justify-between gap-3"><div><h3 className="font-serif text-lg font-bold text-maroon-800"><T>Return items</T> — {slip.code}</h3>
           <div className="text-[0.75rem] text-gray-500">{staffName(slip.issued_to)} · {tr(slip.purpose)}{slip.return_by ? ` · ${tr('Return by')} ${fmtDate(slip.return_by)}` : ''}</div></div>
+          <button type="button" disabled={saving} onClick={onClose} className="text-gray-400 hover:text-maroon-700" aria-label={tr('Close')}><X size={20} /></button></div>
         <div className="px-5 py-4 overflow-y-auto space-y-2">
           {open.map((l) => (
             <div key={l.id} className={`grid grid-cols-12 gap-2 items-center rounded-lg border p-2 ${rows[l.id].tick ? 'border-gray-200' : 'border-gray-100 opacity-60'}`}>
@@ -254,9 +271,11 @@ export function ReturnDialog({ slip, locations, onClose, onDone }) {
           {ticked.some((l) => rows[l.id].condition === 'Damaged') && (
             <div className="text-[0.75rem] text-amber-800 bg-amber-50 rounded-lg px-3 py-2"><T>Damaged items come back In Store with a note in their history. Write them off from the Stock Register if they cannot be used.</T></div>)}
         </div>
-        <div className="px-5 py-4 border-t border-gray-100 flex gap-3">
-          <button type="button" disabled={saving} onClick={onClose} className="btn-outline flex-1 justify-center"><T>Cancel</T></button>
-          <button disabled={saving || !ticked.length} className="btn-maroon flex-1 justify-center disabled:opacity-60"><Undo2 size={15} className="mr-1" />{saving ? tr('Saving…') : `${tr('Return')} ${ticked.length} ${tr('item(s)')}`}</button>
+        {/* one main button (form rules, 2026-12-09): no Cancel — the X and a click outside close it */}
+        <div className="px-5 py-4 border-t border-gray-100">
+          {err && <div className="text-[0.75rem] text-red-600 mb-2">{err}</div>}
+          {!err && !ticked.length && <div className="text-[0.6875rem] text-gray-400 text-right mb-2"><T>Tick the items that came back.</T></div>}
+          <button disabled={saving || !ticked.length} className="btn-maroon w-full justify-center disabled:opacity-60"><Undo2 size={15} className="mr-1" />{saving ? tr('Saving…') : `${tr('Return')} ${ticked.length} ${tr('item(s)')}`}</button>
         </div>
       </form>
     </div>
@@ -265,5 +284,7 @@ export function ReturnDialog({ slip, locations, onClose, onDone }) {
 
 export function SlipStatus({ s }) {
   if (s.overdue) return <Pill tone="red">{tr('Overdue')}</Pill>
+  // closed with every piece kept by the poojari: nothing came back, so not "Returned" (2026-12-09)
+  if (s.status === 'Returned' && s.lines?.length && s.lines.every((l) => l.condition === 'Kept')) return <Pill tone="amber">{tr('Kept by poojari')}</Pill>
   return <Pill tone={s.status === 'Returned' ? 'green' : s.status === 'Open' ? 'maroon' : 'amber'}>{tr(s.status)}</Pill>
 }

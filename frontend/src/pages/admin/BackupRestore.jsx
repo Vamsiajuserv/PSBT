@@ -4,7 +4,7 @@ import {
   CheckCircle2, AlertTriangle, X, Loader2, ArrowUp, ArrowDown, ChevronsUpDown,
 } from 'lucide-react'
 import { PageTitle, StatTile, KpiGrid, Pill, num, fmtStamp } from '../../components/admin/ui.jsx'
-import { BackupAPI, getToken } from '../../api/client.js'
+import { BackupAPI, getToken, getErrorMessage } from '../../api/client.js'
 import { useAuth } from '../../auth/AuthContext.jsx'
 import { useSortableTable, SortPanel } from '../../components/common/SortableTable.jsx'
 import { T, tr, personName, useLang } from '../../i18n/LanguageContext.jsx'
@@ -48,12 +48,19 @@ export default function BackupRestore() {
   async function createBackup() {
     setBusy(true); setMsg('')
     try { const r = await BackupAPI.create(); setMsg(tr('Backup created') + ` — ${r.total_records} ${tr('records')}.`); load() }
-    catch (ex) { setMsg(ex.detail || tr('Backup failed.')) } finally { setBusy(false) }
+    catch (ex) { setMsg(getErrorMessage(ex, tr('Backup failed.'))) } finally { setBusy(false) }
   }
 
   async function download(b) {
     try {
       const res = await fetch(BackupAPI.download(b.id), { headers: { Authorization: `Bearer ${getToken()}` } })
+      if (!res.ok) {
+        // Never save an error page as the backup file
+        let detail = ''
+        try { detail = (await res.json())?.detail } catch { /* not JSON */ }
+        setMsg(typeof detail === 'string' && detail ? tr(detail) : tr('Download failed.'))
+        return
+      }
       const blob = await res.blob()
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a'); a.href = url; a.download = b.filename; a.click(); URL.revokeObjectURL(url)
@@ -68,7 +75,7 @@ export default function BackupRestore() {
       const snapshot = JSON.parse(await file.text())
       const validation = await BackupAPI.validate(snapshot)
       setRestore({ snapshot, validation, filename: file.name })
-    } catch (ex) { setMsg(ex.detail || tr('Invalid backup file — could not read or validate.')) }
+    } catch (ex) { setMsg(getErrorMessage(ex?.detail ? ex : null, tr('Invalid backup file — could not read or validate.'))) }
   }
 
   async function confirmRestore() {
@@ -76,7 +83,7 @@ export default function BackupRestore() {
     try {
       const r = await BackupAPI.restore(restore.snapshot)
       setRestore({ result: r }); load()
-    } catch (ex) { setMsg(ex.detail || tr('Restore failed.')); setRestore(null) } finally { setBusy(false) }
+    } catch (ex) { setMsg(getErrorMessage(ex, tr('Restore failed.'))); setRestore(null) } finally { setBusy(false) }
   }
 
   if (!isAdmin) return (

@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react'
+import React, { useEffect, useRef, useState, useMemo } from 'react'
 import { Plus, Pencil, Trash2, X, Save, Search, Info, ArrowUp, ArrowDown, ChevronsUpDown } from 'lucide-react'
 import { PageTitle, StatTile, KpiGrid, Pill, num } from './ui.jsx'
 import { useSortableTable, SortPanel, SortIndicator, UnsortedIndicator } from '../common/SortableTable.jsx'
@@ -8,6 +8,8 @@ import { Select, DateField, Checkbox, NumberField, CountryCodeSelect, getCountry
 import { confirmDialog, toast } from '../common/Dialog.jsx'
 import { T, tr, personName, useLang } from '../../i18n/LanguageContext.jsx'
 import { sanitizeName, sanitizePhone, validateName, validatePhone, validateEmail } from '../../lib/validation.js'
+import { getErrorMessage } from '../../api/client.js'
+import ResetButton from '../common/ResetButton.jsx'
 
 // Generic list + drawer master screen.
 // config: { title, subtitle, api, statCards, columns, fields, searchPlaceholder, addLabel, entity, sortColumns }
@@ -61,6 +63,9 @@ export default function MasterScreen({ config }) {
   const [status, setStatus] = useState('')
   const [drawer, setDrawer] = useState(null)
   const [err, setErr] = useState('')
+  // Save is disabled while a save is in flight — a double click made two records
+  const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)
   const [fieldErrors, setFieldErrors] = useState({})
   const [loading, setLoading] = useState(true)
   const [loadErr, setLoadErr] = useState('')
@@ -87,7 +92,7 @@ export default function MasterScreen({ config }) {
         setItems(uniqueItems)
         if (s) setStats(s)
       })
-      .catch((ex) => { setLoadErr(ex?.detail || LOAD_ERROR); setItems([]) })
+      .catch((ex) => { setLoadErr(getErrorMessage(ex, LOAD_ERROR)); setItems([]) })
       .finally(() => setLoading(false))
   }
   // Auto-search when filters change
@@ -103,7 +108,9 @@ export default function MasterScreen({ config }) {
   const clearFieldError = (k) => setFieldErrors((p) => ({ ...p, [k]: null }))
 
   async function save(e) {
-    e.preventDefault(); setErr('')
+    e.preventDefault()
+    if (savingRef.current) return
+    setErr('')
 
     // Validate fields with validation types
     const errors = {}
@@ -120,6 +127,13 @@ export default function MasterScreen({ config }) {
         const result = validateEmail(drawer.data[f.k])
         if (!result.valid) errors[f.k] = result.error
       }
+      // FORM-RULES 2026-12-09: every required field filled, numbers valid and not below 0, end date ≥ start
+      const v = drawer.data[f.k]
+      if (f.required && f.type !== 'name' && ['text', 'select', 'date', 'number', 'textarea', undefined].includes(f.type) && !String(v ?? '').trim()) {
+        errors[f.k] = tr('This field is required.')
+      }
+      if (f.type === 'number' && String(v ?? '').trim() !== '' && !(Number(v) >= 0)) errors[f.k] = tr('Must be a valid number')
+      if (f.type === 'date' && f.minFrom && v && drawer.data[f.minFrom] && v < drawer.data[f.minFrom]) errors[f.k] = tr('End date must be after start date')
     })
 
     if (Object.keys(errors).length > 0) {
@@ -135,13 +149,15 @@ export default function MasterScreen({ config }) {
       // Convert empty optional strings to null for proper backend validation
       if (['email', 'phone', 'text'].includes(f.type) && !f.required && d[f.k] === '') d[f.k] = null
     })
+    savingRef.current = true; setSaving(true)
     try {
       if (drawer.mode === 'create') await api.create(d)
       else await api.update(d.id, d)
       setDrawer(null); load()
-    } catch (ex) { setErr(ex.detail || ex.message || tr('Failed to save.')) }
+    } catch (ex) { setErr(getErrorMessage(ex, tr('Failed to save.'))) }
+    finally { savingRef.current = false; setSaving(false) }
   }
-  async function remove(row) { if (await confirmDialog({ title: tr(`Delete this ${entity}?`), message: tr('This cannot be undone.'), tone: 'danger', confirmLabel: tr('Delete') })) { try { await api.remove(row.id); toast(tr(`${entity} deleted.`)); load() } catch (ex) { toast(ex.detail || tr('Failed'), 'error') } } }
+  async function remove(row) { if (await confirmDialog({ title: tr(`Delete this ${entity}?`), message: tr('This cannot be undone.'), tone: 'danger', confirmLabel: tr('Delete') })) { try { await api.remove(row.id); toast(tr(`${entity} deleted.`)); load() } catch (ex) { toast(getErrorMessage(ex, tr('Failed')), 'error') } } }
 
   const statusOf = (row) => (row.active !== undefined ? (row.active ? 'Active' : 'Inactive') : row.status)
 
@@ -232,7 +248,7 @@ export default function MasterScreen({ config }) {
                   <td className="px-4 py-3.5"><Pill tone={statusOf(row) === 'Active' ? 'green' : 'gray'}>{statusOf(row)}</Pill></td>
                   <td className="px-4 py-3.5">
                     <div className="flex items-center gap-2">
-                      {canWrite && <button onClick={() => { setErr(''); setDrawer({ mode: 'edit', data: { ...empty, ...row } }) }} title={tr("Edit")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-maroon-600 hover:bg-maroon-50"><Pencil size={15} /></button>}
+                      {canWrite && <button onClick={() => { setErr(''); setDrawer({ mode: 'edit', data: { ...empty, ...row }, orig: { ...empty, ...row } }) }} title={tr("Edit")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-maroon-600 hover:bg-maroon-50"><Pencil size={15} /></button>}
                       {isAdmin && <button onClick={() => remove(row)} title={tr("Delete")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-800 hover:text-red-600 hover:border-red-300"><Trash2 size={15} /></button>}
                     </div>
                   </td>
@@ -278,14 +294,14 @@ export default function MasterScreen({ config }) {
                   ) : f.type === 'active' ? (
                     <Select className="input" value={drawer.data.active ? tr('Active') : tr('Inactive')} onChange={(e) => setD({ active: e.target.value === 'Active' })}><option value="Active">{tr("Active")}</option><option value="Inactive">{tr("Inactive")}</option></Select>
                   ) : f.type === 'textarea' ? (
-                    <textarea className="input min-h-[4.5rem]" value={drawer.data[f.k] || ''} onChange={(e) => setD({ [f.k]: e.target.value })} />
+                    <textarea className="input min-h-[4.5rem]" maxLength={f.maxLength || 500} value={drawer.data[f.k] || ''} onChange={(e) => setD({ [f.k]: e.target.value })} />
                   ) : f.type === 'date' ? (
-                    <DateField required={f.required} className="input" value={drawer.data[f.k] || ''} onChange={(e) => setD({ [f.k]: e.target.value })} />
+                    <DateField required={f.required} className="input" min={f.minFrom ? drawer.data[f.minFrom] || undefined : undefined} value={drawer.data[f.k] || ''} onChange={(e) => { clearFieldError(f.k); setD({ [f.k]: e.target.value }) }} />
                   ) : f.type === 'number' ? (
-                    <NumberField step="0.01" min="0" required={f.required} prefix={f.prefix} value={drawer.data[f.k]} onChange={(e) => setD({ [f.k]: e.target.value })} />
+                    <NumberField step="0.01" min="0" max="99999999" required={f.required} prefix={f.prefix} value={drawer.data[f.k]} onChange={(e) => { clearFieldError(f.k); setD({ [f.k]: e.target.value }) }} />
                   ) : f.type === 'name' ? (
                     <>
-                      <input required={f.required} className={`input ${fieldErrors[f.k] ? 'border-red-400' : ''}`}
+                      <input required={f.required} maxLength={f.maxLength || 120} className={`input ${fieldErrors[f.k] ? 'border-red-400' : ''}`}
                         placeholder={f.placeholder ? tr(f.placeholder) : tr(f.label)} value={drawer.data[f.k] || ''}
                         onChange={(e) => { clearFieldError(f.k); setD({ [f.k]: sanitizeName(e.target.value) }) }} />
                       {fieldErrors[f.k] && <div className="text-[0.7rem] text-red-500 mt-0.5">{fieldErrors[f.k]}</div>}
@@ -302,7 +318,7 @@ export default function MasterScreen({ config }) {
                     </>
                   ) : f.type === 'email' ? (
                     <>
-                      <input type="text" inputMode="email" autoComplete="email" className={`input ${fieldErrors[f.k] ? 'border-red-400' : ''}`}
+                      <input type="text" inputMode="email" autoComplete="email" maxLength={f.maxLength || 100} className={`input ${fieldErrors[f.k] ? 'border-red-400' : ''}`}
                         placeholder={tr("Enter Email")} value={drawer.data[f.k] || ''} onChange={(e) => { clearFieldError(f.k); setD({ [f.k]: e.target.value }) }} />
                       {fieldErrors[f.k] && <div className="text-[0.7rem] text-red-500 mt-0.5">{fieldErrors[f.k]}</div>}
                     </>
@@ -311,15 +327,21 @@ export default function MasterScreen({ config }) {
                   ) : f.type === 'multiselect' ? (
                     <MultiCheck options={f.options || []} value={drawer.data[f.k] || []} onChange={(v) => setD({ [f.k]: v })} />
                   ) : (
-                    <input required={f.required} className="input" placeholder={tr(f.placeholder)} value={drawer.data[f.k] || ''} onChange={(e) => setD({ [f.k]: e.target.value })} />
+                    <input required={f.required} maxLength={f.maxLength || 160} className={`input ${fieldErrors[f.k] ? 'border-red-400' : ''}`} placeholder={tr(f.placeholder)} value={drawer.data[f.k] || ''} onChange={(e) => { clearFieldError(f.k); setD({ [f.k]: e.target.value }) }} />
                   )}
+                  {['text', 'date', 'number', 'textarea', 'select'].includes(f.type) && fieldErrors[f.k] && <div className="text-[0.7rem] text-red-500 mt-0.5">{fieldErrors[f.k]}</div>}
                 </div>
               ))}
               {err && <div className="text-[0.8125rem] text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">{err}</div>}
             </div>
+            {/* (Reset ·) Save (FORM-RULES 2026-12-09): no Cancel — the X / a click outside closes the drawer;
+                Reset only on a long form (5+ fields to fill) */}
             <div className="px-6 py-4 border-t border-gray-100 flex gap-3 sticky bottom-0 bg-white">
-              <button type="button" onClick={() => setDrawer(null)} className="btn-outline flex-1 justify-center"><T>Cancel</T></button>
-              <button className="btn-maroon flex-1 justify-center"><Save size={15} />{' '}<T>Save</T></button>
+              {fields.filter((f) => f.type !== 'active' && f.label).length >= 5 && (
+                <ResetButton disabled={saving} className="justify-center shrink-0"
+                  onReset={() => { setErr(''); setFieldErrors({}); setDrawer({ ...drawer, data: { ...(drawer.orig || empty) } }) }} />
+              )}
+              <button type="submit" disabled={saving} className="btn-maroon flex-1 justify-center disabled:opacity-50"><Save size={15} />{' '}{saving ? tr('Saving…') : tr('Save')}</button>
             </div>
           </form>
         </div>

@@ -53,7 +53,8 @@ export default function Contact() {
     setBusy(true); setError('')
     try {
       // through the API client so the live site reaches the API host (VITE_API_BASE_URL), not itself
-      await api.post('/public/contact', form, { auth: false })
+      const mobile = form.mobile.trim() && form.countryCode !== '+91' ? `${form.countryCode}${form.mobile.trim()}` : form.mobile.trim()
+      await api.post('/public/contact', { ...form, mobile }, { auth: false })
       setDone(true)
     } catch (ex) {
       setError(getErrorMessage(ex, 'Could not send your message. Please try again.'))

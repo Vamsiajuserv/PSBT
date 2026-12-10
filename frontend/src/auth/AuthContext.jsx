@@ -21,8 +21,10 @@ export function AuthProvider({ children }) {
         try {
           const me = await AuthAPI.me()
           if (alive) applyUser(me)
-        } catch {
-          if (alive) signOut()
+        } catch (ex) {
+          // Only a rejected session signs out; a network blip or server error on
+          // reload keeps the cached user (the next call retries).
+          if (alive && ex?.status === 401) signOut()
         }
       } else if (loadUser()) {
         // A cached user with no token is a stale/expired session — treat as
@@ -54,6 +56,13 @@ export function AuthProvider({ children }) {
     setUser(null)
   }
 
+  // User-initiated sign out: end the server session first (revokes the token and
+  // clears the cookie); a failure there must not keep the user signed in here.
+  async function logout() {
+    try { await AuthAPI.logout() } catch { /* already expired / offline — sign out locally anyway */ }
+    signOut()
+  }
+
   // Update user state (e.g., after password change)
   function updateUser(u) {
     applyUser(u)
@@ -63,7 +72,7 @@ export function AuthProvider({ children }) {
   const session = user ? { type: 'staff', role: user.role, name: user.name, email: user.email } : null
 
   return (
-    <AuthCtx.Provider value={{ user, session, ready, completeLogin, logout: signOut, updateUser }}>
+    <AuthCtx.Provider value={{ user, session, ready, completeLogin, logout, updateUser }}>
       {children}
     </AuthCtx.Provider>
   )

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { X, Plus, Trash2, Search, Banknote, Receipt as ReceiptIcon, Gavel, PackageX } from 'lucide-react'
 import { AuctionAPI, StoresAPI, SettingsAPI, getErrorMessage } from '../../../api/client.js'
 import { Pill, inr } from '../../../components/admin/ui.jsx'
@@ -36,16 +36,18 @@ export const saleAsPayable = (au, sale) => ({
 export const lotPaidCount = (au) => (au.sales || []).filter((s) => s.payment_status === 'Paid').length
 
 // ── Create an auction from stock ─────────────────────────────────────────────
-// preset: { category_id, piece_ids, base_price, title?, notes? } — opened from Unsold Items to re-auction them,
-// or from Deity-Used Items to auction those pieces first
+// preset: { category_id, piece_ids, base_price?, prices?, title?, notes? } — opened from Unsold Items to re-auction
+// them (prices: each piece's last base, per piece), or from Deity-Used Items to auction those pieces first.
+// Every item has its own base price (2026-12-10); the committee member who will be present approves the result.
 export function StockAuctionDrawer({ onClose, onCreated, preset }) {
+  const { lang } = useLang()
   // Auctions are planned up to the Advance Booking window ahead (Settings, 90 days by default)
   const [maxDate, setMaxDate] = useState(() => addDaysISO(todayISO(), 90))
   useEffect(() => { SettingsAPI.config().then((c) => { if (Number.isInteger(c?.advance_booking_max_days)) setMaxDate(addDaysISO(todayISO(), c.advance_booking_max_days)) }).catch(() => {}) }, [])
   const [cats, setCats] = useState([])
   // starting values (also used by Reset)
   const startCat = preset ? String(preset.category_id) : ''
-  const startF = () => ({ base_price: preset?.base_price ? String(preset.base_price) : '', auction_date: todayISO(), start_time: '', description: '',
+  const startF = () => ({ committee_member_id: '', auction_date: todayISO(), start_time: '', description: '',
     notes: preset ? (preset.notes ?? tr('Re-auction of unsold items')) : '' })
   const presetPicks = (list) => Object.fromEntries(preset.piece_ids.filter((id) => list.some((p) => p.id === id)).map((id) => [id, true]))
   const [catId, setCatId] = useState(startCat)
@@ -56,7 +58,13 @@ export function StockAuctionDrawer({ onClose, onCreated, preset }) {
   const [range, setRange] = useState({ from: '', to: '' })
   const [count, setCount] = useState('')
   const [f, setF] = useState(startF)
+  const [prices, setPrices] = useState({})       // item id → base price typed for that row (a bundle line: for all its pieces)
+  const [allPrice, setAllPrice] = useState('')   // "same price for every piece" helper
+  const [members, setMembers] = useState([])     // active committee members (+ has_login)
+  useEffect(() => { AuctionAPI.members().then((r) => setMembers(r.items || [])).catch(() => setMembers([])) }, [])
   const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)          // one click saves once (FORM-RULES 2026-12-09)
+  const [formErr, setFormErr] = useState('') // the form's problem, one line above the buttons
   useEffect(() => { StoresAPI.categories().then((r) => setCats((r.items || []).filter((c) => c.tracking === 'Tagged' && c.auctionable !== false))).catch(() => setCats([])) }, [])
   useEffect(() => {
     setPicked({}); setPieces([])
@@ -76,6 +84,20 @@ export function StockAuctionDrawer({ onClose, onCreated, preset }) {
   const chosen = pieces.filter((p) => picked[p.id])
   const nOf = (p) => (p.bundle ? Math.round(Number(howMany[p.id] ?? p.pieces)) || 0 : 1)
   const chosenPieces = chosen.reduce((n, p) => n + nOf(p), 0)
+  // a row's base: what was typed, else the preset's per-piece price × its pieces
+  const priceOf = (p) => {
+    if (prices[p.id] !== undefined) return prices[p.id]
+    const each = preset?.prices?.[p.id] ?? preset?.base_price
+    return each ? String(Number(each) * nOf(p)) : ''
+  }
+  const priceBad = (p) => !(Number(priceOf(p)) > 0)
+  const lotTotal = chosen.reduce((s, p) => s + (Number(priceOf(p)) || 0), 0)
+  const fillAll = () => {
+    if (!(Number(allPrice) > 0)) { setFormErr(tr('Enter a base price above ₹0 for every item.')); return }
+    setFormErr('')
+    setPrices((x) => ({ ...x, ...Object.fromEntries(chosen.map((p) => [p.id, String(Number(allPrice) * nOf(p))])) }))
+  }
+  const member = members.find((m) => String(m.id) === String(f.committee_member_id))
   const pickRange = () => {
     const a = range.from.trim().toUpperCase(), b = range.to.trim().toUpperCase() || a
     const hit = pieces.filter((p) => p.tag_id >= a && p.tag_id <= b)
@@ -94,27 +116,39 @@ export function StockAuctionDrawer({ onClose, onCreated, preset }) {
   }
   // Reset (client, 2026-11-20): back to the drawer's opening values (picked pieces too; a changed type reloads its pieces)
   const reset = () => {
-    setQ(''); setRange({ from: '', to: '' }); setCount(''); setF(startF()); setHowMany({})
+    setQ(''); setRange({ from: '', to: '' }); setCount(''); setF(startF()); setHowMany({}); setPrices({}); setAllPrice(''); setFormErr('')
     if (catId === startCat) setPicked(preset && startCat ? presetPicks(pieces) : {})
     else setCatId(startCat)
   }
   async function save(e) {
     e.preventDefault()
-    if (!chosen.length) { toast(tr('Pick at least one piece.'), 'error'); return }
+    if (savingRef.current) return
+    // Every field is checked before sending; the message shows above the buttons (FORM-RULES 2026-12-09)
     const badN = chosen.find((p) => p.bundle && !(nOf(p) >= 1 && nOf(p) <= p.pieces))
-    if (badN) { toast(`${badN.tag_id}: ${tr('enter how many pieces — 1 to')} ${badN.pieces}.`, 'error'); return }
-    if (maxDate && f.auction_date > maxDate) { toast(tr('The auction date is too far ahead.'), 'error'); return }
+    const badPrice = chosen.find(priceBad)
+    const err = !chosen.length ? tr('Pick at least one piece.')
+      : badN ? `${badN.tag_id}: ${tr('enter how many pieces — 1 to')} ${badN.pieces}.`
+      : badPrice ? `${badPrice.tag_id}: ${tr('Enter a base price above ₹0 for every item.')}`
+      : !f.committee_member_id ? tr('Choose the committee member who will be present at the auction.')
+      : !f.auction_date ? tr('Select the auction date.')
+      : f.auction_date < todayISO() ? tr('The auction date cannot be in the past.')
+      : maxDate && f.auction_date > maxDate ? tr('The auction date is too far ahead.')
+      : !f.start_time ? tr('Select the start time.') : ''
+    if (err) { setFormErr(err); return }
+    setFormErr('')
+    savingRef.current = true
     setSaving(true)
     try {
       const au = await AuctionAPI.createStock({
-        category_id: Number(catId), piece_ids: chosen.map((p) => p.id), base_price: Number(f.base_price),
+        category_id: Number(catId), items: chosen.map((p) => ({ piece_id: p.id, base_price: Number(priceOf(p)) })),
+        committee_member_id: Number(f.committee_member_id),
         pieces: Object.fromEntries(chosen.filter((p) => p.bundle).map((p) => [p.id, nOf(p)])),
         auction_date: f.auction_date, start_time: to12h(f.start_time), description: f.description || null, notes: f.notes || null,
       })
       toast(`${au.code}: ${chosenPieces} ${tr('pieces put in auction')}`)
       onCreated?.(au)
-    } catch (ex) { toast(errText(ex, 'Could not create the auction.'), 'error') }
-    finally { setSaving(false) }
+    } catch (ex) { setFormErr(errText(ex, 'Could not create the auction.')) }
+    finally { savingRef.current = false; setSaving(false) }
   }
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
@@ -122,7 +156,7 @@ export function StockAuctionDrawer({ onClose, onCreated, preset }) {
       <form onSubmit={save} className="relative w-full max-w-2xl bg-white h-full overflow-y-auto shadow-2xl flex flex-col">
         <div className="px-6 py-5 border-b border-gray-100 flex items-start justify-between">
           <div><h3 className="font-serif text-xl font-bold text-maroon-800">{preset ? (preset.title || <T>Re-auction Unsold Items</T>) : <T>Auction from Stock</T>}</h3>
-            <p className="text-[0.8125rem] text-gray-500 mt-0.5"><T>Pick tagged pieces from the store. They show as In Auction until the result is recorded. The committee approves the auction first.</T></p></div>
+            <p className="text-[0.8125rem] text-gray-500 mt-0.5"><T>Pick tagged pieces from the store and give each its base price. They show as In Auction until the result is approved by the committee member present.</T></p></div>
           <button type="button" onClick={onClose} className="text-gray-400 hover:text-maroon-700" aria-label={tr('Close')}><X size={20} /></button>
         </div>
         <div className="px-6 py-5 space-y-4 flex-1">
@@ -164,10 +198,45 @@ export function StockAuctionDrawer({ onClose, onCreated, preset }) {
               </div>
             </div>
           )}
+          {chosen.length > 0 && (
+            <div className="border border-gray-200 rounded-lg">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-gray-100 bg-gray-50/60">
+                <span className="text-[0.8125rem] font-semibold text-gray-700"><T>Base price of each item *</T></span>
+                <span className="flex items-center gap-1.5">
+                  <input type="number" min="1" step="1" className="input !py-1 !w-[6.5rem]" value={allPrice} onChange={(e) => setAllPrice(e.target.value)}
+                    placeholder="₹" aria-label={tr('Same price for every piece')} />
+                  <button type="button" onClick={fillAll} className="btn-outline !py-1 !px-2.5 text-[0.75rem]"><T>Same price for every piece</T></button>
+                </span>
+              </div>
+              <table className="w-full text-[0.8125rem]">
+                <tbody className="divide-y divide-gray-100">
+                  {chosen.map((p) => (
+                    <tr key={p.id}>
+                      <td className="px-3 py-1.5 font-mono font-semibold text-maroon-700 whitespace-nowrap">{p.bundle ? `${p.tag_id} ×${nOf(p)}` : p.tag_id}</td>
+                      <td className="px-3 py-1.5 text-gray-600 truncate max-w-[14rem]">{tr(p.description || p.item_name)}{p.bundle ? ` · ${tr('price for all')} ${nOf(p)}` : ''}</td>
+                      <td className="px-3 py-1.5 w-[9.5rem]">
+                        <NumberField min="1" step="1" prefix="₹" value={priceOf(p)} title={`${p.tag_id} ${tr("Base price")}`}
+                          onChange={(e) => setPrices((x) => ({ ...x, [p.id]: e.target.value }))} />
+                        {formErr && priceBad(p) && <div className="text-[0.6875rem] text-red-600 mt-0.5"><T>Enter a base price above ₹0.</T></div>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot><tr className="bg-gray-50/60 font-semibold">
+                  <td className="px-3 py-2" colSpan={2}>{tr('Lot base')} ({chosenPieces} {tr('piece(s)')})</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{inr(lotTotal)}</td>
+                </tr></tfoot>
+              </table>
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-3">
-            <div><label className="label"><T>Base price per piece (₹) *</T></label>
-              <NumberField required min="1" step="1" prefix="₹" value={f.base_price} onChange={(e) => setF({ ...f, base_price: e.target.value })} />
-              {chosen.length > 0 && f.base_price && <div className="text-[0.6875rem] text-gray-500 mt-1">{tr('Lot base')}: {inr(Number(f.base_price) * chosenPieces)}</div>}</div>
+            <div className="col-span-2"><label className="label"><T>Committee member present *</T></label>
+              <Select className="input" value={f.committee_member_id} onChange={(e) => setF({ ...f, committee_member_id: e.target.value })}>
+                <option value="">{tr('Select')}</option>
+                {members.map((m) => <option key={m.id} value={m.id}>{personName(m, lang)}{m.designation ? ` (${tr(m.designation)})` : ''}{m.has_login ? '' : ` — ${tr('no login')}`}</option>)}
+              </Select>
+              <div className={`text-[0.6875rem] mt-1 ${member && !member.has_login ? 'text-amber-700' : 'text-gray-500'}`}>
+                {member && !member.has_login ? tr('This member has no login — the Administrator approves the result.') : tr('This member approves the result (Sold / Unsold).')}</div></div>
             <div><label className="label"><T>Auction Date *</T></label>
               <DateField required min={todayISO()} max={maxDate} value={f.auction_date} onChange={(e) => setF({ ...f, auction_date: e.target.value })} /></div>
             <div><label className="label"><T>Start Time *</T></label>
@@ -178,10 +247,13 @@ export function StockAuctionDrawer({ onClose, onCreated, preset }) {
               <input className="input" maxLength={250} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} placeholder={tr('e.g. Silk border panchas, white')} /></div>
           </div>
         </div>
-        <div className="px-6 py-4 border-t border-gray-100 flex gap-3 sticky bottom-0 bg-white">
-          <button type="button" onClick={onClose} className="btn-outline flex-1 justify-center"><T>Cancel</T></button>
+        {/* Reset · main (FORM-RULES 2026-12-09); no Cancel — the X / a click outside closes the drawer */}
+        <div className="px-6 py-4 border-t border-gray-100 sticky bottom-0 bg-white">
+          {formErr && <div className="text-[0.75rem] text-red-600 mb-2">{formErr}</div>}
+          <div className="flex gap-3">
           <ResetButton onReset={reset} disabled={saving} className="justify-center !px-3 shrink-0" />
-          <button disabled={saving} className="btn-maroon flex-1 justify-center disabled:opacity-60">{saving ? tr('Saving…') : `${tr('Create Auction')} (${chosenPieces})`}</button>
+          <button type="submit" disabled={saving} className="btn-maroon flex-1 justify-center disabled:opacity-60">{saving ? tr('Saving…') : `${tr('Create Auction')} (${chosenPieces})`}</button>
+          </div>
         </div>
       </form>
     </div>
@@ -203,6 +275,8 @@ export function LotResultModal({ auction, onClose, onSaved }) {
   const [lines, setLines] = useState(startLines)
   const [bids, setBids] = useState(String(auction.bids ?? 0))
   const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)          // one click saves once (FORM-RULES 2026-12-09)
+  const [formErr, setFormErr] = useState('') // the form's problem, one line above the buttons
   const byId = useMemo(() => Object.fromEntries(auction.pieces.map((p) => [p.id, p])), [auction])
   const taken = (exceptLine) => new Set(lines.flatMap((l, i) => (i === exceptLine ? [] : l.piece_ids)))
   const unsold = auction.pieces.filter((p) => !lines.some((l) => l.piece_ids.includes(p.id)))
@@ -215,31 +289,40 @@ export function LotResultModal({ auction, onClose, onSaved }) {
   const used = lines.filter((l) => l.buyer_name.trim() || l.buyer_mobile.trim() || l.amount || l.devotee_id)
 
   async function submit(sold) {
+    if (savingRef.current) return
+    savingRef.current = true
     setSaving(true)
     try {
       await AuctionAPI.lotResult(auction.id, {
         bids: Number(bids) || 0,
         lines: sold.map((l) => ({ buyer_name: l.buyer_name.trim(), buyer_mobile: l.buyer_mobile.trim() || null, devotee_id: l.devotee_id || null, piece_ids: l.piece_ids, amount: Number(l.amount) })),
       })
-      toast(sold.length ? tr('Result recorded.') : tr('Recorded as unsold — the pieces are back in their store.'))
+      toast(sold.length ? tr('Result recorded — sent for approval.') : tr('Recorded as unsold — sent for approval.'))
       onSaved?.()
-    } catch (ex) { toast(errText(ex, 'Could not record the result.'), 'error') }
-    finally { setSaving(false) }
+    } catch (ex) { setFormErr(errText(ex, 'Could not record the result.')) }
+    finally { savingRef.current = false; setSaving(false) }
   }
 
   async function save(e) {
     e.preventDefault()
+    if (savingRef.current) return
+    // The message shows above the buttons, not as a toast (FORM-RULES 2026-12-09)
+    const fail = (msg) => { setFormErr(msg) }
     // A blank form is no longer saved silently as unsold — that is the Unsold button's job
-    if (!used.length) { toast(tr('Enter the buyer for the pieces sold, or click Unsold if nothing was sold.'), 'error'); return }
+    if (!used.length) { fail(tr('Enter the buyer for the pieces sold, or click Unsold if nothing was sold.')); return }
     const no = (k) => `${tr('Buyer')} ${lines.indexOf(used[k]) + 1}`
     const noName = used.findIndex((l) => !NAME_OK(l.buyer_name))
-    if (noName >= 0) { toast(`${no(noName)}: ${tr("enter the buyer's name — it goes on the receipt.")}`, 'error'); return }
+    if (noName >= 0) { fail(`${no(noName)}: ${tr("enter the buyer's name — it goes on the receipt.")}`); return }
     const noMob = used.findIndex((l) => !MOBILE_OK.test(l.buyer_mobile))
-    if (noMob >= 0) { toast(`${no(noMob)}: ${tr("enter the buyer's 10-digit mobile number.")}`, 'error'); return }
+    if (noMob >= 0) { fail(`${no(noMob)}: ${tr("enter the buyer's 10-digit mobile number.")}`); return }
     const noItems = used.findIndex((l) => !l.piece_ids.length)
-    if (noItems >= 0) { toast(`${no(noItems)}: ${tr('no items — tick the items this buyer took.')}`, 'error'); return }
+    if (noItems >= 0) { fail(`${no(noItems)}: ${tr('no items — tick the items this buyer took.')}`); return }
     const noAmt = used.findIndex((l) => !(Number(l.amount) > 0))
-    if (noAmt >= 0) { toast(`${no(noAmt)}: ${tr('enter the amount.')}`, 'error'); return }
+    if (noAmt >= 0) { fail(`${no(noAmt)}: ${tr('enter the amount.')}`); return }
+    const low = used.findIndex((l) => Number(l.amount) < base(l))
+    if (low >= 0) { fail(`${no(low)}: ${tr('amount is below the base')}`); return }
+    if (bids !== '' && !/^\d+$/.test(String(bids))) { fail(tr('Must be a whole number')); return }
+    setFormErr('')
     await submit(used)
   }
 
@@ -248,10 +331,10 @@ export function LotResultModal({ auction, onClose, onSaved }) {
     const n = piecesOf(auction.pieces)
     const ok = await confirmDialog({
       title: tr('Mark whole lot unsold?'), confirmLabel: tr('Mark Unsold'),
-      message: `${n} ${tr('piece(s)')} (${tagRange(auction.pieces.map((p) => p.tag_id))}) ${tr('will go back to their store location and appear in Unsold Items.')}`
+      message: `${n} ${tr('piece(s)')} (${tagRange(auction.pieces.map((p) => p.tag_id))}) ${tr('go back to their store location once the result is approved.')}`
         + (used.length ? `\n\n${tr('The buyer details entered here will be cleared.')}` : ''),
     })
-    if (ok) await submit([])
+    if (ok) { setFormErr(''); await submit([]) }
   }
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
@@ -259,7 +342,7 @@ export function LotResultModal({ auction, onClose, onSaved }) {
       <form onSubmit={save} className="relative w-full max-w-2xl bg-white h-full overflow-y-auto shadow-2xl flex flex-col">
         <div className="px-6 py-5 border-b border-gray-100 flex items-start justify-between">
           <div><h3 className="font-serif text-xl font-bold text-maroon-800"><T>Record Result</T></h3>
-            <p className="text-[0.8125rem] text-gray-500 mt-0.5">{auction.code} · {tr(auction.item)} · {tr('base')} {inr(auction.pieces[0]?.base_price)} {tr('each')}</p></div>
+            <p className="text-[0.8125rem] text-gray-500 mt-0.5">{auction.code} · {tr(auction.item)} · {tr('base')} {inr(auction.base_amount)}</p></div>
           <button type="button" onClick={onClose} className="text-gray-400 hover:text-maroon-700" aria-label={tr('Close')}><X size={20} /></button>
         </div>
         <div className="px-6 py-5 space-y-4 flex-1">
@@ -299,15 +382,18 @@ export function LotResultModal({ auction, onClose, onSaved }) {
           </div>
           <div className="bg-amber-50/70 border border-amber-100 rounded-lg px-3 py-2.5 text-[0.8125rem] text-gray-700">
             <b>{tr('Unsold')}: {piecesOf(unsold)}</b>{unsold.length ? ` — ${tagRange(unsold.map((p) => p.tag_id))}` : ''}
-            <div className="text-[0.75rem] text-gray-500 mt-0.5"><T>Unsold pieces go back to their store location when you save. You can correct the result until a buyer pays.</T></div>
+            <div className="text-[0.75rem] text-gray-500 mt-0.5"><T>The result goes to the committee member present for approval. Stock moves (sold pieces out, unsold back to the store) only after approval. You can correct it until a buyer pays.</T></div>
           </div>
         </div>
-        <div className="px-6 py-4 border-t border-gray-100 flex gap-3 sticky bottom-0 bg-white">
-          <button type="button" onClick={onClose} className="btn-outline flex-1 justify-center"><T>Cancel</T></button>
+        {/* Reset · Unsold · Save Result (FORM-RULES 2026-12-09); no Cancel — the X / a click outside closes it */}
+        <div className="px-6 py-4 border-t border-gray-100 sticky bottom-0 bg-white">
+          {formErr && <div className="text-[0.75rem] text-red-600 mb-2">{formErr}</div>}
+          <div className="flex gap-3">
           {/* Reset (client, 2026-11-20): back to this lot's opening values */}
-          <ResetButton onReset={() => { setLines(startLines()); setBids(String(auction.bids ?? 0)) }} disabled={saving} className="justify-center !px-3 shrink-0" />
+          <ResetButton onReset={() => { setLines(startLines()); setBids(String(auction.bids ?? 0)); setFormErr('') }} disabled={saving} className="justify-center !px-3 shrink-0" />
           <button type="button" onClick={markUnsold} disabled={saving} className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-orange-300 bg-orange-50 text-orange-700 font-semibold text-sm px-4 py-2 hover:bg-orange-100 disabled:opacity-60"><PackageX size={15} /><T>Unsold</T></button>
-          <button disabled={saving} className="btn-maroon flex-1 justify-center disabled:opacity-60"><Gavel size={15} className="mr-1" />{saving ? tr('Saving…') : <T>Save Result</T>}</button>
+          <button type="submit" disabled={saving} className="btn-maroon flex-1 justify-center disabled:opacity-60"><Gavel size={15} className="mr-1" />{saving ? tr('Saving…') : <T>Save Result</T>}</button>
+          </div>
         </div>
       </form>
     </div>
@@ -360,7 +446,7 @@ export function LotBuyersModal({ auction, canCollect, isAdmin, onCollect, onRece
                   <td className="px-4 py-2.5"><Pill tone={s.payment_status === 'Paid' ? 'green' : s.payment_status === 'Not Paid' ? 'red' : 'amber'}>{tr(s.payment_status)}</Pill>
                     {s.payment_status === 'Paid' && <div className="text-[0.6875rem] text-gray-500 mt-0.5">{tr(s.payment_mode === 'UPI/QR Code' ? 'Online' : s.payment_mode)} · {s.receipt_no}</div>}</td>
                   <td className="px-4 py-2.5"><div className="flex gap-1.5 justify-end">
-                    {isAdmin && s.payment_status === 'Pending' && <button onClick={() => didNotPay(s)} title={tr('Buyer did not pay')} aria-label={tr('Buyer did not pay')} className="w-8 h-8 grid place-items-center rounded-lg border border-red-200 text-red-600 hover:bg-red-50"><PackageX size={15} /></button>}
+                    {isAdmin && approved && s.payment_status === 'Pending' && <button onClick={() => didNotPay(s)} title={tr('Buyer did not pay')} aria-label={tr('Buyer did not pay')} className="w-8 h-8 grid place-items-center rounded-lg border border-red-200 text-red-600 hover:bg-red-50"><PackageX size={15} /></button>}
                     {canCollect && approved && s.payment_status === 'Pending' && <button onClick={() => onCollect(saleAsPayable(auction, s))} title={tr('Collect payment')} aria-label={tr('Collect payment')} className="w-8 h-8 grid place-items-center rounded-lg border border-green-200 text-green-700 hover:bg-green-50"><Banknote size={15} /></button>}
                     {s.payment_status === 'Paid' && <button onClick={() => onReceipt(saleAsPayable(auction, s))} title={tr('Print receipt')} aria-label={tr('Print receipt')} className="w-8 h-8 grid place-items-center rounded-lg border border-blue-200 text-blue-700 hover:bg-blue-50"><ReceiptIcon size={15} /></button>}
                   </div></td>
@@ -373,7 +459,7 @@ export function LotBuyersModal({ auction, canCollect, isAdmin, onCollect, onRece
             <div className="px-4 py-3 text-[0.8125rem] text-gray-600 border-t border-gray-100"><b>{tr('Unsold')}</b> ({piecesOf(unsold)}): <span className="font-mono text-[0.72rem]">{unsold.map(lineTag).sort().join(', ')}</span>
               {approved && <span className="text-gray-500"> — {tr('back in store; put them in a new auction from stock.')}</span>}</div>
           )}
-          {!approved && <div className="px-4 py-3 text-[0.75rem] text-amber-700 border-t border-gray-100"><T>Payment can be collected once the result is recorded.</T></div>}
+          {!approved && <div className="px-4 py-3 text-[0.75rem] text-amber-700 border-t border-gray-100"><T>Payment can be collected once the result is approved.</T></div>}
         </div>
       </div>
     </div>

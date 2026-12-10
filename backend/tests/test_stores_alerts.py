@@ -155,6 +155,14 @@ class MoreStoresAlerts(unittest.TestCase):
         for who in ("store1", "c2", "acc"):
             self.assertEqual([x for x in sa.fetch(self.db, self.u[who]) if x["event"] == "open_sale"], [])
 
+    def test_open_sale_alert_counts_pieces_not_records(self):
+        """A bundle part of 3 pieces + a single piece on sale = "4 pieces", not 2 (2026-12-09)."""
+        from types import SimpleNamespace as NS
+        sa.open_sale_alert(self.db, [NS(id=1, tag_id="PAN-00001/1", item_name="Pancha", pieces=3),
+                                     NS(id=2, tag_id="PAN-00002", item_name="Pancha", pieces=None)], Decimal("100"), actor=self.u["c1"])
+        a = [x for x in sa.fetch(self.db, self.u["counter1"]) if x["event"] == "open_sale"]
+        self.assertEqual(a[0]["params"]["n"], 4)
+
     def short_receipt(self):
         from app.routers import stores_receive as srv
         last = self.db.query(Donation).order_by(Donation.id.desc()).first().id

@@ -10,7 +10,7 @@ from ..schemas import DevoteeCreate, DevoteeUpdate, DevoteeOut, PAN_UNCHANGED
 from ..security import RequireModule, require_admin, log_action, client_ip
 from ..helpers import gen_code, next_code_seq, validate_pagination, encrypt_pan, sort_expr
 from ..helpers import is_indian_mobile, clean_mobile, clean_email  # mobile / email format (2026-11-26)
-from ..helpers import ist_date_of
+from ..helpers import ist_date_of, ist_today, mask_pan
 
 router = APIRouter(prefix="/api/devotees", tags=["devotees"])
 
@@ -22,12 +22,12 @@ write = RequireModule("Devotees", write=True)
 def stats(db: Session = Depends(get_db), user=Depends(read)):
     total = db.query(func.count(Devotee.id)).scalar() or 0
     active = db.query(func.count(Devotee.id)).filter(Devotee.status == "Active").scalar() or 0
-    month_start = date.today().replace(day=1)
+    month_start = ist_today().replace(day=1)
     new_month = db.query(func.count(Devotee.id)).filter(Devotee.registered_on >= month_start).scalar() or 0
     repeat = db.query(func.count(func.distinct(Booking.devotee_id))).scalar() or 0
     # Devotee-Management KPIs (doc §Devotee Management)
     recent = db.query(func.count(Devotee.id)).filter(
-        Devotee.registered_on >= date.today() - timedelta(days=30)).scalar() or 0
+        Devotee.registered_on >= ist_today() - timedelta(days=30)).scalar() or 0
     with_donations = db.query(func.count(func.distinct(Donation.devotee_id))).filter(
         Donation.devotee_id.isnot(None)).scalar() or 0
     annadanam_beneficiaries = db.query(func.coalesce(func.sum(Annadanam.plates), 0)).filter(Annadanam.voided.isnot(True)).scalar() or 0
@@ -175,10 +175,23 @@ def devotee_summary(did: int, db: Session = Depends(get_db), user=Depends(read))
         raise HTTPException(404, "Devotee not found")
     total_bookings = db.query(func.count(Booking.id)).filter(Booking.devotee_id == did).scalar() or 0
     total_donations = db.query(func.count(Donation.id)).filter(Donation.devotee_id == did, Donation.voided.isnot(True)).scalar() or 0
-    spent = (db.query(func.coalesce(func.sum(Booking.amount), 0)).filter(Booking.devotee_id == did).scalar() or 0)
-    spent += (db.query(func.coalesce(func.sum(Donation.amount), 0)).filter(Donation.devotee_id == did, Donation.voided.isnot(True)).scalar() or 0)
+    spent = _paid_booking_total(db, db.query(Booking).filter(Booking.devotee_id == did).all())
+    spent += float(db.query(func.coalesce(func.sum(Donation.amount), 0)).filter(Donation.devotee_id == did, Donation.voided.isnot(True)).scalar() or 0)
     return {"total_bookings": total_bookings, "total_donations": total_donations,
             "total_spent": float(spent)}
+
+
+def _paid_booking_total(db: Session, bookings) -> float:
+    """Money a devotee really paid for poojas: paid bookings only, cancelled ones left out, and any
+    refund paid back on a booking taken off (cancelled / unpaid bookings used to be counted)."""
+    paid = [b for b in bookings if b.payment_status == "Paid" and b.status != "Cancelled"]
+    if not paid:
+        return 0.0
+    from ..models import Refund
+    refunded = dict(db.query(Refund.entity_id, func.coalesce(func.sum(Refund.amount), 0))
+                    .filter(Refund.entity_type == "Booking", Refund.entity_id.in_([b.id for b in paid]))
+                    .group_by(Refund.entity_id).all())
+    return float(sum(max(float(b.amount or 0) - float(refunded.get(b.id) or 0), 0) for b in paid))
 
 
 @router.get("/{did}/history")
@@ -243,7 +256,7 @@ def devotee_detail(did: int, db: Session = Depends(get_db), user=Depends(read)):
     bought.sort(key=lambda x: x["date"] or "", reverse=True)
 
     stats = {
-        "bookings": {"count": len(bookings), "amount": sum(money(b.amount) for b in bookings)},
+        "bookings": {"count": len(bookings), "amount": _paid_booking_total(db, bookings)},
         "donations": {"count": len(donations), "amount": sum(money(x.amount) for x in donations)},
         "annadanam": {"count": len(annadanam), "persons": sum(int(a.plates or 0) for a in annadanam)},
         "auction": {"count": len(auctions) + len(bought),
@@ -256,6 +269,9 @@ def devotee_detail(did: int, db: Session = Depends(get_db), user=Depends(read)):
             "id": d.id, "code": d.code, "name": d.name, "name_te": d.name_te, "mobile": d.mobile, "email": d.email,
             "address": d.address, "city": d.city, "gothram": d.gothram, "nakshatram": d.nakshatram,
             "preferred_language": d.preferred_language, "status": d.status,
+            # The profile cards, Notes box and Edit form read these; without them a save erased them
+            "rasi": d.rasi, "dob": str(d.dob) if d.dob else None, "notes": d.notes,
+            "pan_number": mask_pan(d.pan_number),   # masked like every other devotee response
             "registered_on": str(d.registered_on) if d.registered_on else None,
             "last_visit": str(d.last_visit) if d.last_visit else None,
             "total_transactions": total_txns,
@@ -332,6 +348,35 @@ def link_devotee_by_mobile(db: Session, name: str | None, mobile: str | None) ->
     return d.id
 
 
+def _check_devotee_form(data: dict) -> None:
+    """The Add / Edit Devotee form's rules, kept on the server too (FORM-RULES 2026-12-09): a name in
+    letters (2–120), a Telugu name without English letters, a date of birth not in the future, short
+    free-text fields. 422 with the screen's message; `data` is cleaned in place."""
+    import re
+    if "name" in data:
+        name = (data.get("name") or "").strip()
+        if not name:
+            raise HTTPException(422, "Name is required")
+        if re.search(r"\d", name):
+            raise HTTPException(422, "Name cannot contain numbers")
+        if len(name) < 2:
+            raise HTTPException(422, "Name must be at least 2 characters")
+        if len(name) > 120:
+            raise HTTPException(422, "The name can be at most 120 letters.")
+        data["name"] = name
+    if re.search(r"[A-Za-z]", data.get("name_te") or ""):
+        raise HTTPException(422, "Type the name in Telugu letters, or leave it blank.")
+    if data.get("dob") and data["dob"] > ist_today():
+        raise HTTPException(422, "The date of birth cannot be in the future.")
+    for k, n, msg in (("city", 80, "City can be at most 80 letters."),
+                      ("gothram", 80, "Gothram can be at most 80 letters."),
+                      ("nakshatram", 80, "Nakshatram can be at most 80 letters."),
+                      ("address", 500, "Address can be at most 500 letters."),
+                      ("notes", 1000, "Notes can be at most 1000 letters.")):
+        if data.get(k) and len(data[k]) > n:
+            raise HTTPException(422, msg)
+
+
 @router.post("", response_model=DevoteeOut, status_code=201)
 def create_devotee(body: DevoteeCreate, request: Request,
                    db: Session = Depends(get_db), user=Depends(write)):
@@ -340,6 +385,7 @@ def create_devotee(body: DevoteeCreate, request: Request,
     if existing:
         raise HTTPException(409, f"A devotee with mobile number {body.mobile} already exists (Code: {existing.code})")
     data = body.model_dump(exclude={"family"})
+    _check_devotee_form(data)
     # Phase 1 Security (PRIV-001): Encrypt PAN at rest
     if data.get("pan_number"):
         data["pan_number"] = encrypt_pan(data["pan_number"])
@@ -365,7 +411,9 @@ def update_devotee(did: int, body: DevoteeUpdate, request: Request,
         existing = db.query(Devotee).filter(Devotee.mobile == body.mobile, Devotee.id != did).first()
         if existing:
             raise HTTPException(409, f"A devotee with mobile number {body.mobile} already exists (Code: {existing.code})")
-    for k, v in body.model_dump(exclude_unset=True).items():
+    changes = body.model_dump(exclude_unset=True)
+    _check_devotee_form(changes)
+    for k, v in changes.items():
         if k == "email":
             v = clean_email(v)              # the edit form's email is checked here too (2026-11-26)
         if k == "pan_number" and v == PAN_UNCHANGED:

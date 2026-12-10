@@ -102,10 +102,37 @@ class OpenSaleTests(unittest.TestCase):
                                                                  self.req, self.db, self.counter)))
         with self.assertRaises(ValidationError):
             osr.SellIn(buyer_name="  ")
+        # a mobile must be 10 digits starting 6–9, as the screen checks (form rules, 2026-12-09)
+        for bad in ("12345", "5876543210", "98765432100"):
+            with self.assertRaises(ValidationError) as cm:
+                osr.SellIn(buyer_name="Raju", buyer_mobile=bad)
+            self.assertIn("10-digit mobile", str(cm.exception))
+        with self.assertRaises(ValidationError):                       # a bundle: whole pieces, at least 1
+            osr.SellIn(buyer_name="Raju", pieces=0)
         # the unbought piece stays on sale at its location
         self.assertEqual((self.item(1).status, self.item(1).location_id), ("In Open Sale", 1))
         acts = [m.action for m in self.db.query(StockMovement).filter(StockMovement.item_id == 2).order_by(StockMovement.id)]
         self.assertEqual(acts, ["Tagged", "Moved to Open Sale", "Open Sale price", "Sold (Open Sale)"])
+
+    def test_repeat_sale_within_seconds_refused(self):
+        """Double-clicking Sell must not sell twice (2026-12-09): the same clerk, piece family and buyer
+        within REPEAT_SECONDS is refused; another buyer, or after the window, is fine."""
+        from datetime import datetime, timedelta, timezone
+        self.move([1, 2], 200)
+        osr.sell(1, osr.SellIn(buyer_name="Raju"), self.req, self.db, self.counter)
+        self.status(409, lambda: osr.sell(1, osr.SellIn(buyer_name="Raju"), self.req, self.db, self.counter))   # sold already
+        osr.sell(2, osr.SellIn(buyer_name="Raju"), self.req, self.db, self.counter)       # another piece: allowed
+        sale = self.db.query(OpenSale).filter(OpenSale.stock_item_id == 1).one()
+        self.assertIsNotNone(sale.sold_at)
+        # the guard itself: same piece, same clerk, same buyer just now → 409; else no error
+        it = self.item(1)
+        body = osr.SellIn(buyer_name="RAJU")
+        self.assertIn("just sold", self.status(409, lambda: osr._refuse_repeat(self.db, it, body, self.counter)))
+        osr._refuse_repeat(self.db, it, osr.SellIn(buyer_name="Sita"), self.counter)
+        osr._refuse_repeat(self.db, it, body, self.admin)
+        sale.sold_at = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(seconds=osr.REPEAT_SECONDS + 5)
+        self.db.commit()
+        osr._refuse_repeat(self.db, it, body, self.counter)
 
     def test_back_to_store_and_damaged(self):
         self.move([1, 4], 200)
@@ -181,7 +208,7 @@ class OpenSaleTests(unittest.TestCase):
         c = DonationCategory(name="Silver Plate", type="Material", unit="Nos"); dm._apply_tracking(c, {"tracking": "Tagged", "id_prefix": "SPL", "auctionable": True})
         self.assertIs(c.auctionable, True)                                           # the admin's choice wins
         self.assertIn("tracked only", self.status(422, lambda: al.create_lot(
-            self.db, self.counter, 2, [9], Decimal("100"), _d.today(), "10:00", None, None)))
+            self.db, self.counter, 2, [9], {9: Decimal("100")}, _d.today(), "10:00", None, None)))
         self.status(422, lambda: self.move([9]))
         self.assertEqual(self.item(9).status, "In Store")
 

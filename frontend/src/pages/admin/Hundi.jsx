@@ -140,6 +140,8 @@ export default function Hundi() {
     q: '', verification: '', deposit: '', start: monthStartISO(), end: periodToday(), page: 1,   // opens on this month (2026-11-26)
   }, { blankable: ['start', 'end'] })
   const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)          // one click saves once (FORM-RULES 2026-12-09)
+  const [formErr, setFormErr] = useState('') // the drawer's problem, one line above its buttons
   // An error the server returned for the collection date, shown under that field.
   const [dateServerErr, setDateServerErr] = useState('')
   const [countServerErr, setCountServerErr] = useState('')
@@ -233,7 +235,7 @@ export default function Hundi() {
       ])
       setRows(d.items); setTotal(d.total); if (s) setStats(s)
     } catch (ex) {
-      setLoadErr(ex?.detail || tr("Couldn't load collections — check your connection and retry."))
+      setLoadErr(getErrorMessage(ex, tr("Couldn't load collections — check your connection and retry.")))
       setRows([])
     } finally {
       setLoading(false)
@@ -271,7 +273,7 @@ export default function Hundi() {
   const committeeNames = committee.map((c) => personName(c, lang))
   // Counter Staff / Admin: correct a rejected count's items and send it back to the same members for approval
   const openResubmit = (h) => {
-    setDateServerErr(''); setCountServerErr('')
+    setDateServerErr(''); setCountServerErr(''); setFormErr('')
     setDrawer({
       ...emptyForm(), resubmit: h, note: '',
       collected_on: h.collected_on || today(),
@@ -284,7 +286,7 @@ export default function Hundi() {
       })) : [emptyLine()],
     })
   }
-  const openCreate = () => { setDateServerErr(''); setCountServerErr(''); setDrawer({ ...emptyForm(), bank_name: banks[0] || '' }) }
+  const openCreate = () => { setDateServerErr(''); setCountServerErr(''); setFormErr(''); setDrawer({ ...emptyForm(), bank_name: banks[0] || '' }) }
   const toggleMember = (id) => setDrawer((d) => ({ ...d, members: d.members.includes(id) ? d.members.filter((x) => x !== id) : [...d.members, id] }))
 
   // ── Item-wise counting register helpers ──
@@ -323,7 +325,7 @@ export default function Hundi() {
     if (res.deposited_on > today()) { toast(tr('The deposit date cannot be in the future.'), 'error'); return }
     if (h.collected_on && res.deposited_on < String(h.collected_on).slice(0, 10)) { toast(tr('The deposit date cannot be before the collection date.'), 'error'); return }
     try { await HundiAPI.deposit(h.id, { bank_name: bankName, bank_ref: res.bank_ref.trim(), deposited_on: res.deposited_on }); toast(tr('Cash deposited to bank.')); load() }
-    catch (ex) { toast(ex.detail || tr('Could not record the deposit.'), 'error') }
+    catch (ex) { toast(getErrorMessage(ex, tr('Could not record the deposit.')), 'error') }
   }
   async function storeValuables(h) {
     const valAmt = h.valuables_amount || 0
@@ -347,7 +349,7 @@ export default function Hundi() {
       toast(tr('Valuables stored in custody.')); load()
       if (canWriteStores(user)) setTagSource({ type: 'Hundi', id: h.id })
     }
-    catch (ex) { toast(ex.detail || tr('Could not record custody.'), 'error') }
+    catch (ex) { toast(getErrorMessage(ex, tr('Could not record custody.')), 'error') }
   }
   // Administrator voids a count entered by mistake (duplicate, wrong day) — only before it is verified
   async function voidCount(h) {
@@ -359,7 +361,7 @@ export default function Hundi() {
     })
     if (!res) return
     try { await HundiAPI.void(h.id, res.reason.trim()); toast(tr('Count voided.')); load() }
-    catch (ex) { toast(ex.detail || tr('Could not void this count.'), 'error') }
+    catch (ex) { toast(getErrorMessage(ex, tr('Could not void this count.')), 'error') }
   }
 
   async function rejectCollection(h) {
@@ -371,7 +373,7 @@ export default function Hundi() {
     })
     if (!res) return
     try { await HundiAPI.reject(h.id, { reason: res.reason.trim() }); toast(tr('Collection rejected.')); load() }
-    catch (ex) { toast(ex.detail || tr('Could not reject this collection.'), 'error') }
+    catch (ex) { toast(getErrorMessage(ex, tr('Could not reject this collection.')), 'error') }
   }
   async function verify(h) {
     if (isAdmin) {
@@ -390,13 +392,16 @@ export default function Hundi() {
           .replace('{done}', (r.approvals || []).length).replace('{need}', approvalsNeeded(r)))
       load()
     }
-    catch (ex) { toast(ex.detail || tr('Could not verify this collection.'), 'error') }
+    catch (ex) { toast(getErrorMessage(ex, tr('Could not verify this collection.')), 'error') }
   }
 
   async function save(e) {
     e.preventDefault()
-    if (saving) return
+    if (saving || savingRef.current) return
     const m = drawer
+    // FORM-RULES 2026-12-09: the form's problem shows in one line above the buttons (not a toast)
+    const fail = (msg) => setFormErr(msg)
+    setFormErr('')
 
     // A future collection date is shown under its field; stop before sending.
     // The server keeps the same check as a backup.
@@ -414,13 +419,13 @@ export default function Hundi() {
     const chosen = committee.filter((c) => m.members.includes(c.id))
     if (!m.resubmit && chosen.length < REQUIRED_APPROVALS) {
       document.getElementById('hundi-committee')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-      toast(tr('Please select at least 2 committee members who were present during counting.'), 'error')
+      fail(tr('Please select at least 2 committee members who were present during counting.'))
       return
     }
 
     // Gold / silver by weight: the grams are the count
     const noGrams = m.lines.find((l) => l.item_name.trim() && lineMetal(l) && !(Number(l.quantity) > 0))
-    if (noGrams) { toast(`${tr(noGrams.item_name)}: ${tr('enter the weight in grams.')}`, 'error'); return }
+    if (noGrams) { fail(`${tr(noGrams.item_name)}: ${tr('enter the weight in grams.')}`); return }
 
     // Filter and validate items - value must be positive
     const items = m.lines
@@ -437,7 +442,7 @@ export default function Hundi() {
       }))
 
     if (items.length === 0) {
-      toast(tr('Add at least one counted item line with a value.'), 'error')
+      fail(tr('Add at least one counted item line with a value.'))
       return
     }
 
@@ -445,7 +450,7 @@ export default function Hundi() {
     // (this check used to refuse every collection with a gold / silver line)
     const invalidItems = items.filter((item) => (item.metal ? item.value < 0 : item.value <= 0))
     if (invalidItems.length > 0) {
-      toast(tr('All item values must be greater than zero.'), 'error')
+      fail(tr('All item values must be greater than zero.'))
       return
     }
 
@@ -454,18 +459,19 @@ export default function Hundi() {
     // Validate quantity is not negative
     const negativeQty = items.filter((item) => item.quantity !== null && item.quantity < 0)
     if (negativeQty.length > 0) {
-      toast(tr('Quantity cannot be negative.'), 'error')
+      fail(tr('Quantity cannot be negative.'))
       return
     }
 
+    if (m.resubmit && (m.note || '').trim().length < 5) {
+      document.getElementById('hundi-reason')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      fail(tr('Enter the reason for the correction (at least 5 characters).'))
+      return
+    }
+
+    savingRef.current = true
     setSaving(true)
     if (m.resubmit) {
-      if ((m.note || '').trim().length < 5) {
-        document.getElementById('hundi-reason')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-        toast(tr('Enter the reason for the correction (at least 5 characters).'), 'error')
-        setSaving(false)
-        return
-      }
       try {
         await HundiAPI.resubmit(m.resubmit.id, {
           items: sendItems, counting_completed_on: m.counting_completed_on || null,
@@ -475,8 +481,8 @@ export default function Hundi() {
         setDrawer(null); load()
       } catch (ex) {
         if (/^counting/i.test(ex?.detail || '')) setCountServerErr(ex.detail)
-        toast(tr(getErrorMessage(ex, 'Could not resubmit this collection.')).replace(/^Value error, /, ''), 'error')
-      } finally { setSaving(false) }
+        fail(tr(getErrorMessage(ex, 'Could not resubmit this collection.')).replace(/^Value error, /, ''))
+      } finally { savingRef.current = false; setSaving(false) }
       return
     }
     try {
@@ -496,9 +502,9 @@ export default function Hundi() {
     } catch (ex) {
       if (/^counting/i.test(ex?.detail || '')) setCountServerErr(ex.detail)
       else if (/collection date/i.test(ex?.detail || '')) setDateServerErr(ex.detail)
-      toast(ex.detail || tr('Could not save this collection.'), 'error')
+      fail(getErrorMessage(ex, tr('Could not save this collection.')))
     }
-    finally { setSaving(false) }
+    finally { savingRef.current = false; setSaving(false) }
   }
   const setM = (patch) => setDrawer((d) => ({ ...d, ...patch }))
   const countingOnErr = drawer ? (countingErr(drawer) || (countServerErr ? tr(countServerErr) : '')) : ''
@@ -652,7 +658,7 @@ export default function Hundi() {
                       {canWrite && h.verification_status === 'Verified' && h.deposit_status === 'Pending Deposit' && h.cash_amount > 0 && (
                         <IconAction onClick={() => depositCollection(h)} label={tr("Bank Deposit")} icon={Landmark} tone="border-blue-200 text-blue-700 hover:bg-blue-50" />
                       )}
-                      {canWrite && h.verification_status === 'Verified' && h.valuables_status === 'Pending Custody' && h.valuables_amount > 0 && (
+                      {canWrite && h.verification_status === 'Verified' && h.valuables_status === 'Pending Custody' && (
                         <IconAction onClick={() => storeValuables(h)} label={tr("Store Custody")} icon={Lock} tone="border-violet-200 text-violet-700 hover:bg-violet-50" />
                       )}
                       {isAdmin && ['Pending Verification', 'Rejected'].includes(h.verification_status) && (
@@ -814,11 +820,14 @@ export default function Hundi() {
               </div>
               )}
             </div>
-            <div className="px-6 py-4 border-t border-gray-100 flex gap-3 sticky bottom-0 bg-white">
-              {/* Reset (client, 2026-11-20): new count only — back to a freshly opened form */}
-              {!drawer.resubmit && <ResetButton onReset={openCreate} disabled={saving} className="justify-center shrink-0" />}
-              <button type="button" onClick={() => setDrawer(null)} className="btn-outline flex-1 justify-center"><T>Cancel</T></button>
-              <button disabled={saving} className="btn-maroon flex-1 justify-center disabled:opacity-60">{saving ? tr('Saving…') : <>{drawer.resubmit ? <T>Resubmit for Approval</T> : <T>Save Collection</T>}{' '}<ChevronDown size={14} /></>}</button>
+            {/* Reset · main (FORM-RULES 2026-12-09); no Cancel — the X / a click outside closes the drawer */}
+            <div className="px-6 py-4 border-t border-gray-100 sticky bottom-0 bg-white">
+              {formErr && <div className="text-[0.75rem] text-red-600 mb-2">{formErr}</div>}
+              <div className="flex gap-3">
+              {/* Reset (client, 2026-11-20): back to a freshly opened form (a resubmission: its loaded values) */}
+              <ResetButton onReset={() => (drawer.resubmit ? openResubmit(drawer.resubmit) : openCreate())} disabled={saving} className="justify-center shrink-0" />
+              <button type="submit" disabled={saving} className="btn-maroon flex-1 justify-center disabled:opacity-60">{saving ? tr('Saving…') : <>{drawer.resubmit ? <T>Resubmit for Approval</T> : <T>Save Collection</T>}{' '}<ChevronDown size={14} /></>}</button>
+              </div>
             </div>
           </form>
         </div>
@@ -899,7 +908,7 @@ export default function Hundi() {
                 </DSection>
               )}
               {/* Valuables → Store Custody Section */}
-              {view.valuables_amount > 0 && (
+              {(view.valuables_amount > 0 || view.valuables_status) && (
                 <DSection n={view.cash_amount > 0 ? "4" : "3"} icon={Lock} title={tr("Valuables → Store Custody")}>
                   <VField label={tr("Valuables Amount")} value={canSeeAmounts ? inr(view.valuables_amount) : '—'} />
                   <VField label={tr("Status")} value={view.valuables_status ? <><Pill tone={VAL_TONE[view.valuables_status]}>{tr(view.valuables_status)}</Pill><StoreReceive r={view.store_receive} /></> : '—'} />

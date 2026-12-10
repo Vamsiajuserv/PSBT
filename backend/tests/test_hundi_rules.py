@@ -48,6 +48,7 @@ class HundiRules(unittest.TestCase):
             HundiItem(id=2, code="HITM-2", name="Old Coins", item_type="Coins", unit="Amount", active=False),
             HundiItem(id=3, code="HITM-3", name="Gold chain", item_type="Jewellery", unit="Count", active=True),
             StoreLocation(id=1, code="LOC-1", name="Main Vault", active=True),
+            HundiItem(id=4, code="HITM-4", name="Gold", item_type="Gold", unit="Grams", active=True),
         ])
         self.db.commit()
         self.req = SimpleNamespace(headers={}, client=SimpleNamespace(host="127.0.0.1"))
@@ -122,6 +123,19 @@ class HundiRules(unittest.TestCase):
             r.deposit_hundi(h.id, HundiDepositIn(bank_name="SBI", bank_ref="CH12345", deposited_on=TODAY), self.req, self.db, COUNTER)
         rows = {x["code"]: x["challan_shared_with"] for x in r.list_hundi(db=self.db, user=COUNTER)["items"]}
         self.assertEqual(rows, {a.code: [b.code], b.code: [a.code]})
+
+    # ── gold / silver by weight with no ₹ estimate (2026-12-09) ──
+    def test_gold_by_grams_without_an_estimate_goes_to_custody(self):
+        gold = {"hundi_item_id": 4, "item_name": "Gold", "quantity": 12.5}       # grams only, no ₹ amount
+        h = self.create(items=[gold])                                          # gold-only count: ₹0 is allowed
+        self.assertEqual((float(h.counted_amount), h.deposit_status, h.valuables_status),
+                         (0.0, "N/A", "Pending Custody"))
+        h = self.verified(h)
+        h = r.store_hundi_valuables(h.id, HundiStoreIn(store_location="Main Vault", custodian="Member 1"), self.req, self.db, COUNTER)
+        self.assertEqual((h.valuables_status, h.status), ("In Store", "Completed"))
+        mixed = self.create(items=[NOTES, gold])                               # cash to the bank, gold to the vault
+        self.assertEqual((mixed.deposit_status, mixed.valuables_status), ("Pending Deposit", "Pending Custody"))
+        self.assertIn("grams", self.refused(422, lambda: self.create(items=[{**gold, "quantity": 0}])))
 
     # ── void (Q10) ──
     def test_admin_voids_a_count_before_verification(self):

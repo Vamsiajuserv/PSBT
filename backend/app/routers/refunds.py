@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import Booking, Donation, Refund
 from ..security import RequireModule, require_admin, log_action, client_ip
-from ..helpers import next_code_seq, assert_positive, assert_txn_date_open
+from ..helpers import next_code_seq, assert_positive, assert_txn_date_open, ist_today
 
 router = APIRouter(prefix="/api/refunds", tags=["refunds"])
 # Money-handling roles, and whoever opens Daily Closing (Reports — e.g. the Committee) can view
@@ -22,14 +22,24 @@ REFUNDABLE = ("Booking", "Donation")
 
 def record_refund(db: Session, *, entity_type, entity_id, entity_code, amount, mode,
                   reason, created_by, on=None) -> Refund:
-    """Create (but not commit) a refund row. Caller validates the amount is positive."""
+    """Create (but not commit) a refund row. Caller validates the amount is positive.
+    Money paid out belongs to the temple's (IST) day, which must not be closed already."""
+    on = on or ist_today()
+    assert_txn_date_open(db, on, label="refund date")
     seq = next_code_seq(db, "refund", db.query(func.max(Refund.id)).scalar() or 0)
     r = Refund(refund_code=f"REF-{str(seq).zfill(6)}", entity_type=entity_type,
                entity_id=entity_id, entity_code=entity_code, amount=Decimal(str(amount)),
-               mode=mode or "Cash", reason=reason, refund_date=on or date.today(),
+               mode=mode or "Cash", reason=reason, refund_date=on,
                created_by=created_by)
     db.add(r)
     return r
+
+
+def refunded_so_far(db: Session, entity_type: str, entity_id: int) -> Decimal:
+    """Total already paid back for one booking / donation."""
+    done = db.query(func.coalesce(func.sum(Refund.amount), 0)).filter(
+        Refund.entity_type == entity_type, Refund.entity_id == entity_id).scalar() or 0
+    return Decimal(str(done))
 
 
 def _dict(r: Refund) -> dict:
@@ -78,9 +88,7 @@ def _refundable(db: Session, body: "RefundIn"):
         if not rec or rec.voided or rec.donation_type == "Material":
             raise HTTPException(404, "Cash donation not found.")
         paid, code, mode = rec.amount, rec.receipt_no, rec.mode
-    done = db.query(func.coalesce(func.sum(Refund.amount), 0)).filter(
-        Refund.entity_type == body.entity_type, Refund.entity_id == body.entity_id).scalar() or 0
-    return code, mode, Decimal(str(paid or 0)) - Decimal(str(done))
+    return code, mode, Decimal(str(paid or 0)) - refunded_so_far(db, body.entity_type, body.entity_id)
 
 
 @router.post("", status_code=201)
@@ -92,7 +100,7 @@ def create_refund(body: RefundIn, request: Request, db: Session = Depends(get_db
     code, mode, left = _refundable(db, body)
     if Decimal(str(body.amount)) > left:
         raise HTTPException(422, f"Only ₹{left:,.2f} of {code} can still be refunded.")
-    on = date.fromisoformat(body.refund_date) if body.refund_date else date.today()
+    on = date.fromisoformat(body.refund_date) if body.refund_date else ist_today()
     assert_txn_date_open(db, on, label="refund date")
     r = record_refund(db, entity_type=body.entity_type, entity_id=body.entity_id,
                       entity_code=code, amount=body.amount, mode=body.mode or mode,

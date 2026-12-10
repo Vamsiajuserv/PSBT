@@ -7,7 +7,7 @@ import { inr, num, fmtStamp, KpiGrid, PageTitle } from '../../components/admin/u
 import FitText from '../../components/common/FitText.jsx'
 import ResetButton from '../../components/common/ResetButton.jsx'
 import { LoadingBlock, ErrorBlock } from '../../components/common/states.jsx'
-import { DailyClosingAPI, RefundsAPI } from '../../api/client.js'
+import { DailyClosingAPI, RefundsAPI, getErrorMessage } from '../../api/client.js'
 import { useAuth } from '../../auth/AuthContext.jsx'
 import { canWriteStores } from './stores/shared.jsx'
 import { DateField } from '../../components/common/Field.jsx'
@@ -114,12 +114,13 @@ export default function DailyClosing() {
       RefundsAPI.list({ start: day, end: day }).then((r) => setRefunds(r.items || [])).catch(() => setRefunds([]))
     } catch (ex) {
       setSum(null)
-      setLoadErr(ex?.detail || tr("Couldn't load the daily closing — check your connection and retry."))
+      setLoadErr(getErrorMessage(ex, tr("Couldn't load the daily closing — check your connection and retry.")))
     }
   }, [day])
   useEffect(() => { load() }, [load])
 
   async function closeDay() {
+    if (busy) return   // one click closes once (FORM-RULES 2026-12-09)
     if (!countEntered(counts)) {
       setMsgErr(true); setMsg(tr('Count the cash in the drawer (number of each note / coin) before closing the day.'))
       return
@@ -134,7 +135,7 @@ export default function DailyClosing() {
       const denominations = Object.fromEntries(DENOMS.map((d) => [d.k, countOf(counts, d.k)]).filter(([, c]) => c > 0))
       await DailyClosingAPI.close({ date: day, actual_cash: countTotal(counts), denominations, notes })
       await load(); setMsgErr(false); setMsg(tr('Day closed and finalised successfully.'))
-    } catch (ex) { setMsgErr(true); setMsg(ex.detail || tr('Failed to close the day.')) } finally { setBusy(false) }
+    } catch (ex) { setMsgErr(true); setMsg(getErrorMessage(ex, tr('Failed to close the day.'))) } finally { setBusy(false) }
   }
 
   async function reopenDay() {
@@ -143,7 +144,7 @@ export default function DailyClosing() {
     try {
       await DailyClosingAPI.reopen({ date: day })
       await load(); setMsgErr(false); setMsg(tr('Day reopened successfully.'))
-    } catch (ex) { setMsgErr(true); setMsg(ex.detail || tr('Failed to reopen the day.')) } finally { setBusy(false) }
+    } catch (ex) { setMsgErr(true); setMsg(getErrorMessage(ex, tr('Failed to reopen the day.'))) } finally { setBusy(false) }
   }
 
   if (loadErr) return <ErrorBlock message={loadErr} onRetry={load} />
@@ -363,7 +364,7 @@ export default function DailyClosing() {
                   <ResetButton onReset={() => { setCounts({}); setNotes(''); setMsg('') }} disabled={busy}
                     dirty={countEntered(counts) || !!notes.trim()} className="justify-center shrink-0" />
                   <button onClick={closeDay} disabled={busy}
-                    className="flex-1 inline-flex items-center justify-center gap-2 bg-maroon-700 text-white font-semibold rounded-lg py-3 hover:bg-maroon-800">
+                    className="flex-1 inline-flex items-center justify-center gap-2 bg-maroon-700 text-white font-semibold rounded-lg py-3 hover:bg-maroon-800 disabled:opacity-60">
                     <Lock size={16} /> {busy ? tr('Closing…') : tr('Close Day & Finalize')}
                   </button>
                 </div>

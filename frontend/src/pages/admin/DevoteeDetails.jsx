@@ -5,13 +5,15 @@ import {
   Flame, HeartHandshake, UtensilsCrossed, Gavel, Sparkles, FileText, User, X, Cake,
   Star, Save, Trash2, Clock,
 } from 'lucide-react'
-import { DevoteesAPI } from '../../api/client.js'
+import { DevoteesAPI, getErrorMessage } from '../../api/client.js'
 import { LoadingBlock, ErrorBlock } from '../../components/common/states.jsx'
 import { Select, Combobox, DateField } from '../../components/common/Field.jsx'
 import { confirmDialog, promptDialog, toast } from '../../components/common/Dialog.jsx'
 import { T, tr, personName, useLang, stamp, teText, teAddress, clock12 } from '../../i18n/LanguageContext.jsx'
-import { sanitizePhone, sanitizeName, validatePhone, validateEmail, validatePAN } from '../../lib/validation.js'
+import { sanitizePhone, sanitizeName, validatePhone, validateEmail, validatePAN, validateName } from '../../lib/validation.js'
+import ResetButton from '../../components/common/ResetButton.jsx'
 import { statusChip } from '../../lib/bookingStatus.js'
+import { todayIST } from '../../lib/slots.js'
 import { useAuth } from '../../auth/AuthContext.jsx'
 import { canAccessKey, isAdminRole } from '../../auth/access.js'
 
@@ -140,7 +142,7 @@ export default function DevoteeDetails() {
       setD(data)
       setNotes(data.devotee?.notes || '')
       setNotesEdited(false)
-    }).catch((ex) => { setD(null); setLoadErr(ex?.detail || tr("Couldn't load this devotee — check your connection and retry.")) })
+    }).catch((ex) => { setD(null); setLoadErr(getErrorMessage(ex, tr("Couldn't load this devotee — check your connection and retry."))) })
   }
   useEffect(() => { reload() }, [id])
 
@@ -166,7 +168,7 @@ export default function DevoteeDetails() {
       toast(tr('Notes saved successfully'))
       setNotesEdited(false)
     } catch (ex) {
-      toast(ex?.detail || tr('Could not save notes'), 'error')
+      toast(getErrorMessage(ex, tr('Could not save notes')), 'error')
     }
     setNotesSaving(false)
   }
@@ -282,7 +284,7 @@ export default function DevoteeDetails() {
             })
             if (!res) return
             try { await DevoteesAPI.addFamily(dev.id, { name: res.name.trim(), relation: res.relation.trim() }); toast(tr('Family member added.')); reload() }
-            catch (ex) { toast(ex?.detail || tr('Could not add the family member.'), 'error') }
+            catch (ex) { toast(getErrorMessage(ex, tr('Could not add the family member.')), 'error') }
           }} className="btn-outline !py-2 text-sm"><Plus size={14} /> <T>Add Member</T></button>}
         </div>
         {(dev.family || []).length === 0 ? (
@@ -297,7 +299,7 @@ export default function DevoteeDetails() {
                 {canWrite && <button onClick={async () => {
                   if (!(await confirmDialog({ title: `${tr('Remove')} ${personName(f, lang)}?`, tone: 'danger', confirmLabel: tr('Remove') }))) return
                   try { await DevoteesAPI.removeFamily(dev.id, f.id); reload() }
-                  catch (ex) { toast(ex?.detail || tr('Could not remove.'), 'error') }
+                  catch (ex) { toast(getErrorMessage(ex, tr('Could not remove.')), 'error') }
                 }} className="w-6 h-6 grid place-items-center rounded-full text-gray-300 hover:text-red-500 hover:bg-red-100 ml-1 transition-colors">
                   <X size={14} />
                 </button>}
@@ -454,12 +456,12 @@ export default function DevoteeDetails() {
         </div>
       </div>
 
-      {edit && <EditDevoteeModal data={edit} onChange={setEdit} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); reload() }} />}
+      {edit && <EditDevoteeModal data={edit} original={dev} onChange={setEdit} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); reload() }} />}
     </div>
   )
 }
 
-function EditDevoteeModal({ data, onChange, onClose, onSaved }) {
+function EditDevoteeModal({ data, original, onChange, onClose, onSaved }) {
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
   const [mobileError, setMobileError] = useState('')
@@ -467,9 +469,14 @@ function EditDevoteeModal({ data, onChange, onClose, onSaved }) {
   const [panError, setPanError] = useState('')
   async function save(e) {
     e.preventDefault()
+    if (busy) return
     setErr('')
     if (!data.name?.trim() || !data.mobile?.trim()) { setErr(tr('Name and mobile are required.')); return }
+    // the same name rule as Add Devotee and the server (FORM-RULES 2026-12-09)
+    const nameCheck = validateName(data.name)
+    if (!nameCheck.valid) { setErr(nameCheck.error); return }
     if (/[A-Za-z]/.test(data.name_te || '')) { setErr(tr('Type the name in Telugu letters, or leave it blank.')); return }
+    if (data.dob && data.dob > todayIST()) { setErr(tr('The date of birth cannot be in the future.')); return }
     // Mobile, email and PAN are all checked, so every wrong field shows together (client, 2026-11-26)
     const mobileTrimmed = (data.mobile || '').trim()
     const mob = mobileTrimmed.length !== 10 ? tr('Please Enter 10 digits Mobile Number')
@@ -481,14 +488,18 @@ function EditDevoteeModal({ data, onChange, onClose, onSaved }) {
     if (wrong.length) { setErr(wrong.length > 1 ? tr('Please fix the errors above.') : wrong[0]); return }
     setBusy(true)
     try {
-      await DevoteesAPI.update(data.id, {
+      const all = {
         name: data.name, name_te: data.name_te?.trim() || null, mobile: data.mobile, email: data.email, city: data.city,
         gothram: data.gothram, nakshatram: data.nakshatram, rasi: data.rasi,
         dob: data.dob || null, pan_number: data.pan_number || null,
         address: data.address, preferred_language: data.preferred_language || 'English', status: data.status || 'Active',
-      })
+      }
+      // Send only what was changed, so a field the form didn't touch (or the masked PAN) is never
+      // overwritten — an untouched DOB / PAN used to be sent as null and erased (2026-12-09)
+      const body = Object.fromEntries(Object.entries(all).filter(([k, v]) => (v ?? null) !== (original?.[k] ?? null)))
+      if (Object.keys(body).length) await DevoteesAPI.update(data.id, body)
       onSaved()
-    } catch (ex) { setErr(ex.detail || tr('Could not save changes.')) } finally { setBusy(false) }
+    } catch (ex) { setErr(getErrorMessage(ex, tr('Could not save changes.'))) } finally { setBusy(false) }
   }
   return (
     <div className="fixed inset-0 bg-black/40 z-50 grid place-items-center p-4" onClick={onClose}>
@@ -504,11 +515,11 @@ function EditDevoteeModal({ data, onChange, onClose, onSaved }) {
           <div className="grid sm:grid-cols-2 gap-4">
             <div>
               <label className="label"><T>Full Name</T> *</label>
-              <input className="input" value={data.name || ''} onChange={(e) => onChange({ ...data, name: sanitizeName(e.target.value) })} />
+              <input className="input" maxLength={120} value={data.name || ''} onChange={(e) => onChange({ ...data, name: sanitizeName(e.target.value) })} />
             </div>
             <div>
               <label className="label"><T>Full Name (Telugu)</T></label>
-              <input className="input" lang="te" placeholder="ఉదా. విష్ణు" value={data.name_te || ''} onChange={(e) => onChange({ ...data, name_te: sanitizeName(e.target.value) })} />
+              <input className="input" maxLength={160} lang="te" placeholder="ఉదా. విష్ణు" value={data.name_te || ''} onChange={(e) => onChange({ ...data, name_te: sanitizeName(e.target.value) })} />
             </div>
             <div>
               <label className="label"><T>Mobile</T> *</label>
@@ -528,7 +539,7 @@ function EditDevoteeModal({ data, onChange, onClose, onSaved }) {
             </div>
             <div>
               <label className="label"><T>Email</T></label>
-              <input className={`input ${emailError ? 'border-red-400' : ''}`} type="text" inputMode="email" autoComplete="email" placeholder={tr('email@example.com')} value={data.email || ''}
+              <input className={`input ${emailError ? 'border-red-400' : ''}`} maxLength={160} type="text" inputMode="email" autoComplete="email" placeholder={tr('email@example.com')} value={data.email || ''}
                 onChange={(e) => { onChange({ ...data, email: e.target.value }); if (emailError) setEmailError(validateEmail(e.target.value).error || '') }}
                 onBlur={(e) => setEmailError(validateEmail(e.target.value).error || '')} />
               {emailError && <div className="text-[0.7rem] text-red-500 mt-0.5">{emailError}</div>}
@@ -539,7 +550,7 @@ function EditDevoteeModal({ data, onChange, onClose, onSaved }) {
             </div>
             <div className="sm:col-span-2">
               <label className="label"><T>Address</T></label>
-              <input className="input" value={data.address || ''} onChange={(e) => onChange({ ...data, address: e.target.value })} />
+              <input className="input" maxLength={500} value={data.address || ''} onChange={(e) => onChange({ ...data, address: e.target.value })} />
             </div>
           </div>
         </div>
@@ -572,7 +583,7 @@ function EditDevoteeModal({ data, onChange, onClose, onSaved }) {
           <div className="grid sm:grid-cols-2 gap-4">
             <div>
               <label className="label"><T>Date of Birth</T></label>
-              <input type="date" className="input" max={new Date().toISOString().split('T')[0]} value={data.dob || ''} onChange={(e) => onChange({ ...data, dob: e.target.value })} />
+              <input type="date" className="input" max={todayIST()} value={data.dob || ''} onChange={(e) => onChange({ ...data, dob: e.target.value })} />
             </div>
             <div>
               <label className="label"><T>PAN Number</T></label>
@@ -599,9 +610,10 @@ function EditDevoteeModal({ data, onChange, onClose, onSaved }) {
         </div>
 
         {err && <p className="text-sm text-red-600 mb-4 bg-red-50 px-4 py-2 rounded-lg">{err}</p>}
+        {/* Reset · Save Changes (FORM-RULES 2026-12-09); no Cancel — the X / a click outside closes it */}
         <div className="flex justify-end gap-3 pt-4 border-t border-gray-100">
-          <button type="button" onClick={onClose} className="btn-outline !py-2.5 !px-5"><T>Cancel</T></button>
-          <button disabled={busy} className="btn-maroon !py-2.5 !px-5 disabled:opacity-60">{busy ? tr('Saving…') : tr('Save Changes')}</button>
+          <ResetButton disabled={busy} onReset={() => { setErr(''); setMobileError(''); setEmailError(''); setPanError(''); onChange({ ...original }) }} className="!py-2.5 !px-5" />
+          <button type="submit" disabled={busy} className="btn-maroon !py-2.5 !px-5 disabled:opacity-60">{busy ? tr('Saving…') : tr('Save Changes')}</button>
         </div>
       </form>
     </div>

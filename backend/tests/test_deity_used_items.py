@@ -15,7 +15,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
 from app.helpers import ist_today
-from app.models import Base, DonationCategory, StockItem, StockMovement, StoreLocation
+from app.models import Base, CommitteeMember, DonationCategory, StockItem, StockMovement, StoreLocation
 from app.routers import auction_lots, open_sale as osr, stores as r, stores_issue as si
 
 
@@ -173,10 +173,16 @@ class DeityUsedItems(unittest.TestCase):
         self.assertEqual([(i["tag_id"], i["deity_used"]) for i in unsold],                 # most-tried first, mark shown
                          [("PAN-00001", False), ("PAN-00002", False), ("PAN-00003", True)])
 
+    def member(self):
+        """The committee member present at the auction (required since 2026-12-10)."""
+        m = CommitteeMember(code="CM-0001", name="Rao Garu", active=True)
+        self.db.add(m); self.db.commit()
+        return m
+
     def test_deity_used_piece_can_be_auctioned(self):
         self.mark(1, True)
-        au = auction_lots.create_lot(self.db, self.counter, 1, [1, 2], Decimal("100"), date.today() + timedelta(1),
-                                     "10:00 AM", None, None)
+        au = auction_lots.create_lot(self.db, self.counter, 1, [1, 2], {1: Decimal("100"), 2: Decimal("100")},
+                                     date.today() + timedelta(1), "10:00 AM", None, None, member=self.member())
         self.assertEqual(self.db.get(StockItem, 1).status, "In Auction")
         self.assertTrue(au.id)
 
@@ -184,7 +190,7 @@ class DeityUsedItems(unittest.TestCase):
         self.issue_and_return([9], "Alankaram")
         self.assertTrue(self.db.get(StockItem, 9).deity_used)
         self.assertIn("tracked only", self.status(422, lambda: auction_lots.create_lot(
-            self.db, self.counter, 2, [9], Decimal("100"), date.today() + timedelta(1), "10:00 AM", None, None)))
+            self.db, self.counter, 2, [9], {9: Decimal("100")}, date.today() + timedelta(1), "10:00 AM", None, None)))
         p = self.db.get(StockItem, 9); p.unsold_count = 1; self.db.commit()
         self.status(422, lambda: osr.move_to_open_sale(osr.MoveIn(piece_ids=[9], price=Decimal("500")), self.req, self.db, self.committee))
         self.assertEqual(self.db.get(StockItem, 9).status, "In Store")

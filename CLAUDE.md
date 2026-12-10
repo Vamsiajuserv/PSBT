@@ -16,7 +16,7 @@ Do NOT implement any of them until the user explicitly confirms. When they reply
    **2026-11-20: Print & Send and its Undo removed** — lists are only printed; only the clock closes a time
    (5:30 PM bookable until 5:30 PM). `SlotDispatch` is kept but unused. See the plan's last section.
 4. **Staff alerts (live bell, SSE) — DONE 2026-11-13**: `docs/plans/STAFF-ALERTS-PLAN.md` (who gets what).
-   Donation events + Hundi count approvals + Auction approval before the auction (2026-11-13, result approval removed) + Other Sales verification + Stores approvals (write-off, gold/silver change, count shortage — 2026-11-15) + manual entry verification, Open Sale → Counter Staff, store shortages (2026-12-08) so far; the user is reviewing the sidebar role by role for more events — build those only after they confirm.
+   Donation events + Hundi count approvals + Auction result approval by the committee member present, or the Administrator on their behalf (2026-12-10; no approval before the auction) + Other Sales verification + Stores approvals (write-off, gold/silver change, count shortage — 2026-11-15) + manual entry verification, Open Sale → Counter Staff, store shortages (2026-12-08) so far; the user is reviewing the sidebar role by role for more events — build those only after they confirm.
 5. **Auto "performed" — DONE 2026-11-26** (client + TL confirmed). `app/auto_perform.py`, started from
    main.py's startup (every 5 min; `AUTO_PERFORM=off` disables it). Every paid booking is recorded as
    performed (performed_by "auto") once its window ends: on a half-hour list → that list's end (all-day
@@ -39,9 +39,9 @@ Whenever you add a feature or change existing behaviour:
 4. Run `npm run build` (frontend) and `npm run check:telugu` when UI or backend message text changed.
 5. In the final message, report the test count and result.
 
-Routers with NO tests yet (add tests when you next touch them): auth, users, payments,
-schedules, masters, pooja_history, sevas, backup, analytics, public,
-prokerala, tithi, translate.
+Routers with NO tests yet (add tests when you next touch them): schedules, sevas,
+prokerala, tithi, translate. (auth, users, payments, masters, pooja_history, backup, analytics
+and public got their first tests on 2026-12-09.)
 
 Manual / browser testing: never against the live DB (`backend/.env` → `psbt_db`, shared with the live site).
 Restore a `pg_dump` copy into a throwaway local Postgres container and run the API on a free port against it.

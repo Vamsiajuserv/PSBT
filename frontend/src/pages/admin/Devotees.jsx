@@ -8,7 +8,7 @@ import {
 import { useSortableTable, SortPanel } from '../../components/common/SortableTable.jsx'
 import { PageTitle, StatTile, KpiGrid, Pill, Pager, inr, num, fmtDate, fmtStamp, FilterPanel } from '../../components/admin/ui.jsx'
 import { TableStates, LOAD_ERROR } from '../../components/common/states.jsx'
-import { DevoteesAPI } from '../../api/client.js'
+import { DevoteesAPI, getErrorMessage } from '../../api/client.js'
 import { useAuth } from '../../auth/AuthContext.jsx'
 import { isAdminRole } from '../../auth/access.js'
 import { statusPill } from '../../lib/bookingStatus.js'
@@ -20,6 +20,7 @@ import ResetButton from '../../components/common/ResetButton.jsx'
 import usePickList from '../../hooks/usePickList.js'
 import { useTemple } from '../../lib/SiteContext.jsx'
 import { useFilterParams } from '../../hooks/useUrlState.js'
+import { todayIST } from '../../lib/slots.js'
 
 const EMPTY = { name: '', mobile: '', email: '', city: '', gothram: '', nakshatram: '', pan_number: '', address: '', preferred_language: 'English', dob: '', status: 'Active', notes: '' }
 const PAGE_SIZE = 20
@@ -384,9 +385,11 @@ export default function Devotees() {
       setRows(Array.isArray(list?.items) ? list.items : [])
       setTotal(list?.total ?? 0)
     } catch (ex) {
-      setLoadErr(ex?.detail || LOAD_ERROR); setRows([]); setTotal(0)
+      setLoadErr(getErrorMessage(ex, LOAD_ERROR)); setRows([]); setTotal(0)
     } finally { setLoading(false) }
   }, [q, city, status, page, sorts])
+  // Apply starts the new search from page 1 (it used to stay on e.g. page 5 of the old results)
+  const applyFilters = () => { if (page !== 1) setPage(1); else setReloadTrigger((t) => t + 1) }
   // Load on initial mount, page changes, or reload trigger
   useEffect(() => { load() }, [page, reloadTrigger]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -412,6 +415,8 @@ export default function Devotees() {
     }
     const panResult = validatePAN(modal.data.pan_number)
     if (!panResult.valid) errors.pan_number = panResult.error
+    // a date of birth cannot be in the future (FORM-RULES 2026-12-09; the server checks the same)
+    if (modal.data.dob && modal.data.dob > todayIST()) errors.dob = tr('The date of birth cannot be in the future.')
 
     if (Object.keys(errors).length > 0) {
       setFieldErrors(errors)
@@ -438,7 +443,7 @@ export default function Devotees() {
       else await DevoteesAPI.update(cleanData.id, cleanData)
       setModal(null); load()
     } catch (err) {
-      setSaveErr(err?.detail || tr('Could not save the devotee. A duplicate mobile number is the usual cause.'))
+      setSaveErr(getErrorMessage(err, tr('Could not save the devotee. A duplicate mobile number is the usual cause.')))
     } finally {
       setSaving(false)
     }
@@ -448,7 +453,7 @@ export default function Devotees() {
     DevoteesAPI.detail(id)
       .then(setDetail)
       .catch((err) => {
-        toast(err?.detail || tr('Could not load devotee details. Please try again.'), 'error')
+        toast(getErrorMessage(err, tr('Could not load devotee details. Please try again.')), 'error')
       })
   }
 
@@ -520,7 +525,7 @@ export default function Devotees() {
             <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Status</T></label>
             <Select value={status} onChange={(e) => setStatus(e.target.value)} className="input" aria-label={tr("Filter by status")}><option value="">{tr("All Status")}</option><option value="Active">{tr("Active")}</option><option value="Inactive">{tr("Inactive")}</option></Select>
           </div>
-          <button onClick={load} className="btn-maroon !py-2.5 shrink-0"><Search size={14} />{' '}<T>Apply</T></button>
+          <button onClick={applyFilters} className="btn-maroon !py-2.5 shrink-0"><Search size={14} />{' '}<T>Apply</T></button>
           <button onClick={() => { setFilters({ q: '', city: '', status: '', page: 1 }); setReloadTrigger(t => t + 1) }} className="btn-outline !py-2.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>
         </div>
         </FilterPanel>
@@ -567,7 +572,7 @@ export default function Devotees() {
                   <td className="px-4 py-3.5">
                     <div className="flex gap-1">
                       <button type="button" onClick={() => openDetail(d.id)} title={tr("View details")} aria-label={`${tr("View details for")} ${personName(d, lang)}`} className="w-6 h-6 grid place-items-center rounded border border-gray-200 text-gray-600 hover:text-maroon-700 hover:border-maroon-300 hover:bg-maroon-50 transition-colors"><Eye size={13} aria-hidden="true" /></button>
-                      {canWrite && <button type="button" onClick={() => { setSaveErr(''); setModal({ mode: 'edit', data: { ...d } }) }} title={tr("Edit devotee")} aria-label={`${tr("Edit")} ${personName(d, lang)}`} className="w-6 h-6 grid place-items-center rounded border border-gray-200 text-gray-600 hover:text-maroon-700 hover:border-maroon-300 hover:bg-maroon-50 transition-colors"><Pencil size={13} aria-hidden="true" /></button>}
+                      {canWrite && <button type="button" onClick={() => { setSaveErr(''); setModal({ mode: 'edit', data: { ...d }, orig: { ...d } }) }} title={tr("Edit devotee")} aria-label={`${tr("Edit")} ${personName(d, lang)}`} className="w-6 h-6 grid place-items-center rounded border border-gray-200 text-gray-600 hover:text-maroon-700 hover:border-maroon-300 hover:bg-maroon-50 transition-colors"><Pencil size={13} aria-hidden="true" /></button>}
                     </div>
                   </td>
                 </tr>
@@ -593,14 +598,14 @@ export default function Devotees() {
             <div className="grid sm:grid-cols-2 gap-3">
               <div>
                 <label className="label"><T>Full Name</T> *</label>
-                <input required className={`input ${fieldErrors.name ? 'border-red-400' : ''}`} value={modal.data.name || ''}
+                <input required maxLength={120} className={`input ${fieldErrors.name ? 'border-red-400' : ''}`} value={modal.data.name || ''}
                   onChange={(e) => { setFieldErrors((p) => ({ ...p, name: null })); setModal({ ...modal, data: { ...modal.data, name: sanitizeName(e.target.value) } }) }}
                   placeholder={tr("Full Name")} />
                 {fieldErrors.name && <div className="text-[0.7rem] text-red-500 mt-0.5">{fieldErrors.name}</div>}
               </div>
               <div>
                 <label className="label"><T>Full Name (Telugu)</T></label>
-                <input className={`input ${fieldErrors.name_te ? 'border-red-400' : ''}`} lang="te" placeholder="ఉదా. విష్ణు" value={modal.data.name_te || ''}
+                <input maxLength={160} className={`input ${fieldErrors.name_te ? 'border-red-400' : ''}`} lang="te" placeholder="ఉదా. విష్ణు" value={modal.data.name_te || ''}
                   onChange={(e) => { setFieldErrors((p) => ({ ...p, name_te: null })); setModal({ ...modal, data: { ...modal.data, name_te: sanitizeName(e.target.value) } }) }} />
                 {fieldErrors.name_te && <div className="text-[0.7rem] text-red-500 mt-0.5">{fieldErrors.name_te}</div>}
               </div>
@@ -619,7 +624,7 @@ export default function Devotees() {
               </div>
               <div className="sm:col-span-2">
                 <label className="label"><T>Email</T></label>
-                <input type="text" inputMode="email" autoComplete="email" className={`input ${fieldErrors.email ? 'border-red-400' : ''}`} value={modal.data.email || ''}
+                <input type="text" inputMode="email" autoComplete="email" maxLength={160} className={`input ${fieldErrors.email ? 'border-red-400' : ''}`} value={modal.data.email || ''}
                   onChange={(e) => { setFieldErrors((p) => ({ ...p, email: null })); setModal({ ...modal, data: { ...modal.data, email: e.target.value } }) }} />
                 {fieldErrors.email && <div className="text-[0.7rem] text-red-500 mt-0.5">{fieldErrors.email}</div>}
               </div>
@@ -658,7 +663,8 @@ export default function Devotees() {
                   : <div className="text-[0.6875rem] text-gray-400 mt-0.5"><T>Required for 80G receipts above ₹50,000</T></div>}
               </div>
               <div><label className="label"><T>Date of Birth</T></label>
-                <DateField className="input" value={modal.data.dob || ''} max={new Date().toISOString().split('T')[0]} onChange={(e) => setModal({ ...modal, data: { ...modal.data, dob: e.target.value } })} />
+                <DateField className="input" value={modal.data.dob || ''} max={todayIST()} onChange={(e) => { setFieldErrors((p) => ({ ...p, dob: null })); setModal({ ...modal, data: { ...modal.data, dob: e.target.value } }) }} />
+                {fieldErrors.dob && <div className="text-[0.7rem] text-red-500 mt-0.5">{fieldErrors.dob}</div>}
               </div>
               <div><label className="label"><T>Status</T></label>
                 <Select className="input" value={modal.data.status || 'Active'} onChange={(e) => setModal({ ...modal, data: { ...modal.data, status: e.target.value } })}><option value="Active">{tr("Active")}</option><option value="Inactive">{tr("Inactive")}</option></Select>
@@ -666,20 +672,18 @@ export default function Devotees() {
               <div><label className="label"><T>Preferred Language</T></label>
                 <Select className="input" value={modal.data.preferred_language || 'English'} onChange={(e) => setModal({ ...modal, data: { ...modal.data, preferred_language: e.target.value } })}><option value="English">{tr("English")}</option><option value="Telugu">{tr("Telugu")}</option></Select>
               </div>
-              <div className="sm:col-span-2"><label className="label"><T>Address</T></label><input className="input" value={modal.data.address || ''} onChange={(e) => setModal({ ...modal, data: { ...modal.data, address: e.target.value } })} /></div>
+              <div className="sm:col-span-2"><label className="label"><T>Address</T></label><input maxLength={500} className="input" value={modal.data.address || ''} onChange={(e) => setModal({ ...modal, data: { ...modal.data, address: e.target.value } })} /></div>
               <div className="sm:col-span-2"><label className="label"><T>Notes</T></label>
-                <textarea rows={3} className="input" value={modal.data.notes || ''} onChange={(e) => setModal({ ...modal, data: { ...modal.data, notes: e.target.value } })} /></div>
+                <textarea rows={3} maxLength={1000} className="input" value={modal.data.notes || ''} onChange={(e) => setModal({ ...modal, data: { ...modal.data, notes: e.target.value } })} /></div>
             </div>
             {saveErr && <div className="mt-3 text-[0.75rem] text-red-600">{saveErr}</div>}
+            {/* Reset · main (FORM-RULES 2026-12-09); no Cancel — the X / a click outside closes the popup */}
             <div className="flex justify-end gap-2 mt-5">
-              <button type="button" onClick={() => { setSaveErr(''); setModal(null) }} className="btn-outline"><T>Cancel</T></button>
-              {/* Reset (client, 2026-11-20): new devotee only — back to the empty "Add New Devotee" form */}
-              {modal.mode === 'create' && (
-                <ResetButton disabled={saving}
-                  dirty={Object.entries(modal.data).some(([k, v]) => (v ?? '') !== (EMPTY[k] ?? ''))}
-                  onReset={() => { setSaveErr(''); setFieldErrors({}); setModal({ mode: 'create', data: { ...EMPTY } }) }} />
-              )}
-              <button disabled={saving} className="btn-maroon disabled:opacity-60">{saving ? tr('Saving…') : (modal.mode === 'create' ? tr('Create Devotee') : tr('Save Changes'))}</button>
+              {/* Reset (client, 2026-11-20): back to the empty form (new) or the devotee's saved details (edit) */}
+              <ResetButton disabled={saving}
+                dirty={Object.entries(modal.data).some(([k, v]) => (v ?? '') !== ((modal.orig || EMPTY)[k] ?? ''))}
+                onReset={() => { setSaveErr(''); setFieldErrors({}); setModal(modal.orig ? { ...modal, data: { ...modal.orig } } : { mode: 'create', data: { ...EMPTY } }) }} />
+              <button type="submit" disabled={saving} className="btn-maroon disabled:opacity-60">{saving ? tr('Saving…') : (modal.mode === 'create' ? tr('Create Devotee') : tr('Save Changes'))}</button>
             </div>
           </form>
         </div>

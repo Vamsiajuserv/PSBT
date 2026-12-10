@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Banknote, Pencil, Undo2, XCircle, Printer, X, Receipt as ReceiptIcon, Info, Search, RotateCcw } from 'lucide-react'
-import { PageTitle, Pill, Pager, inr, fmtDate, fmtStamp, FilterPanel } from '../../../components/admin/ui.jsx'
+import { PageTitle, Pill, Pager, inr, fmtDate, fmtStamp, FilterPanel, parseAsUTC } from '../../../components/admin/ui.jsx'
 import { StoresAPI, getErrorMessage } from '../../../api/client.js'
 import { useAuth } from '../../../auth/AuthContext.jsx'
 import { TableStates } from '../../../components/common/states.jsx'
@@ -44,6 +44,9 @@ export default function OpenSale({ view = 'on' }) {
   const [salesErr, setSalesErr] = useState('')
   const [selling, setSelling] = useState(null)
   const [receipt, setReceipt] = useState(null)
+  const [saving, setSaving] = useState(false)   // one Sell click = one sale (2026-12-09)
+  const busy = useRef(false)                     // …even on a fast double click (state is not set yet)
+  const [sellErr, setSellErr] = useState('')
 
   const loadOn = useCallback(() => {
     setLoading(true); setLoadErr('')
@@ -68,6 +71,7 @@ export default function OpenSale({ view = 'on' }) {
     const res = await promptDialog({ title: `${tr('Change Open Sale price')} — ${i.tag_id}`, confirmLabel: tr('Save'),
       fields: [{ k: 'price', label: i.pieces > 1 ? tr('Open Sale price per piece (₹)') : tr('Open Sale price (₹)'), type: 'number', required: true, defaultValue: String(i.open_sale_price) }] })
     if (!res) return
+    if (!(Number(res.price) > 0)) { toast(tr('Enter a price above zero.'), 'error'); return }
     try { await StoresAPI.openSalePrice(i.id, Number(res.price)); toast(tr('Price changed.')); load() }
     catch (ex) { toast(errText(ex, 'Could not change the price.'), 'error') }
   }
@@ -80,22 +84,28 @@ export default function OpenSale({ view = 'on' }) {
   async function sell(e) {
     e.preventDefault()
     const f = selling
-    if (!NAME_OK(f.buyer_name)) { toast(tr("Enter the buyer's name — it goes on the receipt."), 'error'); return }
-    if (f.buyer_mobile.trim() && !MOBILE_OK.test(f.buyer_mobile.trim())) { toast(tr('Enter a valid 10-digit mobile number (starts with 6, 7, 8 or 9).'), 'error'); return }
+    if (busy.current) return
+    // every field checked here first (form rules, 2026-12-09); the server refuses the same
     const n = sellCount(f)
-    if (!(n >= 1 && n <= (f.item.pieces || 1))) { toast(`${f.item.tag_id}: ${tr('enter how many pieces — 1 to')} ${f.item.pieces}.`, 'error'); return }
+    const why = f.item.pieces > 1 && !(Number.isInteger(n) && n >= 1 && n <= f.item.pieces) ? `${f.item.tag_id}: ${tr('enter how many pieces — 1 to')} ${f.item.pieces}.`
+      : !NAME_OK(f.buyer_name) ? tr("Enter the buyer's name — it goes on the receipt.")
+      : f.buyer_mobile.trim() && !MOBILE_OK.test(f.buyer_mobile.trim()) ? tr('Enter a valid 10-digit mobile number (starts with 6, 7, 8 or 9).')
+      : f.mode === 'UPI/QR Code' && !/^[A-Za-z0-9]{6,40}$/.test(f.txn_ref.trim()) ? tr('Enter the UPI transaction ID (UTR) — 6 to 40 letters and digits.') : ''
+    if (why) { setSellErr(why); return }
+    busy.current = true; setSaving(true); setSellErr('')
     try {
       const s = await StoresAPI.openSaleSell(f.item.id, { buyer_name: f.buyer_name.trim(), buyer_mobile: f.buyer_mobile.trim() || null,
         devotee_id: f.devotee_id || null,
         mode: f.mode, txn_ref: f.mode === 'UPI/QR Code' ? f.txn_ref.trim() : null, ...(f.item.pieces > 1 ? { pieces: n } : {}) })
       toast(`${s.receipt_no}: ${tr('sold')} ${s.tag_id} ${inr(s.amount)}`)
       setSelling(null); setReceipt(s); changed(); load()
-    } catch (ex) { toast(errText(ex, 'Could not record the sale.'), 'error') }
+    } catch (ex) { setSellErr(errText(ex, 'Could not record the sale.')) }
+    finally { busy.current = false; setSaving(false) }
   }
 
   const items = data?.items || []
   // several pieces of a bundle on sale: the buyer takes some or all, at the price per piece (2026-11-27)
-  const sellCount = (f) => (f?.item?.pieces > 1 ? Math.round(Number(f.pieces)) || 0 : 1)
+  const sellCount = (f) => (f?.item?.pieces > 1 ? Number(f.pieces) || 0 : 1)   // not rounded: 2.5 is refused, not sold as 3
   return (
     <div>
       {sold ? <PageTitle middle={<StoresTabs group="sales" />} title={tr('Sold in Open Sale')} subtitle={tr('Pieces sold at the counter from Open Sale — reprint a receipt here.')} />
@@ -114,7 +124,7 @@ export default function OpenSale({ view = 'on' }) {
             <Select className="input" value={fOn.location_id} onChange={(e) => setFOn({ ...fOn, location_id: e.target.value })}><option value="">{tr('All')}</option>{locations.map((l) => <option key={l.id} value={l.id}>{tr(l.name)}</option>)}</Select></div>
           <button className="btn-maroon !py-2.5 shrink-0"><Search size={14} />{' '}<T>Apply</T></button>
           <button type="button" onClick={() => applyOn(NO_ON)} className="btn-outline !py-2.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>
-          <span className="ml-auto self-center text-[0.8125rem] text-gray-600">{items.length} {tr('pieces')}</span>
+          <span className="ml-auto self-center text-[0.8125rem] text-gray-600">{items.reduce((t, i) => t + (i.pieces || 1), 0)} {tr('pieces')}</span>
         </form>
         </FilterPanel>
         <div className="overflow-x-auto">
@@ -137,7 +147,7 @@ export default function OpenSale({ view = 'on' }) {
                   <td className="px-4 py-3"><div>{personName({ name: i.donor_name }, lang)}</div><div className="text-[0.6875rem] font-mono text-gray-400">{sourceRef(i)}</div></td>
                   {onActs && (
                   <td className="pl-4 pr-5 py-3"><div className="flex gap-1.5 flex-nowrap">
-                    {canSell && <button onClick={() => setSelling({ item: i, buyer_name: '', buyer_mobile: '', devotee_id: null, devotee_code: null, mode: 'Cash', txn_ref: '', pieces: String(i.pieces || 1) })} title={tr('Sell')} aria-label={tr('Sell')} className="w-8 h-8 grid place-items-center rounded-lg border border-green-200 text-green-700 hover:bg-green-50"><Banknote size={15} /></button>}
+                    {canSell && <button onClick={() => setSellErr('') || setSelling({ item: i, buyer_name: '', buyer_mobile: '', devotee_id: null, devotee_code: null, mode: 'Cash', txn_ref: '', pieces: String(i.pieces || 1) })} title={tr('Sell')} aria-label={tr('Sell')} className="w-8 h-8 grid place-items-center rounded-lg border border-green-200 text-green-700 hover:bg-green-50"><Banknote size={15} /></button>}
                     {committee && <button onClick={() => changePrice(i)} title={tr('Change price')} aria-label={tr('Change price')} className="w-8 h-8 grid place-items-center rounded-lg border border-amber-300 text-amber-700 hover:bg-amber-50"><Pencil size={15} /></button>}
                     {committee && <button onClick={() => back(i)} title={tr('Back to store')} aria-label={tr('Back to store')} className="w-8 h-8 grid place-items-center rounded-lg border border-blue-200 text-blue-700 hover:bg-blue-50"><Undo2 size={15} /></button>}
                   </div></td>)}
@@ -198,11 +208,11 @@ export default function OpenSale({ view = 'on' }) {
 
       {selling && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/40" onClick={() => setSelling(null)} />
+          <div className="absolute inset-0 bg-black/40" onClick={() => !saving && setSelling(null)} />
           <form onSubmit={sell} className="relative bg-white rounded-xl shadow-2xl w-full max-w-sm">
             <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
               <h3 className="font-serif text-lg font-bold text-maroon-800"><T>Sell in Open Sale</T></h3>
-              <button type="button" onClick={() => setSelling(null)} className="text-gray-400 hover:text-maroon-700" aria-label={tr('Close')}><X size={18} /></button>
+              <button type="button" disabled={saving} onClick={() => setSelling(null)} className="text-gray-400 hover:text-maroon-700" aria-label={tr('Close')}><X size={18} /></button>
             </div>
             <div className="px-5 py-4 space-y-3">
               <div className="bg-gray-50 rounded-lg px-4 py-3">
@@ -223,9 +233,10 @@ export default function OpenSale({ view = 'on' }) {
               {selling.mode === 'UPI/QR Code' && <div><label className="label"><T>UTR / Transaction Reference *</T></label><input required minLength={6} maxLength={40} pattern="[A-Za-z0-9]{6,40}" className="input font-mono" value={selling.txn_ref} onChange={(e) => setSelling({ ...selling, txn_ref: e.target.value.replace(/[^A-Za-z0-9]/g, '') })} placeholder={tr('Online transaction ID / UTR')} />
                 <div className="text-[0.6875rem] text-gray-400 mt-1"><T>6–40 letters and digits, as on the payment.</T></div></div>}
             </div>
-            <div className="px-5 py-4 border-t border-gray-100 flex gap-3">
-              <button type="button" onClick={() => setSelling(null)} className="btn-outline flex-1 justify-center"><T>Cancel</T></button>
-              <button type="submit" className="btn-maroon flex-1 justify-center"><Banknote size={15} className="mr-1" />{tr('Sell for')} {inr(Number(selling.item.open_sale_price) * sellCount(selling))}</button>
+            {/* one main button (form rules, 2026-12-09): no Cancel — the X closes it; the receipt opens after the sale */}
+            <div className="px-5 py-4 border-t border-gray-100">
+              {sellErr && <div className="text-[0.75rem] text-red-600 mb-2">{sellErr}</div>}
+              <button type="submit" disabled={saving} className="btn-maroon w-full justify-center disabled:opacity-60"><Banknote size={15} className="mr-1" />{saving ? tr('Saving…') : `${tr('Sell for')} ${inr(Number(selling.item.open_sale_price) * (sellCount(selling) || 0))}`}</button>
             </div>
           </form>
         </div>
@@ -240,7 +251,7 @@ export default function OpenSale({ view = 'on' }) {
                 <div className="font-serif text-lg font-bold text-maroon-800">{lang === 'te' ? (temple?.nameTelugu || 'శ్రీ షిర్డీ సాయిబాబా దేవస్థానం') : (temple?.name || 'Shri Shirdi Sai Baba Temple')}</div>
                 {lang !== 'te' && <div className="text-sm text-gray-600">{temple?.nameTelugu || 'శ్రీ షిర్డీ సాయిబాబా దేవస్థానం'}</div>}
                 <div className="font-semibold text-gray-800 mt-2"><T>Open Sale Receipt</T></div>
-                <div className="text-[0.75rem] text-gray-500">{fmtDate(receipt.sold_at)}</div>
+                <div className="text-[0.75rem] text-gray-500">{fmtDate(parseAsUTC(receipt.sold_at))}</div>
               </div>
               <div className="space-y-2 text-[0.875rem]">
                 {[[tr('Receipt No'), receipt.receipt_no], [tr('Item'), `${receipt.tag_id} · ${tr(receipt.item_name)}`], [tr('Buyer'), personName({ name: receipt.buyer_name }, lang) + (receipt.devotee_code ? ` (${receipt.devotee_code})` : '')],

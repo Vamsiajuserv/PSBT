@@ -5,7 +5,7 @@ import {
   Search, Ban, ChevronLeft, ChevronRight, CalendarClock, CalendarPlus, Users, X,
   SlidersHorizontal, ArrowDown, ArrowUp, Phone,
 } from 'lucide-react'
-import { BookingsAPI, PoojasAPI, PoojarisAPI } from '../../api/client.js'
+import { BookingsAPI, PoojasAPI, PoojarisAPI, getErrorMessage } from '../../api/client.js'
 import { TableStates, LOAD_ERROR } from '../../components/common/states.jsx'
 import { useAuth } from '../../auth/AuthContext.jsx'
 import { canAccessKey, isAdminRole } from '../../auth/access.js'
@@ -134,7 +134,7 @@ export default function Bookings() {
         half: f.ts.startsWith('p:') ? f.ts.slice(2) : undefined, slot: f.ts.startsWith('s:') ? f.ts.slice(2) : undefined })
       setRows(d.items); setTotal(d.total); setSummary(d.summary || null)
     } catch (ex) {
-      setLoadErr(ex?.detail || LOAD_ERROR); setRows([]); setTotal(0); setSummary(null)
+      setLoadErr(getErrorMessage(ex, LOAD_ERROR)); setRows([]); setTotal(0); setSummary(null)
     } finally { setLoading(false) }
   }, [f.q, f.pooja, f.plan, f.status, f.payment, start, end, f.by, f.page, sortKey, sortDir, f.ts])
   useEffect(() => { if (!hourly) { loadList(); setSelected(new Set()) } }, [loadList, hourly])
@@ -171,7 +171,7 @@ export default function Bookings() {
       stopAssign()
       loadList()
     } catch (ex) {
-      toast(ex.detail || tr('Could not assign poojari.'), 'error')
+      toast(getErrorMessage(ex, tr('Could not assign poojari.')), 'error')
     } finally {
       setAssigning(false)
     }
@@ -193,7 +193,7 @@ export default function Bookings() {
     if (!res) return
     const refund_amount = paid ? (Number(res.refund) || 0) : undefined
     try { await BookingsAPI.cancel(b.id, { reason: res.reason.trim(), refund_amount }); toast(tr('Booking cancelled.')); loadList() }
-    catch (ex) { toast(ex.detail || tr('Could not cancel this booking.'), 'error') }
+    catch (ex) { toast(getErrorMessage(ex, tr('Could not cancel this booking.')), 'error') }
   }
   // Reschedule is for the Administrator only (client, 2026-11-26)
   const canReschedule = (b) => isAdmin && b.status === 'Confirmed' && b.payment_status === 'Paid' && !(b.performances_done > 0)
@@ -205,7 +205,7 @@ export default function Bookings() {
     })
     if (!res) return
     try { await BookingsAPI.reschedule(b.id, { scheduled_date: res.date }); toast(tr('Booking rescheduled.')); loadList() }
-    catch (ex) { toast(ex.detail || tr('Could not reschedule this booking.'), 'error') }
+    catch (ex) { toast(getErrorMessage(ex, tr('Could not reschedule this booking.')), 'error') }
   }
   // No "Mark performed" here (client, 2026-11-26): a pooja is recorded as performed automatically when its slot ends
 

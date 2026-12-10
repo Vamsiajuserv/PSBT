@@ -7,7 +7,7 @@ import {
 import { PageTitle, inr, fmtDate, fmtStamp } from '../../components/admin/ui.jsx'
 import { LoadingBlock, ErrorBlock } from '../../components/common/states.jsx'
 import { TicketShell, TF } from '../../components/admin/BookingTicket.jsx'
-import { PoojaHistoryAPI } from '../../api/client.js'
+import { PoojaHistoryAPI, getErrorMessage } from '../../api/client.js'
 import { useAuth } from '../../auth/AuthContext.jsx'
 import { toast } from '../../components/common/Dialog.jsx'
 import { T, tr, trLocal, personName, useLang, teText, clock12 } from '../../i18n/LanguageContext.jsx'
@@ -55,7 +55,7 @@ export default function BookingDetails() {
   const [loadErr, setLoadErr] = useState('')
   const load = useCallback(() => {
     setLoadErr('')
-    PoojaHistoryAPI.detail(id).then(setD).catch((ex) => { setD(null); setLoadErr(ex?.detail || "Couldn't load this booking — check your connection and retry.") })
+    PoojaHistoryAPI.detail(id).then(setD).catch((ex) => { setD(null); setLoadErr(getErrorMessage(ex, "Couldn't load this booking — check your connection and retry.")) })
   }, [id])
   useEffect(() => { load() }, [load])
   if (loadErr) return <ErrorBlock message={loadErr} onRetry={load} />
@@ -66,7 +66,8 @@ export default function BookingDetails() {
   const bb = bookedBy(d.booked_by)
   const ticketNo = d.ticket_no || d.receipt_no
   const mode = modeLabel(d.payment_method)
-  const isUpi = mode.includes('UPI')
+  // From the raw method: the label is translated (and says "Online"), so the UTR row never showed
+  const isUpi = ['UPI', 'UPI/QR Code', 'Online'].includes(d.payment_method)
   const validRange = validityRange(plan, d.scheduled_date, d.valid_until)
   const festNote = festTicketNote(d, fmtDate)
 

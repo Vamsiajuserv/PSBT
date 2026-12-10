@@ -35,7 +35,7 @@ export default function Annadanam() {
                 <p className="text-[0.8125rem] text-gray-500 mt-0.5"><T>Select devotee, enter number of persons, record payment and generate receipt.</T></p></div>
               <button type="button" onClick={() => setDrawer(false)} className="text-gray-400 hover:text-maroon-700"><X size={20} /></button>
             </div>
-            <AnnadanamForm onCancel={() => setDrawer(false)} onSaved={(created) => { setDrawer(false); setListKey((k) => k + 1); setPrintDoc(created) }} />
+            <AnnadanamForm onSaved={(created) => { setDrawer(false); setListKey((k) => k + 1); setPrintDoc(created) }} />
           </div>
         </div>
       )}

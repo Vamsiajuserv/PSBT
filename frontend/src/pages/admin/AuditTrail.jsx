@@ -2,7 +2,7 @@ import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react'
 import { ScrollText, Activity, LogIn, Users, Search, RotateCcw, ArrowUp, ArrowDown, ChevronsUpDown } from 'lucide-react'
 import { PageTitle, StatTile, KpiGrid, Pill, num, fmtStamp, FilterPanel } from '../../components/admin/ui.jsx'
 import { TableStates, LOAD_ERROR } from '../../components/common/states.jsx'
-import { AuditAPI } from '../../api/client.js'
+import { AuditAPI, getErrorMessage } from '../../api/client.js'
 import { Select, DateField } from '../../components/common/Field.jsx'
 import { useFilterableSortableTable, SortFilterPanel, SortableFilterableTh, filtersToParam } from '../../components/common/SortableTable.jsx'
 import { T, tr, auditDetail, personName, loginId, useLang } from '../../i18n/LanguageContext.jsx'
@@ -86,7 +86,7 @@ export default function AuditTrail() {
       ])
       setRows(d.items); setTotal(d.total); if (d.entities) setEntities(d.entities); if (s) setStats(s)
     } catch (ex) {
-      setLoadErr(ex?.detail || LOAD_ERROR); setRows([]); setTotal(0)
+      setLoadErr(getErrorMessage(ex, LOAD_ERROR)); setRows([]); setTotal(0)
     } finally { setLoading(false) }
   }, [q, action, entity, start, end, page, sorts, filters])
   // Load on initial mount, page changes, or reload trigger

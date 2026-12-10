@@ -7,13 +7,14 @@ import {
 } from 'lucide-react'
 import { PageTitle, StatTile, KpiGrid, Pill, num } from '../../components/admin/ui.jsx'
 import { LOAD_ERROR } from '../../components/common/states.jsx'
-import { RolesAPI } from '../../api/client.js'
+import { RolesAPI, getErrorMessage } from '../../api/client.js'
 import { useAuth } from '../../auth/AuthContext.jsx'
 import { Select } from '../../components/common/Field.jsx'
 import { T, tr, personName, useLang, teText } from '../../i18n/LanguageContext.jsx'
 import { sanitizeName } from '../../lib/validation.js'
 import { useFilterParams } from '../../hooks/useUrlState.js'
-import { confirmDialog } from '../../components/common/Dialog.jsx'
+import { confirmDialog, toast } from '../../components/common/Dialog.jsx'
+import ResetButton from '../../components/common/ResetButton.jsx'
 
 const MOD_ICON = {
   Devotees: UsersIcon, Sevas: Flame, Bookings: Flame, Donations: HeartHandshake,
@@ -35,6 +36,7 @@ export default function RoleAccess() {
   const [saved, setSaved] = useState(false)
   const [creating, setCreating] = useState(null)   // { name, description } while the Add-Role modal is open
   const [createErr, setCreateErr] = useState('')
+  const [busy, setBusy] = useState(false)   // one click saves once (FORM-RULES 2026-12-09)
   const [loading, setLoading] = useState(true)
   const [loadErr, setLoadErr] = useState('')
 
@@ -56,7 +58,7 @@ export default function RoleAccess() {
     setLoading(true); setLoadErr('')
     Promise.all([RolesAPI.list(), RolesAPI.stats().catch(() => null), RolesAPI.catalog().catch(() => null)])
       .then(([l, s, c]) => { const items = dedup(l.items); setRoles(items); if (s) setStats(s); if (c) setCatalog(c.modules); if (items[0]) pick(items[0].id) })
-      .catch((ex) => { setLoadErr(ex?.detail || LOAD_ERROR); setRoles([]) })
+      .catch((ex) => { setLoadErr(getErrorMessage(ex, LOAD_ERROR)); setRoles([]) })
       .finally(() => setLoading(false))
   }, [])
 
@@ -64,23 +66,32 @@ export default function RoleAccess() {
 
   async function createRole(e) {
     e.preventDefault()
+    if (busy) return
     setCreateErr('')
     if (!creating.name.trim()) { setCreateErr(tr('Role name is required.')); return }
+    setBusy(true)
     try {
       const r = await RolesAPI.create({ name: creating.name.trim(), description: creating.description.trim(), modules: [] })
       setCreating(null)
       await reloadRoles(r.id)
-    } catch (ex) { setCreateErr(ex.detail || tr('Could not create role.')) }
+    } catch (ex) { setCreateErr(getErrorMessage(ex, tr('Could not create role.'))) }
+    finally { setBusy(false) }
   }
 
   function pick(id) { RolesAPI.get(id).then((r) => { setSel(r); setMods(r.modules || []); setSaved(false) }) }
   const toggle = (k) => setMods((m) => (m.includes(k) ? m.filter((x) => x !== k) : [...m, k]))
   async function save() {
+    if (busy) return
     // Saving a role copies its module list onto every user who has that role — say so first
     const n = sel.users?.length ?? sel.assigned_users ?? 0
     if (n > 0 && !(await confirmDialog({ title: `${tr('Update access for')} ${tr(sel.name)}`, confirmLabel: tr('Save Changes'),
       message: `${tr('This will update module access for')} ${n} ${tr(sel.name)} ${n === 1 ? tr('user') : tr('users')}. ${tr('Any extra access given to an individual user with this role will be replaced.')}` }))) return
-    const r = await RolesAPI.update(sel.id, { modules: mods }); setSel(r); setRoles((rs) => rs.map((x) => (x.id === r.id ? { ...x, modules: r.modules, assigned_users: r.assigned_users } : x))); setSaved(true); setTimeout(() => setSaved(false), 2500) }
+    setBusy(true)
+    try {
+      const r = await RolesAPI.update(sel.id, { modules: mods }); setSel(r); setRoles((rs) => rs.map((x) => (x.id === r.id ? { ...x, modules: r.modules, assigned_users: r.assigned_users } : x))); setSaved(true); setTimeout(() => setSaved(false), 2500)
+    } catch (ex) { toast(getErrorMessage(ex, tr('Could not save settings — check your connection and try again.')), 'error') }
+    finally { setBusy(false) }
+  }
 
   const filtered = roles.filter((r) => {
     if (q && !r.name.toLowerCase().includes(q.toLowerCase())) return false
@@ -199,9 +210,14 @@ export default function RoleAccess() {
           <div className="mt-4 flex items-start gap-2 text-[0.75rem] text-gray-600 bg-amber-50/60 border border-amber-100 rounded-lg px-3 py-2.5"><Info size={14} className="text-amber-600 shrink-0 mt-0.5" />{' '}<T>Changes in module access will be applied for users the next time they login.</T></div>
           {saved && <div className="mt-3 text-[0.8125rem] text-emerald-700 flex items-center gap-2"><CheckCircle2 size={15} />{' '}<T>Module access saved.</T></div>}
           {isAdmin && (
-            <div className="flex gap-3 justify-end mt-5 pt-4 border-t border-gray-100">
-              <button onClick={() => setMods(sel?.modules || [])} className="btn-outline"><X size={15} />{' '}<T>Cancel</T></button>
-              <button onClick={save} disabled={!dirty} className="btn-maroon disabled:opacity-50"><Save size={15} />{' '}<T>Save Changes</T></button>
+            <div className="mt-5 pt-4 border-t border-gray-100">
+              {/* Reset · Save Changes (FORM-RULES 2026-12-09): Reset puts back the role's saved access;
+                  a greyed-out Save says why */}
+              {!dirty && !busy && <div className="text-[0.6875rem] text-gray-400 text-right mb-2"><T>Nothing was changed.</T></div>}
+              <div className="flex gap-3 justify-end">
+                <ResetButton onReset={() => setMods(sel?.modules || [])} disabled={busy || !dirty} />
+                <button onClick={save} disabled={!dirty || busy} className="btn-maroon disabled:opacity-50"><Save size={15} />{' '}{busy ? tr('Saving…') : tr('Save Changes')}</button>
+              </div>
             </div>
           )}
         </div>
@@ -217,18 +233,18 @@ export default function RoleAccess() {
             <div className="space-y-3">
               <div>
                 <label className="label"><T>Role Name *</T></label>
-                <input autoFocus required className="input" placeholder={tr("Role Name")} value={creating.name} onChange={(e) => setCreating({ ...creating, name: sanitizeName(e.target.value) })} />
+                <input autoFocus required maxLength={60} className="input" placeholder={tr("Role Name")} value={creating.name} onChange={(e) => setCreating({ ...creating, name: sanitizeName(e.target.value) })} />
               </div>
               <div>
                 <label className="label"><T>Description</T></label>
-                <input className="input" value={creating.description} onChange={(e) => setCreating({ ...creating, description: e.target.value })} placeholder={tr("Short description of the role")} />
+                <input maxLength={300} className="input" value={creating.description} onChange={(e) => setCreating({ ...creating, description: e.target.value })} placeholder={tr("Short description of the role")} />
               </div>
               <p className="text-[0.75rem] text-gray-500 flex items-start gap-2"><Info size={14} className="text-amber-600 shrink-0 mt-0.5" />{' '}<T>The role is created with no module access. Select it and toggle modules, then Save Changes.</T></p>
               {createErr && <p className="text-[0.8125rem] text-red-600">{createErr}</p>}
             </div>
+            {/* one main button (FORM-RULES 2026-12-09); the X / a click outside closes it */}
             <div className="flex justify-end gap-2 mt-5">
-              <button type="button" onClick={() => setCreating(null)} className="btn-outline"><T>Cancel</T></button>
-              <button className="btn-maroon"><Plus size={15} />{' '}<T>Create Role</T></button>
+              <button type="submit" disabled={busy} className="btn-maroon disabled:opacity-60"><Plus size={15} />{' '}{busy ? tr('Saving…') : tr('Create Role')}</button>
             </div>
           </form>
         </div>

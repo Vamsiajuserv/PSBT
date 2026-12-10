@@ -8,9 +8,17 @@ import { AnalyticsAPI } from '../../api/client.js'
 import { DateField, Select } from '../../components/common/Field.jsx'
 import { toast } from '../../components/common/Dialog.jsx'
 import FitText from '../../components/common/FitText.jsx'
-import { KpiGrid, PageTitle } from '../../components/admin/ui.jsx'
+import { KpiGrid, PageTitle, fmtDate } from '../../components/admin/ui.jsx'
 import { T, tr, teTerm, shortUnit } from '../../i18n/LanguageContext.jsx'
 import { useFilterParams } from '../../hooks/useUrlState.js'
+
+// The growth % compares the current period so far with the same number of days
+// at the start of the previous one (backend /analytics/comparison).
+const COMPARE_LABEL = { day: 'vs Yesterday', week: 'vs Same Days Last Week', month: 'vs Same Days Last Month', year: 'vs Same Days Last Year' }
+// Calendar dates in IST (toISOString() is UTC — still yesterday before 5:30 AM IST).
+const ymdIST = (d) => d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+const daysAgoIST = (days) => ymdIST(new Date(Date.now() - days * 24 * 60 * 60 * 1000))
+const fmtRange = (r) => (r ? (r.start === r.end ? fmtDate(r.start) : `${fmtDate(r.start)} – ${fmtDate(r.end)}`) : '')
 
 const inr = (n) => '₹' + Number(n || 0).toLocaleString('en-IN')
 const num = (n) => Number(n || 0).toLocaleString('en-IN')
@@ -48,7 +56,7 @@ const LABELS = {
 }
 
 // ── Summary Card ──
-function SummaryCard({ icon: Icon, label, amount, count, growth, color, onClick, active }) {
+function SummaryCard({ icon: Icon, label, amount, count, growth, growthLabel, color, onClick, active }) {
   const isPositive = growth >= 0
   return (
     <button
@@ -65,7 +73,7 @@ function SummaryCard({ icon: Icon, label, amount, count, growth, color, onClick,
       <FitText className="mt-2 text-lg font-extrabold text-gray-800 tabular-nums leading-tight">{inr(amount)}</FitText>
       <div className="flex items-center justify-between gap-1 mt-3 pt-2 border-t border-gray-100">
         <span className="text-[0.75rem] text-gray-400 truncate">{num(count)} {tr('txns')}</span>
-        <span className={`text-[0.75rem] font-semibold flex items-center gap-0.5 shrink-0 ${isPositive ? 'text-emerald-600' : 'text-red-600'}`}>
+        <span title={growthLabel} className={`text-[0.75rem] font-semibold flex items-center gap-0.5 shrink-0 ${isPositive ? 'text-emerald-600' : 'text-red-600'}`}>
           {isPositive ? <ArrowUpRight size={14} /> : <ArrowDownRight size={14} />}
           {pct(growth)}
         </span>
@@ -375,7 +383,7 @@ function FunnelChart({ funnel, pending }) {
 }
 
 // ── Comparison Card ──
-function ComparisonCard({ label, current, previous, growth }) {
+function ComparisonCard({ label, current, previous, growth, range }) {
   const isPositive = growth >= 0
   return (
     <div className="bg-gray-50 rounded-lg p-4">
@@ -384,6 +392,7 @@ function ComparisonCard({ label, current, previous, growth }) {
         <div>
           <div className="text-xl font-bold text-gray-800">{inr(current)}</div>
           <div className="text-[0.75rem] text-gray-400">{tr(`vs ${inr(previous)} prev`)}</div>
+          {range && <div className="text-[0.6875rem] text-gray-400 mt-0.5">{range}</div>}
         </div>
         <div className={`flex items-center gap-1 px-2 py-1 rounded-full text-[0.8125rem] font-semibold ${isPositive ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}>
           {isPositive ? <TrendingUp size={14} /> : <TrendingDown size={14} />}
@@ -396,8 +405,8 @@ function ComparisonCard({ label, current, previous, growth }) {
 
 // ── Main Analytics Page ──
 export default function Analytics() {
-  const todayISO = new Date().toISOString().slice(0, 10)
-  const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  const todayISO = ymdIST(new Date())
+  const thirtyDaysAgo = daysAgoIST(30)
 
   // filters - persisted in URL for state preservation across navigation
   const {
@@ -464,9 +473,7 @@ export default function Analytics() {
 
   // Presets
   const setPreset = (days) => {
-    const e = new Date()
-    const s = new Date(Date.now() - days * 24 * 60 * 60 * 1000)
-    setDraft((d) => ({ ...d, start: s.toISOString().slice(0, 10), end: e.toISOString().slice(0, 10) }))
+    setDraft((d) => ({ ...d, start: daysAgoIST(days), end: ymdIST(new Date()) }))
   }
 
   // Prepare chart data
@@ -499,7 +506,7 @@ export default function Analytics() {
                     key={label}
                     onClick={() => setPreset(days)}
                     className={`px-3 py-1.5 rounded-lg text-[0.8125rem] font-medium transition ${
-                      draft.start === new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+                      draft.start === daysAgoIST(days)
                         ? 'bg-maroon-700 text-white'
                         : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
                     }`}
@@ -520,9 +527,9 @@ export default function Analytics() {
               </Select>
               <Select value={draft.comparisonPeriod} onChange={(e) => setDraftField('comparisonPeriod', e.target.value)} className="input !py-1.5 !text-sm w-40">
                 <option value="day">{tr('vs Yesterday')}</option>
-                <option value="week">{tr('vs Last Week')}</option>
-                <option value="month">{tr('vs Last Month')}</option>
-                <option value="year">{tr('vs Last Year')}</option>
+                <option value="week">{tr(COMPARE_LABEL.week)}</option>
+                <option value="month">{tr(COMPARE_LABEL.month)}</option>
+                <option value="year">{tr(COMPARE_LABEL.year)}</option>
               </Select>
               <button onClick={applyFilters} disabled={loading} className="btn-maroon !py-1.5 !text-sm shrink-0">
                 <Search size={14} />{' '}<T>Apply</T>
@@ -548,6 +555,7 @@ export default function Analytics() {
                 amount={m.amount || 0}
                 count={m.count || 0}
                 growth={comp.growth_amount || 0}
+                growthLabel={tr(COMPARE_LABEL[comparisonPeriod] || 'vs Last Month')}
                 color={COLORS[key]}
                 onClick={() => setSelectedMetric(selectedMetric === key ? 'all' : key)}
                 active={selectedMetric === key}
@@ -569,7 +577,8 @@ export default function Analytics() {
             <div className="flex flex-wrap gap-4">
               {comparison?.total && (
                 <ComparisonCard
-                  label={tr(comparisonPeriod === 'day' ? 'vs Yesterday' : comparisonPeriod === 'week' ? 'vs Last Week' : comparisonPeriod === 'month' ? 'vs Last Month' : 'vs Last Year')}
+                  label={tr(COMPARE_LABEL[comparisonPeriod] || 'vs Last Month')}
+                  range={comparison.current && comparison.previous ? `${fmtRange(comparison.current)} · ${fmtRange(comparison.previous)}` : ''}
                   current={comparison.total.current_amount}
                   previous={comparison.total.previous_amount}
                   growth={comparison.total.growth}

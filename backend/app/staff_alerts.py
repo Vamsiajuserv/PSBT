@@ -22,14 +22,14 @@ Hundi counts (client decision 2026-11-13), all in the "hundi" category (`params.
 * Fully approved (Verified)             → Counter Staff + Administrator (deposit the cash / store the
   valuables); Accountant: information only, stage "verified_info" (2026-12-08)
 
-Auctions (client decision 2026-11-13), category "auction" (`params.stage`):
+Auctions (client decision 2026-12-10), category "auction" (`params.stage`):
 
-* Created / resubmitted / re-auction / base changed by the Administrator → Committee
-  ("waiting for approval"; one member is enough)
-* Approved (maybe with a new base price) → Counter Staff + Administrator; the Committee's
-  "waiting" alert is marked read for every member
-* Rejected by the Committee             → Counter Staff + Administrator (with the reason)
-* The result needs no approval, so recording it alerts nobody.
+* Created / re-auction → no alert (no approval before the auction any more)
+* Result recorded / corrected (Sold or Unsold) → the login(s) of the committee member chosen as
+  present ("waiting for your approval") + Administrator; no login → Administrator only
+* Result approved / rejected (the member, or the Administrator on their behalf) → Counter Staff +
+  Administrator; the "waiting" alert is marked read for the member and the Administrators
+* Older alerts may still carry the 2026-11-13 stages approve / approved / rejected (the screen keeps their text).
 
 Other Sales (waste / scrap material, money already collected), category "other_sale":
 
@@ -419,44 +419,79 @@ def _hundi_alert(db: Session, h, stage: str, actor, reason) -> None:
 
 # ── Auctions ──
 def auction_alert(db: Session, au, stage: str, *, actor=None, reason: str | None = None,
-                  old_base=None, changed: bool = False) -> None:
-    """Auction approval alerts (see the module doc). stage: approve | approved | rejected.
+                  changed: bool = False) -> None:
+    """Auction result alerts (see the module doc). stage: result | result_approved | result_rejected.
     Best effort — the auction is already saved."""
     try:
-        _auction_alert(db, au, stage, actor, reason, old_base, changed)
+        _auction_alert(db, au, stage, actor, reason, changed)
     except Exception:
         log.exception("auction alert %s for %s failed", stage, getattr(au, "id", None))
         db.rollback()
 
 
-def _auction_alert(db: Session, au, stage, actor, reason, old_base, changed) -> None:
+def _member_logins(db: Session, au) -> list[int]:
+    from .models import User
+    if not au.committee_member_id:
+        return []
+    return [u for (u,) in db.query(User.id).filter(User.committee_member_id == au.committee_member_id,
+                                                   User.is_active.is_(True)).all()]
+
+
+def settle_auction_result(db: Session, au) -> None:
+    """The result was approved / rejected (or the auction voided): the "waiting for your approval"
+    alerts of this auction are marked read for the member's login(s) and every Administrator."""
+    from .models import StaffAlert, StaffAlertRead, User
+    try:
+        ids = [i for (i,) in db.query(StaffAlert.id).filter(
+            StaffAlert.entity == "Auction", StaffAlert.entity_id == au.id,
+            StaffAlert.params.like('%"stage": "result"%'))]
+        if not ids:
+            return
+        users = set(_member_logins(db, au)) | {u for (u,) in db.query(User.id).filter(
+            User.role.in_((ADMIN, "Admin")), User.is_active.is_(True))}
+        done = set(db.query(StaffAlertRead.alert_id, StaffAlertRead.user_id).filter(
+            StaffAlertRead.alert_id.in_(ids)).all())
+        now = ist_now()
+        for a in ids:
+            for u in users:
+                if (a, u) not in done:
+                    db.add(StaffAlertRead(alert_id=a, user_id=u, read_at=now))
+        db.commit()
+        bump()
+    except Exception:
+        log.exception("settling auction %s result alerts failed", getattr(au, "id", None))
+        db.rollback()
+
+
+def _auction_alert(db: Session, au, stage, actor, reason, changed) -> None:
     lot = bool(au.from_stock)
-    base = au.pieces[0].base_price if lot and au.pieces else au.base_amount
-    p = {"stage": stage, "code": au.code, "item": au.item, "base": _num(base), "each": lot,
-         "pieces": len(au.pieces) if lot else None,
-         "date": au.auction_date.isoformat() if au.auction_date else None, "time": au.start_time,
+    member = au.committee_member.name if au.committee_member else None
+    p = {"stage": stage, "code": au.code, "item": au.item, "base": _num(au.base_amount),
+         "pieces": len(au.pieces) if lot else None, "status": au.status,
+         "amount": _num(au.current_amount) if au.status == "Completed" else None, "winner": au.winner,
+         "date": au.auction_date.isoformat() if au.auction_date else None,
          "by": (getattr(actor, "name", None) or getattr(actor, "username", None)) if actor else None,
-         "reauction_of": au.reauction_of, "changed": changed}
+         "member": member, "member_te": au.committee_member.name_te if au.committee_member else None,
+         "changed": changed}
     # Links show this auction whatever its date — the screen opens on this month (2026-12-08)
     common = dict(link=list_link("/admin/auction", q=au.code), entity="Auction", entity_id=au.id,
                   created_by=getattr(actor, "username", None) or au.created_by)
-    line = f"{au.code} · {au.item} · base ₹{p['base']}{' each' if lot else ''}"
-    if stage == "approve":
-        push_alert(db, "auction", "Auction waiting for committee approval", [COMMITTEE], params=p,
-                   body=f"{line} · {p['date'] or ''} {au.start_time or ''}".strip(),
-                   **{**common, "link": list_link("/admin/auction", approval="Pending")})
+    outcome = f"Sold to {au.winner} for ₹{p['amount']}" if au.status == "Completed" else "Unsold"
+    line = f"{au.code} · {au.item} · {outcome}"
+    if stage == "result":
+        settle_auction_result(db, au)                    # an earlier "waiting" alert of this result is replaced
+        push_alert(db, "auction", "Auction result waiting for your approval", [ADMIN], users=_member_logins(db, au),
+                   params=p, body=f"{line} · member present: {member or '—'} · recorded by {p['by'] or '—'}",
+                   **{**common, "link": list_link("/admin/auction", verification="Pending")})
         return
-    mark_entity_read_for_role(db, COMMITTEE, "Auction", au.id)      # one member decided for all
-    if stage == "approved":
-        if old_base is not None:
-            p["old_base"] = _num(old_base)
-        p["note"] = au.approval_note
-        push_alert(db, "auction", "Auction approved", [COUNTER, ADMIN], params=p,
-                   body=line + (f" (asked ₹{p['old_base']})" if old_base is not None else ""), **common)
-    elif stage == "rejected":
+    settle_auction_result(db, au)
+    if stage == "result_approved":
+        push_alert(db, "auction", "Auction result approved", [COUNTER, ADMIN], params=p,
+                   body=f"{line} · approved by {au.verified_by}", **common)
+    elif stage == "result_rejected":
         p["reason"] = reason
-        push_alert(db, "auction", "Auction rejected by the committee", [COUNTER, ADMIN], params=p,
-                   body=f"{line} · {reason}", **common)
+        push_alert(db, "auction", "Auction result rejected", [COUNTER, ADMIN], params=p,
+                   body=f"{line} · rejected by {au.verified_by}: {reason}", **common)
 
 
 # ── Other Sales (waste / scrap material) ──
@@ -539,7 +574,8 @@ def open_sale_alert(db: Session, items: list, price, *, actor=None) -> None:
     try:
         tags = sorted(i.tag_id for i in items)
         names = sorted({i.item_name for i in items if i.item_name})
-        p = {"n": len(items), "price": _num(price), "tags": ", ".join(tags[:5]) + (" …" if len(tags) > 5 else ""),
+        # n = pieces, not records: a bundle part of 3 is 3 (2026-12-09)
+        p = {"n": sum((getattr(i, "pieces", None) or 1) for i in items), "price": _num(price), "tags": ", ".join(tags[:5]) + (" …" if len(tags) > 5 else ""),
              "item": names[0] if len(names) == 1 else None,
              "by": (getattr(actor, "name", None) or getattr(actor, "username", None)) if actor else None}
         push_alert(db, "open_sale", "Pieces put on Open Sale", [COUNTER], params=p, link="/admin/stores/open-sale",

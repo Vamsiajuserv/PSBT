@@ -4,7 +4,7 @@ import { UserRound, Lock, LogIn, Eye, EyeOff, ShieldCheck, ScrollText, KeyRound 
 import { Flourish } from '../../components/common/UI.jsx'
 import { useTemple, useSite } from '../../lib/SiteContext.jsx'
 import { useAuth } from '../../auth/AuthContext.jsx'
-import { AuthAPI, ApiError } from '../../api/client.js'
+import { AuthAPI, ApiError, getErrorMessage } from '../../api/client.js'
 import { T, tr } from '../../i18n/LanguageContext.jsx'
 
 const TRUST = [
@@ -45,7 +45,7 @@ export default function StaffLogin() {
         nav(dest, { replace: true })
       }
     } catch (err) {
-      setError(err instanceof ApiError ? err.detail : tr('Login failed. Please try again.'))
+      setError(err instanceof ApiError ? getErrorMessage(err) : tr('Login failed. Please try again.'))
     } finally {
       setBusy(false)
     }
@@ -60,7 +60,7 @@ export default function StaffLogin() {
       completeLogin(res)
       nav(dest, { replace: true })
     } catch (err) {
-      setError(err instanceof ApiError ? err.detail : tr('Verification failed.'))
+      setError(err instanceof ApiError ? getErrorMessage(err) : tr('Verification failed.'))
     } finally {
       setBusy(false)
     }

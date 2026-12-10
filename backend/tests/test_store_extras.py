@@ -171,6 +171,23 @@ class Bought(Store):
         self.assertIs(guard(self.admin), self.admin)
         self.assertIs(guard(self.officer), self.officer)
 
+    def test_bad_entries_are_refused_on_the_server(self):
+        """Form rules (2026-12-09): the server refuses what the screen checks."""
+        # a future bill date is refused even without a bill no.
+        self.assertIn("future", self.status(422, lambda: self.buy(bill=None, bill_date=TODAY + timedelta(days=1))))
+        with self.assertRaises(ValidationError):                               # quantity must be above zero
+            self.buy(qty="0")
+        self.db.add(DonationCategory(id=4, code="C4", name="Pancha", type="Material", unit="Count", tracking="Tagged", id_prefix="PAN"))
+        self.db.commit()
+        self.assertIn("whole number", self.status(422, lambda: r.create_manual(r.ManualIn(
+            category_id=4, quantity=Decimal("2.5"), source="Old stock in store", reason="Found in back room", location_id=1),
+            self.req, self.db, self.officer)))
+        self.assertIn("best-before", self.status(422, lambda: self.buy(expiry_date=TODAY - timedelta(days=1))))
+        self.assertIn("mobile", self.status(422, lambda: r.create_manual(r.ManualIn(
+            category_id=1, quantity=Decimal("3"), source="Old stock in store", reason="Found in back room",
+            donor_mobile="12345"), self.req, self.db, self.officer)))
+        self.assertEqual(self.db.query(ManualStockEntry).count(), 0)
+
     def test_bought_without_a_bill_waits_for_the_committee(self):
         m = self.buy(bill=None, shop="Local shop")
         self.assertEqual((m["status"], m["reason"]), ("Pending Verification", "Bought from Local shop"))

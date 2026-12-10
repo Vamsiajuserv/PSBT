@@ -1,13 +1,14 @@
 """Lot auctions from Stores & Inventory — tagged pieces sold to one or more buyers.
 
-Create: picked pieces go from In Store to In Auction, and the lot goes to the Committee for
-approval (one member; they may change the per-piece base price). Record result (approved lots
-only): one line per buyer (pieces + amount, never below the pieces' reserve); pieces on no line
-are unsold. The result is final at once: sold pieces become Sold (with their share of the
-buyer's amount) and unsold pieces go back to their store location. It can be corrected until a
-buyer pays (the earlier outcome is undone first). Each buyer pays separately and gets their own
-receipt. The single-item auction flow lives in misc.py and
-calls into here for lot auctions.
+Create (2026-12-10): picked pieces go from In Store to In Auction, each with its own base price
+(the lot's base is their sum), and the committee member who will be present is named — no approval
+before the auction. Record result: one line per buyer (pieces + amount, never below the base of
+those pieces); pieces on no line are unsold. The result waits for that member's approval (or the
+Administrator's): only then sold pieces become Sold (with their share of the buyer's amount) and
+unsold pieces go back to their store location, and buyers can pay. It can be corrected until a
+buyer pays (an approved outcome is undone first, and it waits for approval again). Each buyer pays
+separately and gets their own receipt. The single-item auction flow lives in misc.py and calls
+into here for lot auctions.
 """
 from datetime import date, datetime, timezone
 from decimal import ROUND_DOWN, Decimal
@@ -27,7 +28,7 @@ from ..helpers import is_indian_mobile  # mobile / email format (2026-11-26)
 router = APIRouter(prefix="/api/auctions", tags=["auction-lots"])
 a_write = RequireModule("Auction", write=True)
 a_pay = RequireRole("Counter Staff")
-a_create = RequireRole("Counter Staff")   # the Committee approves, it does not create (2026-11-15)
+a_create = RequireRole("Counter Staff")   # the Committee approves results, it does not create (2026-11-15)
 LOCKED = ("Paid", "Partially Paid")
 
 
@@ -61,13 +62,15 @@ def _lot(db: Session, aid: int) -> Auction:
     return au
 
 
-def create_lot(db: Session, user, category_id: int, piece_ids: list[int], base_price: Decimal, auction_date: date,
+def create_lot(db: Session, user, category_id: int, piece_ids: list[int], prices: dict | None, auction_date: date,
                start_time: str, description: str | None, notes: str | None, reauction_of: str | None = None,
-               pieces: dict | None = None) -> Auction:
-    """Shared by create and re-auction: pieces must be In Store and of one tagged category. A bundle sends
-    only `pieces[id]` of its pieces (all when left out) as one line of the lot — sold whole to one buyer."""
+               pieces: dict | None = None, *, member=None, per_piece: dict | None = None) -> Auction:
+    """Shared by create and re-auction: pieces must be In Store and of one tagged category, each with
+    its own base price — `prices[id]` for the line as picked (a bundle line: for all its pieces), or
+    `per_piece[id]` × the pieces on the line (re-auction). A bundle sends only `pieces[id]` of its
+    pieces (all when left out) as one line of the lot — sold whole to one buyer."""
     from .stores import take_pieces
-    from .misc import _au_log
+    from .misc import _au_log, present_member
     cat = db.get(DonationCategory, category_id)
     if not cat or cat.tracking != "Tagged":
         raise HTTPException(422, "Choose a tagged item type from the Stock Register.")
@@ -84,46 +87,56 @@ def create_lot(db: Session, user, category_id: int, piece_ids: list[int], base_p
         raise HTTPException(409, f"Not available for auction (not In Store or another item type): {', '.join(sorted(bad)[:10])}")
     from .misc import check_auction_date
     check_auction_date(db, auction_date, user)        # today … the Advance Booking window ahead
+    member = member or present_member(db, None)       # the committee member present is required (2026-12-10)
     seq = next_code_seq(db, "auction", db.query(func.max(Auction.id)).scalar() or 0)
     code = f"AUC-{ist_today().year}-{str(seq).zfill(4)}"
-    items = [take_pieces(db, i, (pieces or {}).get(i.id), user, f"auction {code}") for i in items]
-    count = sum((i.pieces or 1) for i in items)                     # pieces, a bundle's part counting all of its
-    total = base_price * count
-    tags = [i.tag_id for i in items]
+    lines = []                                                       # (moving record, its line's base)
+    for i in items:
+        moving = take_pieces(db, i, (pieces or {}).get(i.id), user, f"auction {code}")
+        n = moving.pieces or 1
+        base = (Decimal(str(prices[i.id])) if prices is not None
+                else Decimal(str((per_piece or {}).get(i.id) or 0)) * n)
+        if base <= 0:
+            raise HTTPException(422, "Enter a base price above ₹0 for every item.")
+        lines.append((moving, base))
+    count = sum((m.pieces or 1) for m, _ in lines)                  # pieces, a bundle's part counting all of its
+    total = sum((b for _, b in lines), Decimal("0"))
+    tags = [m.tag_id for m, _ in lines]
     au = Auction(code=code, item=f"{cat.name} × {count}",
                  description=description, base_amount=total, current_amount=total, bids=0, status="Scheduled",
                  auction_date=auction_date, start_time=start_time, notes=notes, from_stock=True,
                  stock_category_id=cat.id, reauction_of=reauction_of, created_by=user.username,
-                 approval_status="Pending")
+                 approval_status="Approved", committee_member_id=member.id)
     _au_log(au, user, "Created", (f"Re-auction of {reauction_of} — " if reauction_of else "")
-            + f"lot of {count}: {_range(tags)} — base {_inr(base_price)} each")
+            + f"lot of {count}: {_range(tags)} — base {_inr(total)} in all; member present: {member.name}")
     db.add(au); db.flush()
-    for i in items:
-        n = i.pieces or 1
-        au.pieces.append(AuctionPiece(stock_item_id=i.id, tag_id=i.tag_id, base_price=base_price * n, pieces=n))
-        i.status, i.last_auction_code = "In Auction", au.code
-        _move(db, i, user, "Put in auction", f"{au.code} on {auction_date} — base {_inr(base_price)}")
+    for m, base in lines:
+        au.pieces.append(AuctionPiece(stock_item_id=m.id, tag_id=m.tag_id, base_price=base, pieces=m.pieces or 1))
+        m.status, m.last_auction_code = "In Auction", au.code
+        _move(db, m, user, "Put in auction", f"{au.code} on {auction_date} — base {_inr(base)}")
     return au
 
 
 @router.post("/stock", response_model=AuctionOut, status_code=201)
 def create_stock_auction(body: AuctionStockCreate, request: Request, db: Session = Depends(get_db), user=Depends(a_create)):
-    au = create_lot(db, user, body.category_id, body.piece_ids, body.base_price, body.auction_date, body.start_time,
-                    (body.description or "").strip() or None, (body.notes or "").strip() or None, pieces=body.pieces)
+    from .misc import present_member
+    member = present_member(db, body.committee_member_id)
+    au = create_lot(db, user, body.category_id, body.piece_ids, {i.piece_id: i.base_price for i in body.items},
+                    body.auction_date, body.start_time, (body.description or "").strip() or None,
+                    (body.notes or "").strip() or None, pieces=body.pieces, member=member)
     db.commit(); db.refresh(au)
     log_action(db, username=user.username, action="CREATE", entity="Auction",
                detail=f"{au.code} lot {au.item}", ip=client_ip(request))
-    from ..staff_alerts import auction_alert
-    auction_alert(db, au, "approve", actor=user)                   # the Committee
     return au
 
 
 @router.put("/{aid}/lot-result", response_model=AuctionOut)
 def record_lot_result(aid: int, body: LotResultIn, request: Request, db: Session = Depends(get_db), user=Depends(a_write)):
-    """Record (or correct, until a buyer pays) who bought which pieces — final at once."""
-    from .misc import _assert_approved, _au_log, _finalise_result
+    """Record (or correct, until a buyer pays) who bought which pieces. It waits for the committee
+    member present (or the Administrator) to approve it; stock moves only then."""
+    from .misc import _au_log, _member_name, _send_for_approval
+    from .. import staff_alerts
     au = _lot(db, aid)
-    _assert_approved(au)
     if au.reauctioned_to:
         raise HTTPException(409, f"This lot is already re-auctioned as {au.reauctioned_to} — the result cannot change.")
     if au.auction_date and au.auction_date > ist_today():
@@ -154,9 +167,10 @@ def record_lot_result(aid: int, body: LotResultIn, request: Request, db: Session
         if line.amount < reserve:
             raise HTTPException(422, f"{line.buyer_name}: {_inr(line.amount)} is below the base of {_inr(reserve)} "
                                      f"for {sum((pieces[pid].pieces or 1) for pid in line.piece_ids)} piece(s).")
-    # Re-recording replaces the earlier lines (only before any buyer paid — _lot checks that).
-    corrected = au.verification_status == "Verified" and au.status in ("Completed", "Unsold")
-    if corrected:
+    # Re-recording replaces the earlier lines (only before any buyer paid — _lot checks that). An
+    # approved outcome already moved the stock: undo it first.
+    corrected = au.status in ("Completed", "Unsold")
+    if au.verification_status == "Verified" and corrected:
         undo_outcome(db, au, user)
     for p in au.pieces:
         p.result, p.sale_id, p.sold_amount = "Unsold", None, None
@@ -182,21 +196,20 @@ def record_lot_result(aid: int, body: LotResultIn, request: Request, db: Session
     au.winner = (", ".join(l.buyer_name for l in body.lines)[:120]) or None
     if body.bids is not None:
         au.bids = body.bids
-    db.flush()
-    apply_outcome(db, au, user)
-    _finalise_result(au, user)
+    _send_for_approval(au, user)
     summary = (f"Sold {sold} of {sold + unsold} to {len(body.lines)} buyer(s) for {_inr(total)}" if body.lines
                else f"Unsold — none of the {sold + unsold} pieces") + (f"; {unsold} unsold" if body.lines and unsold else "")
+    summary += f" — waiting for approval by {_member_name(au)}"
     _au_log(au, user, "Result corrected" if corrected else "Result recorded", summary)
     db.commit(); db.refresh(au)
-    log_action(db, username=user.username, action="UPDATE", entity="Auction", detail=f"{au.code} {summary}",
+    log_action(db, username=user.username, action="UPDATE", entity="Auction", detail=f"{au.code} {summary}"[:250],
                ip=client_ip(request))
+    staff_alerts.auction_alert(db, au, "result", actor=user, changed=corrected)    # the member + Administrator
     return au
 
 
 def apply_outcome(db: Session, au: Auction, user) -> str:
-    """Result recorded (or an old result approved): sold pieces become Sold, unsold pieces go
-    back to their store."""
+    """The result is approved (2026-12-10): sold pieces become Sold, unsold pieces go back to their store."""
     from .stores import merge_back, settle_bundle
     buyers = {s.id: s.buyer_name for s in au.sales}
     sold = unsold = 0
@@ -251,11 +264,15 @@ def collect_sale_payment(aid: int, sid: int, body: AuctionPaymentIn, request: Re
                          db: Session = Depends(get_db), user=Depends(a_pay)):
     """One buyer pays for their pieces and gets their own receipt."""
     from .misc import _au_log
-    au = db.get(Auction, aid)
+    # Lock the auction and this buyer's row so a repeated request cannot record the payment twice
+    au = db.query(Auction).filter(Auction.id == aid).with_for_update().first()
     if not au or not au.from_stock:
         raise HTTPException(404, "Lot auction not found")
-    if au.status != "Completed" or au.verification_status != "Verified":
+    if au.status != "Completed":
         raise HTTPException(409, "Payment can only be collected once the result is recorded.")
+    from .misc import assert_result_approved
+    assert_result_approved(au)                       # the member present approved it (2026-12-10)
+    db.query(AuctionSale).filter(AuctionSale.id == sid).with_for_update().first()
     sale = next((s for s in au.sales if s.id == sid), None)
     if not sale:
         raise HTTPException(404, "Buyer not found in this auction")
@@ -263,6 +280,7 @@ def collect_sale_payment(aid: int, sid: int, body: AuctionPaymentIn, request: Re
         raise HTTPException(409, f"{sale.buyer_name} has already paid ({sale.receipt_no}).")
     if sale.payment_status == "Not Paid":
         raise HTTPException(409, f"{sale.buyer_name} was marked as not paying — their pieces went back to the store.")
+    assert_txn_date_open(db, ist_today(), label="payment date")   # money is collected today
     ref = assert_utr(db, body.txn_ref, required=True) if body.mode == "UPI/QR Code" else None   # one rule everywhere
     seq = next_code_seq(db, "auction_receipt", db.query(func.max(Auction.id)).filter(Auction.receipt_no.isnot(None)).scalar() or 0)
     sale.receipt_no = f"AUCR-{ist_today().year}-{str(seq).zfill(4)}"
@@ -306,6 +324,8 @@ def buyer_did_not_pay(aid: int, sid: int, body: DonationVoidIn, request: Request
     sale = next((s for s in au.sales if s.id == sid), None)
     if not sale:
         raise HTTPException(404, "Buyer not found in this auction")
+    from .misc import assert_result_approved
+    assert_result_approved(au)
     if sale.payment_status != "Pending":
         if sale.payment_status == "Paid":
             raise HTTPException(409, f"{sale.buyer_name} has already paid ({sale.receipt_no}).")

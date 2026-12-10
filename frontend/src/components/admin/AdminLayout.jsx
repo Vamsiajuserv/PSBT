@@ -355,7 +355,7 @@ export default function AdminLayout() {
   const roleLabel = tr(role === 'Admin' ? 'Administrator' : role)
   const initials = initialsOf(lang === 'te' ? (personName(user, 'en') || name) : name)
 
-  const signOut = () => { logout(); navigate('/staff-login') }
+  const signOut = async () => { await logout(); navigate('/staff-login') }
 
   return (
     <div className="h-screen h-dvh bg-cream flex overflow-hidden">

@@ -79,7 +79,24 @@ function auctionText(p, join) {
   const base = `${tr('Base')} ₹${p.base}${p.each ? ` ${tr('each')}` : ''}`
   const when = join(p.date && dateLabel(p.date), p.time)
   const head = join(p.code, tr(p.item || ''), base)
+  // 2026-12-10: the RESULT waits for the committee member present (or the Administrator)
+  const outcome = p.status === 'Completed'
+    ? tr('Sold to {name} for ₹{amount}').replace('{name}', personName({ name: p.winner }, getLang())).replace('{amount}', p.amount)
+    : p.status === 'Unsold' ? tr('Unsold') : ''
+  const member = p.member ? personName({ name: p.member, name_te: p.member_te }, getLang()) : ''
+  const res = join(p.code, tr(p.item || ''), outcome)
   switch (p.stage) {
+    case 'result':
+      return { title: p.changed ? tr('Corrected auction result — approve again') : tr('Auction result waiting for your approval'),
+        body: join(res, member && `${tr('Member present')}: ${member}`, p.by && `${tr('Recorded by')} ${p.by}`),
+        action: tr('Open Auction and approve or reject the result') }
+    case 'result_approved':
+      return { title: tr('Auction result approved'), body: join(res, p.by && `${tr('Approved by')} ${p.by}`),
+        action: p.status === 'Completed' ? tr('Collect the payment and give the receipt') : tr('The item can be re-auctioned') }
+    case 'result_rejected':
+      return { title: tr('Auction result rejected'), body: join(res, p.by && `${tr('Rejected by')} ${p.by}`),
+        action: join(p.reason && `${tr('Reason')}: ${p.reason}`, tr('Correct the result and send it again')) }
+    // alerts saved before 2026-12-10 (approval before the auction)
     case 'approve':
       return { title: p.changed ? tr('Auction corrected — approve again') : tr('Auction waiting for committee approval'),
         body: join(head, when), action: tr('Open Auction and approve (you may raise the base price) or reject it') }

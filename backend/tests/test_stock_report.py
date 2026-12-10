@@ -89,6 +89,37 @@ class Report(unittest.TestCase):
         self.assertEqual((r["sold"], r["received"]), (1, 1))        # piece 1 sold on D+4; piece 3 returns
         self.assertEqual(r["closing"], r["opening"] + r["received"] - r["sold"] - r["out"])
 
+    def test_corrected_auction_result_is_not_counted_as_sold(self):
+        """auction_lots.undo_outcome writes "Result corrected" (piece back In Auction) before the new
+        Sold / Unsold — the replay must follow it (2026-12-09)."""
+        from app.routers import stores_day as sd
+        self.db.add(DonationCategory(id=3, code="C3", name="Saree", type="Material", unit="Nos", tracking="Tagged", id_prefix="SAR"))
+        plan = {11: [(D + timedelta(1), "Tagged"), (D + timedelta(2), "Put in auction"), (D + timedelta(3), "Sold"),
+                     (D + timedelta(3), "Result corrected"), (D + timedelta(3), "Unsold")],          # Sold → corrected to Unsold
+                12: [(D + timedelta(1), "Tagged"), (D + timedelta(2), "Put in auction"), (D + timedelta(3), "Unsold"),
+                     (D + timedelta(4), "Result corrected"), (D + timedelta(4), "Sold")],            # Unsold → corrected to Sold
+                13: [(D - timedelta(3), "Tagged"), (D - timedelta(2), "Put in auction"), (D - timedelta(1), "Sold"),
+                     (D + timedelta(1), "Result corrected"), (D + timedelta(1), "Unsold")]}          # sold before the period
+        status = {11: "In Store", 12: "Sold", 13: "In Store"}
+        for n, evs in plan.items():
+            self.db.add(StockItem(id=n, tag_id=f"SAR-{n:05d}", category_id=3, item_name="Saree", location_id=1,
+                                  status=status[n], source_type="Manual", est_value=100))
+            for d, a in evs:
+                self.db.add(StockMovement(item_id=n, action=a, at=at(d)))
+        self.db.commit()
+        self.assertEqual(rep.next_state("sold", "Result corrected"), "auction")
+        self.assertEqual(rep.next_state("store", "Result corrected"), "auction")
+        r = next(x for x in rep.stock_report(D, D + timedelta(10), self.db, None)["tagged"] if x["category_id"] == 3)
+        # opening 0 (13 was sold), received 2 + 13 back = 3, sold only 12, 11 and 13 in store
+        self.assertEqual((r["opening"], r["received"], r["sold"], r["out"], r["closing"], r["in_store"], r["unsold_returned"]),
+                         (0, 3, 1, 0, 2, 2, 2))      # unsold: 11 and 13 (12's Unsold was corrected)
+        self.assertEqual(r["closing"], r["opening"] + r["received"] - r["sold"] - r["out"])
+        d = rep.stock_report_detail(3, D, D + timedelta(10), self.db, None)
+        self.assertEqual([x["tag_id"] for x in d["sold"]], ["SAR-00012"])
+        # Day Closing on D+3: 11 was sold and corrected the same day → not a sale; only piece 3 (cat 1)
+        self.assertEqual(sd.build_day(self.db, D + timedelta(3))["kpis"]["sold"], 1)
+        self.assertEqual(sd.build_day(self.db, D + timedelta(4))["kpis"]["sold"], 2)    # 12 + piece 1 (cat 1)
+
     def test_detail_sections(self):
         d = rep.stock_report_detail(1, D, D + timedelta(10), self.db, None)
         self.assertEqual(d["remaining"], [{"location": "Rack 2", "awaiting_placement": 0, "in_store": 2, "issued": 0, "in_auction": 0, "in_open_sale": 0, "missing": 0, "unsold_before": []}])

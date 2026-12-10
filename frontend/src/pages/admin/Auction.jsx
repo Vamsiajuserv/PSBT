@@ -3,7 +3,7 @@ import { useLocation, useNavigationType } from 'react-router-dom'
 import {
   Plus, X, Eye, Search, RotateCcw, Trash2,
   Gavel, CalendarClock, Users, CheckCircle2, User,
-  XCircle, Banknote, Receipt, Printer, ArrowUp, ArrowDown, ChevronsUpDown, Pencil, PackageX, Boxes, Send, Hourglass,
+  XCircle, Banknote, Receipt, Printer, ArrowUp, ArrowDown, ChevronsUpDown, Pencil, PackageX, Boxes, Hourglass,
 } from 'lucide-react'
 import { StockAuctionDrawer, LotResultModal, LotBuyersModal, saleAsPayable, tagRange, lotPaidCount } from './auction/LotAuction.jsx'
 import { PageTitle, StatTile, KpiGrid, FilterPanel, Pill, Pager, inr, num, fmtDate, fmtStamp } from '../../components/admin/ui.jsx'
@@ -29,14 +29,9 @@ const statusLabel = (s) => (s === 'Completed' ? 'Sold' : s)
 const RESULT_STATES = ['Completed', 'Unsold']
 // Stored payment mode → what staff call it
 const modeLabel = (m) => (m === 'UPI/QR Code' ? 'Online' : m || '')
-const VERIFY_TONE = { Pending: 'gray', Verified: 'green', Rejected: 'red' }
-// Committee approval BEFORE the auction (one member; they may change the base price)
-const APPROVAL_TONE = { Pending: 'amber', Approved: 'green', Rejected: 'red' }
-const approvalLabel = (s) => (s === 'Pending' ? 'Waiting for committee' : s)
-// The base price as staff set it: per piece for a lot auction
-const baseOf = (a) => Number(a.from_stock ? a.pieces?.[0]?.base_price : a.base_amount) || 0
-const askedOf = (a) => (a.requested_base == null ? null
-  : Number(a.requested_base) / (a.from_stock && a.pieces?.length ? a.pieces.length : 1))
+// The RESULT (Sold / Unsold) is approved by the committee member present, or the Administrator (2026-12-10)
+const VERIFY_TONE = { Pending: 'amber', Verified: 'green', Rejected: 'red' }
+const resultLabel = (s) => (s === 'Pending' ? 'Waiting for approval' : s === 'Verified' ? 'Approved' : s)
 const PAYMENT_TONE = { Pending: 'amber', 'Partially Paid': 'blue', Paid: 'green' }
 
 // Sortable columns configuration with filtering support
@@ -75,13 +70,12 @@ export default function Auction() {
   const { user } = useAuth()
   const isAdmin = ['Admin', 'Administrator'].includes(user?.role)
   const isCommittee = user?.role === 'Committee'
-  // Matches the backend (WRITE_MATRIX): Counter Staff and Committee run auctions — create,
-  // record result, re-auction. Payment is Counter Staff only. One Committee member approves (or
-  // rejects) the auction before it is held; the result needs no second approval. Only the
-  // Administrator edits details.
+  // Matches the backend (WRITE_MATRIX): Counter Staff and Committee record results. Payment is Counter
+  // Staff only. No approval before the auction (2026-12-10): the committee member chosen as present
+  // approves (or rejects) the RESULT — or the Administrator, on their behalf. Only the Administrator
+  // edits details.
   const canWrite = ['Admin', 'Administrator', 'Committee', 'Counter Staff'].includes(user?.role)
-  // New auctions (from Stock only), resubmit and re-auction: Counter Staff and the Administrator —
-  // the Committee approves them (2026-11-15)
+  // New auctions (from Stock only) and re-auction: Counter Staff and the Administrator (2026-11-15)
   const canCreate = isAdmin || user?.role === 'Counter Staff'
   // Auctions are planned up to the Advance Booking window ahead (Settings)
   const [maxDays, setMaxDays] = useState(90)
@@ -90,13 +84,20 @@ export default function Auction() {
   const canSeeAmounts = ['Admin', 'Administrator', 'Committee', 'Accountant', 'Counter Staff'].includes(user?.role)
   // Payment is collected at the counter — not by the Committee, which approves the result
   const canCollect = isAdmin || user?.role === 'Counter Staff'
-  // Results recorded before the approve-first rule may still wait for the committee (old records only)
-  const canDecide = (a) => isCommittee && RESULT_STATES.includes(a.status) && a.verification_status === 'Pending'
-    && a.payment_status !== 'Paid' && ![a.created_by, a.result_by].includes(user?.username)
-  // Approve / reject the auction before it is held — never the person who created it (maker-checker)
-  const canApprove = (a) => (isCommittee || isAdmin) && a.approval_status === 'Pending' && a.status !== 'Void'
-    && a.created_by !== user?.username
-  const isApproved = (a) => (a.approval_status || 'Approved') === 'Approved'
+  // Approve / reject a result: only the login linked to the member present, or an Administrator —
+  // never the person who recorded it (the server checks the same)
+  const myMemberId = isCommittee ? user?.committee_member_id : null
+  const awaiting = (a) => RESULT_STATES.includes(a.status) && a.verification_status === 'Pending' && a.payment_status !== 'Paid'
+  const canDecide = (a) => awaiting(a) && a.result_by !== user?.username
+    && (isAdmin || (!!myMemberId && a.committee_member_id === myMemberId))
+  const memberName = (a) => (a.committee_member_name ? personName({ name: a.committee_member_name, name_te: a.committee_member_name_te }, lang) : '')
+  // "Waiting for approval by Rao Garu" · "… — the Administrator approves" when the member has no login
+  const waitingText = (a) => (!a.committee_member_id ? tr('Waiting for approval by the Administrator')
+    : a.member_has_login ? tr('Waiting for approval by {name}').replace('{name}', memberName(a))
+    : tr('Waiting for approval by {name} — the Administrator approves').replace('{name}', memberName(a)))
+  // Active committee members for the re-auction "member present" picker (+ whether each has a login)
+  const [members, setMembers] = useState([])
+  useEffect(() => { if (canCreate) AuctionAPI.members().then((r) => setMembers(r.items || [])).catch(() => setMembers([])) }, [canCreate])
   const SIZE = 15
   const [rows, setRows] = useState([])
   const [loading, setLoading] = useState(true)
@@ -122,6 +123,9 @@ export default function Auction() {
     q: '', status: '', verification: '', approval: '', payment: '', start: monthStartISO(), end: periodToday(), page: 1,   // opens on this month (2026-11-26)
   }, { blankable: ['start', 'end'] })
   const [saving, setSaving] = useState(false)
+  // FORM-RULES 2026-12-09: the drawer's / popup's problem in one line above its buttons (not a toast)
+  const [formErr, setFormErr] = useState('')
+  const savingRef = useRef(false)   // one click saves once
 
   // State for all filtered records (for export when date filter applied)
   const [allFilteredData, setAllFilteredData] = useState([])
@@ -151,11 +155,12 @@ export default function Auction() {
     else setListTrigger((t) => t + 1)
   }, [sorts, filters]) // eslint-disable-line react-hooks/exhaustive-deps
   const displayRows = filteredSortedRows
-  // Status chips (2026-11-15): one click lists just those auctions (the status / approval / payment filter)
-  const chip = approval === 'Pending' ? 'approval' : payment === 'Paid' ? 'paid' : status
+  // Status chips (2026-11-15): one click lists just those auctions (the status / result-approval / payment
+  // filter). "Waiting Approval" = results waiting for the member present; a Committee login sees its own.
+  const chip = verification === 'Pending' ? 'approval' : payment === 'Paid' ? 'paid' : status
   const pickChip = (k) => {
-    setFilters({ q, start, end, verification: '', status: ['approval', 'paid'].includes(k) ? '' : k,
-      approval: k === 'approval' ? 'Pending' : '', payment: k === 'paid' ? 'Paid' : '', page: 1 })
+    setFilters({ q, start, end, verification: k === 'approval' ? 'Pending' : '', status: ['approval', 'paid'].includes(k) ? '' : k,
+      approval: '', payment: k === 'paid' ? 'Paid' : '', page: 1 })
     setReloadTrigger((t) => t + 1)
   }
 
@@ -235,7 +240,7 @@ export default function Auction() {
       ])
       setRows(d.items); setTotal(d.total); if (s) setStats(s)
     } catch (ex) {
-      setLoadErr(ex?.detail || tr("Couldn't load auctions — check your connection and retry."))
+      setLoadErr(getErrorMessage(ex, tr("Couldn't load auctions — check your connection and retry.")))
       setRows([])
     } finally {
       setLoading(false)
@@ -255,30 +260,37 @@ export default function Auction() {
 
   async function save(e) {
     e.preventDefault()
-    if (saving) return
+    if (saving || savingRef.current) return
     const d = drawer
-    // Prevent scheduling auctions for past dates (an edit may keep an existing past date)
-    if (d.mode !== 'edit' && d.auction_date && d.auction_date < todayISO()) {
-      toast(tr('Auction date cannot be in the past. Please select today or a future date.'), 'error')
-      return
-    }
-    if (d.mode !== 'edit' && d.auction_date > maxDate) {
-      toast(tr('An auction can be planned at most {days} days ahead.').replace('{days}', maxDays), 'error')
-      return
-    }
-    if (d.mode === 'edit' && (d.reason || '').trim().length < 5) {
+    // Every field is checked before sending (FORM-RULES 2026-12-09); the message shows above the buttons
+    const lotBase = d.mode === 'edit' && d.orig?.from_stock
+    let err = ''
+    if (!(d.item || '').trim()) err = tr('Enter the auction item.')
+    else if (!lotBase && !(Number(d.base_amount) > 0)) err = tr('Amount must be greater than zero.')
+    else if (d.mode === 'reauction' && !d.committee_member_id) err = tr('Choose the committee member who will be present at the auction.')
+    else if (!d.auction_date) err = tr('Select the auction date.')
+    // Today or later (2026-12-10) — an edit may keep an existing past date, but a new date is today or later
+    else if ((d.mode !== 'edit' || d.auction_date !== d.orig?.auction_date) && d.auction_date < todayISO()) err = tr('Auction date cannot be in the past. Please select today or a future date.')
+    else if (d.mode !== 'edit' && d.auction_date > maxDate) err = tr('An auction can be planned at most {days} days ahead.').replace('{days}', maxDays)
+    else if (!d.start_time) err = tr('Select the start time.')
+    else if (d.mode === 'edit' && d.orig.status === 'Completed' && !d.orig.from_stock && !(d.winner || '').trim()) err = tr('A sold auction must record the winning bidder.')
+    else if (d.mode === 'edit' && d.orig.status === 'Completed' && !d.orig.from_stock && Number(d.current_amount) < Number(d.base_amount)) err = tr('The highest/winning bid cannot be below the base amount.')
+    else if (d.mode === 'edit' && (d.reason || '').trim().length < 5) {
       document.getElementById('auction-reason')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-      toast(tr('Enter the reason for the change (at least 5 characters).'), 'error')
-      return
+      err = tr('Enter the reason for the change (at least 5 characters).')
     }
+    if (err) { setFormErr(err); return }
+    setFormErr('')
+    savingRef.current = true
     setSaving(true)
     try {
       if (d.mode === 'reauction') {
         const r = await AuctionAPI.reauction(d.orig.id, {
           auction_date: d.auction_date, start_time: to12h(d.start_time),
-          base_amount: Number(d.base_amount) || null, notes: d.notes || null,
+          base_amount: d.orig.from_stock ? null : (Number(d.base_amount) || null), notes: d.notes || null,
+          committee_member_id: Number(d.committee_member_id),
         })
-        toast(`${tr('Re-auction scheduled')}: ${r.code} — ${tr('sent to the committee for approval.')}`)
+        toast(`${tr('Re-auction scheduled')}: ${r.code}`)
       } else if (d.mode === 'edit') {
         // Send only what changed; the server records old → new with the reason
         const o = d.orig
@@ -286,7 +298,7 @@ export default function Auction() {
           item: d.item.trim(), description: d.description || '', base_amount: Number(d.base_amount) || 0,
           auction_date: d.auction_date || null, start_time: to12h(d.start_time) || null, notes: d.notes || '',
         }
-        if (o.from_stock) delete next.base_amount   // per-piece base is fixed; results go through Record Result
+        if (o.from_stock) delete next.base_amount   // each piece's base is fixed; results go through Record Result
         if (RESULT_STATES.includes(o.status) && !o.from_stock) {
           next.bids = Number(d.bids) || 0
           if (o.status === 'Completed') { next.winner = d.winner.trim(); next.current_amount = Number(d.current_amount) || 0 }
@@ -294,10 +306,9 @@ export default function Auction() {
         const prev = { item: o.item, description: o.description || '', base_amount: Number(o.base_amount), auction_date: o.auction_date,
           start_time: o.start_time || null, notes: o.notes || '', bids: o.bids, winner: o.winner || '', current_amount: Number(o.current_amount) }
         const body = Object.fromEntries(Object.entries(next).filter(([k, v]) => v !== prev[k]))
-        if (!Object.keys(body).length) { toast(tr('Nothing was changed.'), 'error'); return }
-        const r = await AuctionAPI.edit(o.id, { ...body, reason: d.reason.trim() })
-        toast(r.approval_status === 'Pending' && o.approval_status === 'Approved'
-          ? tr('Auction updated — sent back for committee approval.') : tr('Auction updated.'))
+        if (!Object.keys(body).length) { setFormErr(tr('Nothing was changed.')); return }
+        await AuctionAPI.edit(o.id, { ...body, reason: d.reason.trim() })
+        toast(tr('Auction updated.'))
       } else {
         await AuctionAPI.create({
           devotee_id: d.devotee?.id || null,
@@ -307,33 +318,35 @@ export default function Auction() {
           auction_date: d.auction_date || null, start_time: to12h(d.start_time) || null,
           notes: d.notes || null, status: 'Scheduled',
         })
-        toast(tr('Auction created — sent to the committee for approval.'))
+        toast(tr('Auction updated.'))
       }
       setDrawer(null); setDq(''); load()
     } catch (ex) {
-      toast(errText(ex, d.mode === 'create' ? 'Could not save the auction — check the base amount and details.' : 'Could not save the changes.'), 'error')
-    } finally { setSaving(false) }
+      setFormErr(errText(ex, d.mode === 'create' ? 'Could not save the auction — check the base amount and details.' : 'Could not save the changes.'))
+    } finally { savingRef.current = false; setSaving(false) }
   }
 
   // Administrator: correct details before payment (reason mandatory)
-  const openEdit = (a) => setDrawer({
+  const openEdit = (a) => { setFormErr(''); setDrawer({
     ...emptyForm(), mode: 'edit', orig: a, item: a.item, base_amount: String(Number(a.base_amount)),
     description: a.description || '', auction_date: a.auction_date || '', start_time: to24h(a.start_time),
     notes: a.notes || '', winner: a.winner || '', current_amount: String(Number(a.current_amount || 0)),
     bids: String(a.bids ?? 0), reason: '',
-  })
-  // Counter / Committee: schedule a new auction for an approved Unsold item
-  const openReauction = (a) => setDrawer({
-    ...emptyForm(), mode: 'reauction', orig: a, item: a.item,
-    base_amount: String(Number(a.from_stock ? a.pieces[0]?.base_price : a.base_amount)),
+  }) }
+  // Counter Staff / Administrator: schedule a new auction for an Unsold item whose result is approved.
+  // A lot keeps each piece's earlier base price; a single item may get a new base.
+  const openReauction = (a) => { setFormErr(''); setDrawer({
+    ...emptyForm(), mode: 'reauction', orig: a, item: a.item, committee_member_id: '',
+    base_amount: String(Number(a.base_amount)),
     description: a.description || '', notes: `${tr('Re-auction of')} ${a.code}`,
     auction_date: todayISO(), start_time: to24h(a.start_time),   // pre-filled; staff adjust as needed
-  })
+  }) }
 
-  // Record the result: bids so far, Sold (winner + amount) or Unsold — final (no second approval),
-  // correctable until payment.
+  // Record the result: bids so far, Sold (winner + amount) or Unsold — it waits for the committee member
+  // present to approve it; correctable until payment (it then waits again).
   function recordResult(a) {
     if (a.from_stock) { setLotResult(a); return }
+    setFormErr('')
     setResultModal(resultForm(a))
   }
   // starting values of the Record Result form (also used by Reset)
@@ -350,25 +363,34 @@ export default function Auction() {
   }
   async function submitResult(e) {
     e.preventDefault()
+    if (saving || savingRef.current) return
     const m = resultModal, a = m.a
+    let err = ''
     if (RESULT_STATES.includes(m.outcome) && a.auction_date && a.auction_date > todayISO()) {
-      toast(tr('Cannot record results for future auctions. Please wait until the auction date.'), 'error')
-      return
+      err = tr('Cannot record results for future auctions. Please wait until the auction date.')
+    } else if (m.outcome === 'Completed' && !(Number(m.amount) >= Number(a.base_amount || 0))) {
+      err = tr('The highest/winning bid cannot be below the base amount.')
+    } else if (m.outcome === 'Completed' && !(m.winner || '').trim()) {
+      err = tr('A sold auction must record the winning bidder.')
+    } else if (m.outcome === 'Completed' && !MOBILE_OK.test(m.mobile || '')) {   // a masked number left as it is passes
+      err = tr("Enter the winner's 10-digit mobile number.")
+    } else if (m.bids !== '' && !/^\d+$/.test(String(m.bids))) {
+      err = tr('Must be a whole number')
     }
-    if (m.outcome === 'Completed' && !MOBILE_OK.test(m.mobile || '')) {   // a masked number left as it is passes
-      toast(tr("Enter the winner's 10-digit mobile number."), 'error')
-      return
-    }
+    if (err) { setFormErr(err); return }
+    setFormErr('')
+    savingRef.current = true
+    setSaving(true)
     try {
       await AuctionAPI.update(a.id, m.outcome === 'Unsold'
         ? { status: 'Unsold', bids: Number(m.bids) || 0 }
         : { status: m.outcome, bids: Number(m.bids) || 0, current_amount: Number(m.amount) || 0, winner: m.winner.trim() || null,
             ...(m.outcome === 'Completed' ? { winner_mobile: m.mobile } : {}) })
-      toast(m.outcome === 'In Progress' ? tr('Bid recorded.') : tr('Result recorded.'))
+      toast(m.outcome === 'In Progress' ? tr('Bid recorded.') : tr('Result recorded — sent for approval.'))
       setResultModal(null); load()
     } catch (ex) {
-      toast(errText(ex, 'Could not record the auction result.'), 'error')
-    }
+      setFormErr(errText(ex, 'Could not record the auction result.'))
+    } finally { savingRef.current = false; setSaving(false) }
   }
   // Administrator: the winner never paid — the sale is cancelled (kept in notes and history) and the
   // item becomes Unsold, ready to re-auction
@@ -388,76 +410,17 @@ export default function Auction() {
   async function remove(a) { if (await confirmDialog({ title: `${tr('Delete auction')} "${tr(a.item)}"?`, message: tr('It will be marked Void and excluded from totals.'), tone: 'danger', confirmLabel: tr('Delete') })) { await AuctionAPI.remove(a.id); toast(tr('Auction voided.')); load() } }
   const setM = (patch) => setDrawer((d) => ({ ...d, ...patch }))
 
-  // Committee approves the auction before it is held — optionally with a new base price
-  async function approveAuction(a) {
-    const res = await promptDialog({
-      title: `${tr('Approve Auction')} — ${tr(a.item)}`,
-      message: `${a.code} · ${fmtDate(a.auction_date)} ${clock12(a.start_time || '')}`,
-      confirmLabel: tr('Approve'),
-      fields: [
-        { k: 'base', label: a.from_stock ? tr('Base price per piece (₹)') : tr('Base Price (₹)'), type: 'number', prefix: '₹',
-          required: true, defaultValue: String(baseOf(a)), note: tr('Change it if the base price should be higher — the new amount is shown on the auction.') },
-        { k: 'note', label: tr('Note (Optional)') },
-      ],
-    })
-    if (!res) return
-    const base = Number(res.base)
-    if (!(base > 0)) { toast(tr('Enter a base price above zero.'), 'error'); return }
-    try {
-      const r = await AuctionAPI.approve(a.id, { base_amount: base === baseOf(a) ? null : base, note: (res.note || '').trim() || null })
-      toast(r.requested_base != null
-        ? `${tr('Auction approved with the new base price')} ${inr(baseOf(r))}.` : tr('Auction approved.'))
-      load()
-    } catch (ex) {
-      toast(errText(ex, 'Could not approve the auction.'), 'error')
-    }
-  }
-  async function declineAuction(a) {
-    const res = await promptDialog({
-      title: `${tr('Reject Auction')} — ${tr(a.item)}`,
-      confirmLabel: tr('Reject'),
-      fields: [{ k: 'reason', label: tr('Rejection Reason'), required: true, note: tr('Counter staff and the administrator see this reason.') }],
-    })
-    if (!res) return
-    try {
-      await AuctionAPI.decline(a.id, res.reason)
-      toast(tr('Auction rejected.'))
-      load()
-    } catch (ex) {
-      toast(errText(ex, 'Could not reject the auction.'), 'error')
-    }
-  }
-  // A rejected auction: correct the base price / date and send it back to the committee
-  async function resubmitAuction(a) {
-    const res = await promptDialog({
-      title: `${tr('Resubmit for Approval')} — ${tr(a.item)}`,
-      message: a.approval_note ? `${tr('Rejected')}: ${tr(a.approval_note)}` : undefined,
-      confirmLabel: tr('Resubmit'),
-      fields: [
-        { k: 'base', label: a.from_stock ? tr('Base price per piece (₹)') : tr('Base Price (₹)'), type: 'number', prefix: '₹', required: true, defaultValue: String(baseOf(a)) },
-        { k: 'date', label: tr('Auction Date'), type: 'date', required: true, defaultValue: a.auction_date || todayISO() },
-        { k: 'note', label: tr('What was changed?'), required: true },
-      ],
-    })
-    if (!res) return
-    try {
-      await AuctionAPI.resubmit(a.id, { base_amount: Number(res.base) || null, auction_date: res.date || null, note: res.note.trim() })
-      toast(tr('Sent back to the committee for approval.'))
-      load()
-    } catch (ex) {
-      toast(errText(ex, 'Could not resubmit the auction.'), 'error')
-    }
-  }
-
-  // Committee approves an OLD result (recorded before the approve-first rule)
+  // The member present (or the Administrator, on their behalf) approves the RESULT (2026-12-10)
+  const onBehalf = (a) => (isAdmin && a.committee_member_id
+    ? `\n\n${tr('You are approving on behalf of {name}.').replace('{name}', memberName(a))}` : '')
   async function verifyAuction(a) {
     const ok = await confirmDialog({
       title: `${tr('Approve Result')} — ${tr(a.item)}`,
-      message: a.from_stock
+      message: (a.from_stock
         ? `${tr('Approve')}: ${a.pieces.filter((p) => p.result === 'Sold').length} ${tr('sold to')} ${a.sales.length} ${tr('buyer(s) for')} ${inr(a.current_amount)}; ${a.pieces.filter((p) => p.result !== 'Sold').length} ${tr('unsold go back to store.')}`
         : a.status === 'Unsold'
         ? tr('Approve that this item was not sold? It can then be re-auctioned.')
-        : `${tr('Verify that')} ${personName({ name: a.winner }, lang)} ${tr('won the auction for')} ${inr(a.current_amount)}?`,
+        : `${tr('Verify that')} ${personName({ name: a.winner }, lang)} ${tr('won the auction for')} ${inr(a.current_amount)}?`) + onBehalf(a),
       confirmLabel: tr('Approve'),
     })
     if (!ok) return
@@ -470,19 +433,21 @@ export default function Auction() {
     }
   }
 
-  // Committee reject auction
+  // The member present (or the Administrator) rejects the result — Counter Staff correct it
   async function rejectAuction(a) {
     const res = await promptDialog({
-      title: `${tr('Reject Auction')} — ${tr(a.item)}`,
+      title: `${tr('Reject Result')} — ${tr(a.item)}`,
+      message: onBehalf(a).trim() || undefined,
       confirmLabel: tr('Reject'),
       fields: [
-        { k: 'reason', label: tr('Rejection Reason'), required: true, note: tr('Explain why this auction result is being rejected.') },
+        { k: 'reason', label: tr('Rejection Reason'), required: true, note: tr('At least 5 characters. Counter staff correct the result and send it again.') },
       ],
     })
     if (!res) return
+    if ((res.reason || '').trim().length < 5) { toast(tr('Enter the reason for rejecting (at least 5 characters).'), 'error'); return }
     try {
-      await AuctionAPI.reject(a.id, res.reason)
-      toast(tr('Auction rejected.'))
+      await AuctionAPI.reject(a.id, res.reason.trim())
+      toast(tr('Result rejected.'))
       load()
     } catch (ex) {
       toast(errText(ex, 'Could not reject the auction.'), 'error')
@@ -492,19 +457,25 @@ export default function Auction() {
   // Collect payment for verified auction
   const [payMode, setPayMode] = useState('Cash')
   const [payRef, setPayRef] = useState('')
+  const [paying, setPaying] = useState(false)   // one payment per click — a double-click must not pay twice
 
   async function collectPayment(a) {
     setPayMode('Cash')
     setPayRef('')
+    setFormErr('')
     setPaymentModal(a)
   }
 
   async function submitPayment(e) {
     e.preventDefault()
+    if (paying || savingRef.current) return
     if (payMode === 'UPI/QR Code' && !UTR_OK(payRef)) {
-      toast(tr('The UTR must be 6–40 letters and digits.'), 'error')
+      setFormErr(tr('The UTR must be 6–40 letters and digits.'))
       return
     }
+    setFormErr('')
+    savingRef.current = true
+    setPaying(true)
     try {
       const body = { mode: payMode, txn_ref: payMode === 'UPI/QR Code' ? payRef.trim() : '' }
       if (paymentModal.saleId) {
@@ -519,8 +490,8 @@ export default function Auction() {
       setPaymentModal(null)
       load()
     } catch (ex) {
-      toast(errText(ex, 'Could not collect payment.'), 'error')
-    }
+      setFormErr(errText(ex, 'Could not collect payment.'))
+    } finally { savingRef.current = false; setPaying(false) }
   }
 
   // item selection → sets item name + prefills base amount from master if matched
@@ -533,14 +504,16 @@ export default function Auction() {
   const ALL_EXPORT_COLS = [{ key: 'code', label: tr('Auction ID') }, { key: 'item', label: tr('Item') }, { key: 'auction_date', label: tr('Date') },
     { key: 'base_amount', label: tr('Base (₹)'), type: 'money' }, { key: 'current_amount', label: tr('Highest Bid (₹)'), type: 'money' },
     { key: 'winner', label: tr('Winner') }, { key: 'status', label: tr('Status') },
-    { key: 'approval_status', label: tr('Committee Approval') }, { key: 'approved_by', label: tr('Approved By') },
+    { key: 'committee_member_name', label: tr('Committee member present') }, { key: 'result_approval', label: tr('Result Approval') },
+    { key: 'verified_by', label: tr('Approved By') },
     { key: 'payment_status', label: tr('Payment') }, { key: 'payment_mode_label', label: tr('Payment Mode') },
     { key: 'payment_ref', label: tr('Transaction Ref') }, { key: 'receipt_no', label: tr('Receipt No') }]
   // Hide money columns for non-finance roles
   const EXPORT_COLS = canSeeAmounts ? ALL_EXPORT_COLS : ALL_EXPORT_COLS.filter(c => c.type !== 'money')
   // Use allFilteredData when date filter applied (ALL records), otherwise use current page
   const dataForExport = ((start || end) ? allFilteredData : displayRows)
-    .map((r) => ({ ...r, payment_mode_label: r.from_stock
+    .map((r) => ({ ...r, result_approval: RESULT_STATES.includes(r.status) ? tr(resultLabel(r.verification_status)) : '',
+      payment_mode_label: r.from_stock
       // a lot: each buyer pays on their own — list the modes used
       ? [...new Set((r.sales || []).filter((x) => x.payment_status === 'Paid').map((x) => tr(modeLabel(x.payment_mode))))].join(', ')
       : r.payment_status === 'Paid' ? tr(modeLabel(r.payment_mode)) : '' }))
@@ -550,7 +523,7 @@ export default function Auction() {
     <div>
       {/* The workflow note moved from under the table into the ⓘ (2026-12-08) */}
       <PageTitle title={tr("Auction Management")} subtitle={tr("Record temple auctions and their winning devotees.")}
-        help={tr("Auction workflow: Auction from Stock (Counter Staff) → one committee member approves it (and may raise the base price) or rejects it → Record result (Sold with the winner's mobile, or Unsold; correct it until payment) → Sold: collect payment and print receipt · Unsold: re-auction the item (approved again). If a winner does not pay, the administrator marks it — the item goes back for auction. Only the administrator can edit details, before payment.")}
+        help={tr("Auction workflow: Auction from Stock (Counter Staff) — each item with its base price, a date from today and the committee member who will be present → Record result (Sold with the winner's mobile, or Unsold) → that member approves the result (or the administrator, on their behalf) or rejects it with a reason, and Counter Staff correct it → Sold: collect payment and print receipt · Unsold: re-auction the item. Nothing is paid, re-auctioned or moved in stock before the result is approved. If a winner does not pay, the administrator marks it — the item goes back for auction. Only the administrator can edit details, before payment.")}
         actions={<span className="inline-flex items-center gap-2"><ExportButtons title={tr("Auction Register")} columns={EXPORT_COLS} rows={exportRows} total={exportTotal}
           screen="Auction Register" start={start} end={end} available={total} filters={[['Search', q], ['Status', status], ['Verification', verification], ['Approval', approval], ['Payment', payment], ...colFilters(filters, SORT_COLUMNS)]} />{canCreate ? <button onClick={() => setStockDrawer(true)} className="btn-maroon !py-2.5"><Boxes size={16} />{' '}<T>Auction from Stock</T></button> : !canWrite && <span className="px-2.5 py-1 rounded-full text-[0.6875rem] font-semibold bg-blue-50 text-blue-700"><T>View only</T></span>}</span>} />
 
@@ -560,7 +533,7 @@ export default function Auction() {
           <StatTile icon={Gavel} color="#d97706" title={tr("All")} value={stats ? num(stats.total) : '—'} sub={tr("All Time")} active={chip === ''} onClick={() => pickChip('')} />
           <StatTile icon={CalendarClock} color="#ea580c" title={tr("Scheduled")} value={stats ? num(stats.scheduled) : '—'} sub={tr("Yet to Start")} active={chip === 'Scheduled'} onClick={() => pickChip('Scheduled')} />
           <StatTile icon={Users} color="#7c3aed" title={tr("In Progress")} value={stats ? num(stats.in_progress) : '—'} sub={tr("Active Now")} active={chip === 'In Progress'} onClick={() => pickChip('In Progress')} />
-          <StatTile icon={Hourglass} color="#b45309" title={tr("Waiting Approval")} value={stats ? num(stats.pending_approval) : '—'} sub={tr("Committee to approve")} active={chip === 'approval'} onClick={() => pickChip('approval')} />
+          <StatTile icon={Hourglass} color="#b45309" title={tr("Waiting Approval")} value={stats ? num(stats.result_pending) : '—'} sub={isCommittee ? tr("Results for you to approve") : tr("Results to approve")} active={chip === 'approval'} onClick={() => pickChip('approval')} />
           <StatTile icon={CheckCircle2} color="#3b82f6" title={tr("Sold")} value={stats ? num(stats.completed) : '—'} sub={tr("Result Recorded")} active={chip === 'Completed'} onClick={() => pickChip('Completed')} />
           <StatTile icon={PackageX} color="#ea580c" title={tr("Unsold")} value={stats ? num(stats.unsold) : '—'} sub={tr("No valid bid")} active={chip === 'Unsold'} onClick={() => pickChip('Unsold')} />
           <StatTile icon={Banknote} color="#16a34a" title={tr("Payment Collected")} value={stats ? num(stats.paid) : '—'} sub={tr("Receipts Issued")} active={chip === 'paid'} onClick={() => pickChip('paid')} />
@@ -568,7 +541,7 @@ export default function Auction() {
       )}
 
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
-        <FilterPanel active={[q, start, end, approval, payment].filter(Boolean).length}>
+        <FilterPanel active={[q, start, end, verification, payment].filter(Boolean).length}>
         <div className="px-5 py-4 flex flex-wrap items-end gap-3">
           <div className="flex-1 min-w-[10rem]">
             <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Search by Auction ID / Item / Winner</T></label>
@@ -678,7 +651,7 @@ export default function Auction() {
                   </th>
                 )
               })()}
-              <th className="px-2.5 py-3 font-semibold whitespace-nowrap">{tr('Committee Approval')}</th>
+              <th className="px-2.5 py-3 font-semibold whitespace-nowrap">{tr('Result Approval')}</th>
               <th className="px-2.5 py-3 font-semibold whitespace-nowrap">{tr('Payment')}</th>
               <th className="px-2.5 py-3 font-semibold whitespace-nowrap">{tr('Actions')}</th>
             </tr></thead>
@@ -696,18 +669,18 @@ export default function Auction() {
                   <td className="px-2.5 py-3 text-gray-600">{a.winner ? personName({ name: a.winner }, lang) : <span className="text-gray-300">—</span>}</td>
                   <td className="px-2.5 py-3"><Pill tone={STATUS_TONE[a.status] || 'gray'}>{tr(statusLabel(a.status))}</Pill></td>
                   <td className="px-2.5 py-3">
-                    <Pill tone={APPROVAL_TONE[a.approval_status] || 'gray'}>{tr(approvalLabel(a.approval_status || 'Approved'))}</Pill>
+                    {RESULT_STATES.includes(a.status)
+                      ? <Pill tone={VERIFY_TONE[a.verification_status] || 'gray'}>{tr(resultLabel(a.verification_status))}</Pill>
+                      : <span className="text-gray-300">—</span>}
+                    {awaiting(a) && <div className="text-[0.6875rem] text-amber-700 mt-1 max-w-[12rem]">{waitingText(a)}</div>}
+                    {RESULT_STATES.includes(a.status) && a.verification_status === 'Rejected' && a.rejection_reason && (
+                      <div className="text-[0.6875rem] text-red-600 mt-0.5 max-w-[11rem] truncate" title={a.rejection_reason}>{tr(a.rejection_reason)}</div>
+                    )}
+                    {!awaiting(a) && a.committee_member_name && (
+                      <div className="text-[0.6875rem] text-gray-500 mt-1 whitespace-nowrap">{tr('Member present')}: {memberName(a)}</div>
+                    )}
                     {canSeeAmounts && (
-                      <div className="text-[0.6875rem] text-gray-600 mt-1 whitespace-nowrap">
-                        {tr('Base')} {inr(baseOf(a))}{a.from_stock ? ` ${tr('each')}` : ''}
-                        {askedOf(a) != null && <span className="text-amber-700"> · {tr('asked')} <s>{inr(askedOf(a))}</s></span>}
-                      </div>
-                    )}
-                    {a.approval_status === 'Rejected' && a.approval_note && (
-                      <div className="text-[0.6875rem] text-red-600 mt-0.5 max-w-[11rem] truncate" title={a.approval_note}>{tr(a.approval_note)}</div>
-                    )}
-                    {RESULT_STATES.includes(a.status) && a.verification_status !== 'Verified' && (
-                      <div className="mt-1"><Pill tone={VERIFY_TONE[a.verification_status] || 'gray'}>{tr('Result')}: {tr(a.verification_status)}</Pill></div>
+                      <div className="text-[0.6875rem] text-gray-600 mt-1 whitespace-nowrap">{tr('Base')} {inr(a.base_amount)}</div>
                     )}
                   </td>
                   <td className="px-2.5 py-3">
@@ -729,15 +702,8 @@ export default function Auction() {
                     {/* Icon-only actions (tooltip names each one) so the column stays narrow */}
                     <div className="flex items-center gap-1.5 flex-nowrap">
                       <IconAction onClick={() => setView(a)} label={tr("View details")} icon={Eye} tone="border-gray-200 text-gray-800 hover:text-maroon-700 hover:border-maroon-300" />
-                      {canApprove(a) && (<>
-                        <IconAction onClick={() => approveAuction(a)} label={tr("Approve auction")} icon={CheckCircle2} tone="border-emerald-200 text-emerald-700 hover:bg-emerald-50" />
-                        <IconAction onClick={() => declineAuction(a)} label={tr("Reject auction")} icon={XCircle} tone="border-red-200 text-red-600 hover:bg-red-50" />
-                      </>)}
-                      {canCreate && a.approval_status === 'Rejected' && a.status !== 'Void' && (
-                        <IconAction onClick={() => resubmitAuction(a)} label={tr("Correct and resubmit")} icon={Send} tone="border-amber-300 text-amber-700 hover:bg-amber-50" />
-                      )}
-                      {canWrite && isApproved(a) && a.payment_status === 'Pending' && !a.reauctioned_to
-                        && (['Scheduled', 'In Progress'].includes(a.status) || (RESULT_STATES.includes(a.status) && a.verification_status !== 'Pending')) && (
+                      {canWrite && a.payment_status === 'Pending' && !a.reauctioned_to
+                        && ['Scheduled', 'In Progress', ...RESULT_STATES].includes(a.status) && (
                         <IconAction onClick={() => recordResult(a)} label={RESULT_STATES.includes(a.status) ? tr("Correct result") : tr("Record result")} icon={Gavel} tone="border-violet-200 text-violet-700 hover:bg-violet-50" />
                       )}
                       {canDecide(a) && (<>
@@ -756,7 +722,7 @@ export default function Auction() {
                       {canCreate && a.status === 'Unsold' && a.verification_status === 'Verified' && !a.reauctioned_to && (
                         <IconAction onClick={() => openReauction(a)} label={tr("Re-auction this item")} icon={RotateCcw} tone="border-orange-200 text-orange-700 hover:bg-orange-50" />
                       )}
-                      {isAdmin && !a.from_stock && a.status === 'Completed' && a.payment_status === 'Pending' && (
+                      {isAdmin && !a.from_stock && a.status === 'Completed' && a.verification_status === 'Verified' && a.payment_status === 'Pending' && (
                         <IconAction onClick={() => winnerDidNotPay(a)} label={tr("Winner did not pay")} icon={PackageX} tone="border-red-200 text-red-600 hover:bg-red-50" />
                       )}
                       {isAdmin && a.status !== 'Void' && a.payment_status !== 'Paid' && (<>
@@ -801,10 +767,23 @@ export default function Auction() {
                   className="input"
                 />
               </div>
-              <div><label className="label">{drawer.orig?.from_stock && drawer.mode === 'reauction' ? <T>Base price per piece (₹) *</T> : <T>Base Amount (₹) *</T>}</label>
-                <NumberField required min="0" step="1" prefix="₹" placeholder={tr("0")} value={drawer.base_amount} disabled={drawer.mode === 'edit' && drawer.orig?.from_stock} onChange={(e) => setM({ base_amount: e.target.value })} />
-                {drawer.orig?.from_stock && <div className="text-[0.6875rem] text-gray-500 mt-1">{drawer.mode === 'reauction' ? `${drawer.orig.pieces.length} ${tr('pieces')}: ${tagRange(drawer.orig.pieces.map((p) => p.tag_id))}` : tr('Lot base is fixed per piece. To change it, void and create a new auction from stock.')}</div>}
+              <div><label className="label"><T>Base Amount (₹) *</T></label>
+                <NumberField required min="0" step="1" prefix="₹" placeholder={tr("0")} value={drawer.base_amount} disabled={!!drawer.orig?.from_stock} onChange={(e) => setM({ base_amount: e.target.value })} />
+                {drawer.orig?.from_stock && <div className="text-[0.6875rem] text-gray-500 mt-1">{drawer.mode === 'reauction'
+                  ? `${drawer.orig.pieces.length} ${tr('pieces')}: ${tagRange(drawer.orig.pieces.map((p) => p.tag_id))} — ${tr('each piece keeps its earlier base price. To change them, re-auction from Stores › Unsold Items.')}`
+                  : tr('Each piece has its own base price. To change them, void and create a new auction from stock.')}</div>}
               </div>
+              {drawer.mode === 'reauction' && (
+                <div><label className="label"><T>Committee member present *</T></label>
+                  <Select className="input" value={drawer.committee_member_id} onChange={(e) => setM({ committee_member_id: e.target.value })}>
+                    <option value="">{tr('Select')}</option>
+                    {members.map((m) => <option key={m.id} value={m.id}>{personName(m, lang)}{m.designation ? ` (${tr(m.designation)})` : ''}{m.has_login ? '' : ` — ${tr('no login')}`}</option>)}
+                  </Select>
+                  {(() => { const m = members.find((x) => String(x.id) === String(drawer.committee_member_id)); return (
+                    <div className={`text-[0.6875rem] mt-1 ${m && !m.has_login ? 'text-amber-700' : 'text-gray-500'}`}>
+                      {m && !m.has_login ? tr('This member has no login — the Administrator approves the result.') : tr('This member approves the result (Sold / Unsold).')}</div>) })()}
+                </div>
+              )}
               {drawer.mode === 'create' && (<>
               <div><label className="label"><T>Devotee (Optional)</T></label>
                 {!drawer.devotee ? (
@@ -840,7 +819,7 @@ export default function Auction() {
                   <div className="text-[0.75rem] font-semibold text-violet-800">{tr('Result')}: {tr(statusLabel(drawer.orig.status))}</div>
                   {drawer.orig.status === 'Completed' && (<>
                     <div><label className="label"><T>Winning Bidder *</T></label>
-                      <input required className="input" value={drawer.winner} onChange={(e) => setM({ winner: sanitizeName(e.target.value) })} /></div>
+                      <input required maxLength={120} className="input" value={drawer.winner} onChange={(e) => setM({ winner: sanitizeName(e.target.value) })} /></div>
                     <div><label className="label"><T>Winning Bid (₹) *</T></label>
                       <NumberField required min="0" step="1" prefix="₹" value={drawer.current_amount} onChange={(e) => setM({ current_amount: e.target.value })} /></div>
                   </>)}
@@ -853,7 +832,7 @@ export default function Auction() {
                 <textarea className="input min-h-[5.625rem]" maxLength={250} placeholder={tr("Enter description…")} value={drawer.description} onChange={(e) => setM({ description: e.target.value })} />
                 <div className="text-right text-[0.6875rem] text-gray-400 mt-0.5">{drawer.description.length} / 250</div></div>
               <div><label className="label"><T>Auction Date *</T></label>
-                <DateField required min={drawer.mode === 'edit' ? undefined : todayISO()} max={drawer.mode === 'edit' ? undefined : maxDate} value={drawer.auction_date} onChange={(e) => setM({ auction_date: e.target.value })} /></div>
+                <DateField required min={drawer.mode === 'edit' && drawer.auction_date === drawer.orig?.auction_date ? undefined : todayISO()} max={drawer.mode === 'edit' ? undefined : maxDate} value={drawer.auction_date} onChange={(e) => setM({ auction_date: e.target.value })} /></div>
               <div className="grid grid-cols-2 gap-4">
                 <div><label className="label"><T>Start Time *</T></label>
                   <TimeField required value={drawer.start_time} onChange={(e) => setM({ start_time: e.target.value })} /></div>
@@ -868,14 +847,17 @@ export default function Auction() {
               )}
               {drawer.mode === 'reauction' && (
                 <div className="bg-orange-50/60 border border-orange-100 rounded-lg px-4 py-3 text-[0.78125rem] text-gray-600">
-                  <T>A new auction is created for the same item. You can lower the base amount. The unsold auction stays in history, linked to the new one.</T>
+                  <T>A new auction is created for the same item, with the committee member who will be present. The unsold auction stays in history, linked to the new one.</T>
                 </div>
               )}
             </div>
-            <div className="px-6 py-4 border-t border-gray-100 flex gap-3 sticky bottom-0 bg-white">
-              <button type="button" onClick={() => setDrawer(null)} className="btn-outline flex-1 justify-center"><T>Cancel</T></button>
-              <ResetButton onReset={resetDrawer} disabled={saving} className="justify-center !px-3 shrink-0" />
-              <button disabled={saving} className="btn-maroon flex-1 justify-center disabled:opacity-60">{saving ? tr('Saving…') : drawer.mode === 'edit' ? <T>Save Changes</T> : drawer.mode === 'reauction' ? <T>Schedule Re-auction</T> : <T>Create Auction</T>}</button>
+            {/* Reset · main (FORM-RULES 2026-12-09); no Cancel — the X / a click outside closes the drawer */}
+            <div className="px-6 py-4 border-t border-gray-100 sticky bottom-0 bg-white">
+              {formErr && <div className="text-[0.75rem] text-red-600 mb-2">{formErr}</div>}
+              <div className="flex gap-3">
+              <ResetButton onReset={() => { setFormErr(''); resetDrawer() }} disabled={saving} className="justify-center !px-3 shrink-0" />
+              <button type="submit" disabled={saving} className="btn-maroon flex-1 justify-center disabled:opacity-60">{saving ? tr('Saving…') : drawer.mode === 'edit' ? <T>Save Changes</T> : drawer.mode === 'reauction' ? <T>Schedule Re-auction</T> : <T>Create Auction</T>}</button>
+              </div>
             </div>
           </form>
         </div>
@@ -910,30 +892,27 @@ export default function Auction() {
                   ))}</span>} />}
                 {view.from_stock && view.sales.length > 0 && <VField label={tr('Buyers')} wide value={view.sales.map((x) => `${staffName(x.buyer_name)}: ${inr(x.amount)} (${tr(x.payment_status)})`).join(' · ')} />}
               </div>
-              {/* Committee approval (before the auction) */}
+              {/* The committee member present — approves the result (2026-12-10) */}
               <div className="border-t border-gray-100 pt-4 mt-4">
-                <h4 className="text-[0.8125rem] font-semibold text-gray-700 mb-3"><T>Committee Approval</T></h4>
+                <h4 className="text-[0.8125rem] font-semibold text-gray-700 mb-3"><T>Result Approval</T></h4>
                 <div className="grid grid-cols-2 gap-x-4 gap-y-4">
-                  <VField label={tr("Status")} value={<Pill tone={APPROVAL_TONE[view.approval_status] || 'gray'}>{tr(approvalLabel(view.approval_status || 'Approved'))}</Pill>} />
-                  {canSeeAmounts && <VField label={view.from_stock ? tr('Base price per piece') : tr('Base Price')} value={inr(baseOf(view))} />}
-                  {canSeeAmounts && askedOf(view) != null && <VField label={tr('Asked by counter')} value={<s>{inr(askedOf(view))}</s>} />}
-                  {view.approved_by && <VField label={view.approval_status === 'Rejected' ? tr('Rejected By') : tr('Approved By')} value={staffName(view.approved_by)} />}
-                  {view.approved_at && <VField label={tr('Date & Time')} value={fmtStamp(view.approved_at)} />}
-                  {view.approval_note && <VField label={view.approval_status === 'Rejected' ? tr('Rejection Reason') : tr('Note')} value={tr(view.approval_note)} wide />}
+                  <VField label={tr('Committee member present')} value={view.committee_member_name
+                    ? <>{memberName(view)}{!view.member_has_login && <div className="text-[0.6875rem] text-amber-700">{tr('No login — the Administrator approves the result.')}</div>}</>
+                    : tr('Not chosen — the Administrator approves the result.')} wide />
+                  {canSeeAmounts && <VField label={tr('Base Price')} value={inr(view.base_amount)} />}
+                  {RESULT_STATES.includes(view.status) && <VField label={tr('Status')} value={<Pill tone={VERIFY_TONE[view.verification_status] || 'gray'}>{tr(resultLabel(view.verification_status))}</Pill>} />}
+                  {awaiting(view) && <VField label={tr('Waiting for')} value={waitingText(view)} wide />}
+                  {RESULT_STATES.includes(view.status) && view.verified_by && <VField label={view.verification_status === 'Rejected' ? tr('Rejected By') : tr('Approved By')} value={staffName(view.verified_by)} />}
+                  {RESULT_STATES.includes(view.status) && view.verified_at && <VField label={tr('Date & Time')} value={fmtStamp(view.verified_at)} />}
+                  {RESULT_STATES.includes(view.status) && view.verification_status === 'Rejected' && view.rejection_reason && <VField label={tr('Rejection Reason')} value={tr(view.rejection_reason)} wide />}
                 </div>
-              </div>
-              {/* Old results that still wait for the committee */}
-              {RESULT_STATES.includes(view.status) && view.verification_status !== 'Verified' && (
-                <div className="border-t border-gray-100 pt-4 mt-4">
-                  <h4 className="text-[0.8125rem] font-semibold text-gray-700 mb-3"><T>Committee Verification</T></h4>
-                  <div className="grid grid-cols-2 gap-x-4 gap-y-4">
-                    <VField label={tr("Verification Status")} value={<Pill tone={VERIFY_TONE[view.verification_status] || 'gray'}>{tr(view.verification_status)}</Pill>} />
-                    {view.verified_by && <VField label={tr("Verified By")} value={staffName(view.verified_by)} />}
-                    {view.verified_at && <VField label={tr("Verified At")} value={fmtStamp(view.verified_at)} />}
-                    {view.rejection_reason && <VField label={tr("Rejection Reason")} value={tr(view.rejection_reason)} wide />}
+                {canDecide(view) && (
+                  <div className="flex gap-2 mt-3">
+                    <button type="button" onClick={() => { setView(null); rejectAuction(view) }} className="btn-outline !py-2 !text-red-600 !border-red-200 flex-1 justify-center"><XCircle size={15} />{' '}<T>Reject result</T></button>
+                    <button type="button" onClick={() => { setView(null); verifyAuction(view) }} className="btn-maroon !py-2 flex-1 justify-center"><CheckCircle2 size={15} />{' '}<T>Approve result</T></button>
                   </div>
-                </div>
-              )}
+                )}
+              </div>
               {/* Payment Section */}
               {view.status === 'Completed' && view.verification_status === 'Verified' && (
                 <div className="border-t border-gray-100 pt-4 mt-4">
@@ -1012,7 +991,7 @@ export default function Auction() {
                     <NumberField required={m.outcome === 'Completed'} min={String(Number(m.a.base_amount) || 0)} step="1" prefix="₹" value={m.amount} onChange={(e) => set({ amount: e.target.value })} />
                     <div className="text-[0.6875rem] text-gray-500 mt-1">{tr('Base amount ₹{amount} — the bid cannot be below it.').replace('{amount}', Number(m.a.base_amount).toLocaleString('en-IN'))}</div></div>
                   <div><label className="label">{m.outcome === 'Completed' ? <T>Winning Bidder *</T> : <T>Highest Bidder</T>}</label>
-                    <input required={m.outcome === 'Completed'} className="input" value={m.winner} onChange={(e) => set({ winner: sanitizeName(e.target.value) })} placeholder={tr("Enter Winner / Highest Bidder Name")} /></div>
+                    <input required={m.outcome === 'Completed'} maxLength={120} className="input" value={m.winner} onChange={(e) => set({ winner: sanitizeName(e.target.value) })} placeholder={tr("Enter Winner / Highest Bidder Name")} /></div>
                   {m.outcome === 'Completed' && (
                     <div><label className="label"><T>Winner's Mobile *</T></label>
                       <input required inputMode="numeric" maxLength={10} pattern="(\d{10}|•{6}\d{4})" className="input" value={m.mobile} onChange={(e) => set({ mobile: e.target.value.replace(/\D/g, '') })} placeholder={tr('10-digit mobile')} />
@@ -1021,12 +1000,20 @@ export default function Auction() {
                 </>)}
                 <div><label className="label"><T>No. of Bidders</T></label>
                   <NumberField min="0" step="1" value={m.bids} onChange={(e) => set({ bids: e.target.value })} /></div>
+                {RESULT_STATES.includes(m.outcome) && (
+                  <div className="bg-amber-50/70 border border-amber-100 rounded-lg px-3 py-2 text-[0.75rem] text-amber-800">
+                    {m.a.committee_member_id && m.a.member_has_login ? tr('Sent for approval to {name}.').replace('{name}', memberName(m.a))
+                      : tr('Sent for approval to the Administrator.')} {tr('No payment or receipt until it is approved.')}</div>
+                )}
               </div>
-              <div className="px-5 py-4 border-t border-gray-100 flex gap-3">
-                <button type="button" onClick={() => setResultModal(null)} className="btn-outline flex-1 justify-center"><T>Cancel</T></button>
+              {/* Reset · Save Result (FORM-RULES 2026-12-09); no Cancel — the X / a click outside closes it */}
+              <div className="px-5 py-4 border-t border-gray-100">
+                {formErr && <div className="text-[0.75rem] text-red-600 mb-2">{formErr}</div>}
+                <div className="flex gap-3">
                 {/* Reset (client, 2026-11-20): back to this auction's opening values */}
-                <ResetButton onReset={() => setResultModal(resultForm(m.a))} className="justify-center !px-3 shrink-0" />
-                <button type="submit" className="btn-maroon flex-1 justify-center"><Gavel size={16} className="mr-1" /><T>Save Result</T></button>
+                <ResetButton onReset={() => { setFormErr(''); setResultModal(resultForm(m.a)) }} disabled={saving} className="justify-center !px-3 shrink-0" />
+                <button type="submit" disabled={saving} className="btn-maroon flex-1 justify-center disabled:opacity-60">{saving ? tr('Saving…') : <><Gavel size={16} className="mr-1" /><T>Save Result</T></>}</button>
+                </div>
               </div>
             </form>
           </div>
@@ -1063,9 +1050,10 @@ export default function Auction() {
                 <div className="text-[0.6875rem] text-gray-400 mt-1"><T>6–40 letters and digits, as on the payment.</T></div>
               </div>)}
             </div>
+            {/* one main button (FORM-RULES 2026-12-09); the X / a click outside closes it */}
+            {formErr && <div className="px-5 pt-3 text-[0.75rem] text-red-600">{formErr}</div>}
             <div className="px-5 py-4 border-t border-gray-100 flex gap-3">
-              <button type="button" onClick={() => setPaymentModal(null)} className="btn-outline flex-1 justify-center"><T>Cancel</T></button>
-              <button type="submit" className="btn-maroon flex-1 justify-center"><Banknote size={16} className="mr-1" /><T>Collect</T></button>
+              <button type="submit" disabled={paying} className="btn-maroon flex-1 justify-center disabled:opacity-60">{paying ? tr('Saving…') : <><Banknote size={16} className="mr-1" /><T>Collect</T></>}</button>
             </div>
           </form>
         </div>

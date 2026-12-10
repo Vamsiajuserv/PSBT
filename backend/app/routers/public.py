@@ -17,7 +17,7 @@ from ..models import (Setting, Pooja, PoojaPlan, DonationCategory, Auction, Anna
                       Festival, ContactMessage)
 from ..site_content import DEFAULT_CONTENT, TEMPLE_EXTRAS
 from ..routers.settings import DEFAULTS as SETTINGS_DEFAULTS
-from ..helpers import ist_today
+from ..helpers import ist_today, ist_day
 from .almanac import almanac_days, POURNAMI, FESTIVAL
 from ..helpers import clean_mobile, clean_email  # mobile / email format (2026-11-26)
 
@@ -165,10 +165,12 @@ def site(db: Session = Depends(get_db)):
     # published per-plate rate, so the public page shows real numbers.
     rate_row = db.query(Setting).filter(Setting.skey == "annadanam_rate").first()
     ann_rate = float(rate_row.svalue) if rate_row and rate_row.svalue else float(SETTINGS_DEFAULTS.get("annadanam_rate") or 50)
-    plates, records = db.query(func.coalesce(func.sum(Annadanam.plates), 0), func.count(Annadanam.id)).first()
-    month_start = date.today().replace(day=1)
+    # Voided entries never happened — keep them out of the public counters.
+    live = Annadanam.voided.isnot(True)
+    plates, records = db.query(func.coalesce(func.sum(Annadanam.plates), 0), func.count(Annadanam.id)).filter(live).first()
+    month_start = ist_today().replace(day=1)
     m_plates = db.query(func.coalesce(func.sum(Annadanam.plates), 0))\
-        .filter(Annadanam.created_at >= month_start).scalar() or 0
+        .filter(live, ist_day(Annadanam.created_at) >= month_start).scalar() or 0
     annadanam = {"rate": ann_rate, "total_plates": int(plates or 0),
                  "total_sponsorships": int(records or 0), "month_plates": int(m_plates)}
 
@@ -237,7 +239,7 @@ def contact(body: ContactIn, db: Session = Depends(get_db)):
         return {"ok": True}
     if not (body.mobile or body.email):
         raise HTTPException(422, "Please provide a mobile number or an email so we can reach you.")
-    msg = ContactMessage(name=body.name.strip(), mobile=clean_mobile(body.mobile, foreign_ok=True),
+    msg = ContactMessage(name=body.name.strip(), mobile=clean_mobile(body.mobile, foreign_needs_code=True),
                          email=clean_email(body.email),
                          subject=(body.subject or "General").strip(), message=body.message.strip())
     db.add(msg)

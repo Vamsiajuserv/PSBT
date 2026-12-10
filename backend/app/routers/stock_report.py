@@ -43,6 +43,7 @@ def _ist_date(dt: datetime | None) -> date | None:
 # ── Report ───────────────────────────────────────────────────────────────────
 # Replay states that are still the temple's stock (counted in Opening / Closing)
 IN_STOCK = ("awaiting", "store", "issued", "auction", "open", "missing")
+ACT_CORRECTED = "Result corrected"      # written by auction_lots.undo_outcome
 
 
 def next_state(state: str | None, action: str) -> str | None:
@@ -67,6 +68,10 @@ def next_state(state: str | None, action: str) -> str | None:
         return "auction"
     if action == "Unsold" and state == "auction":
         return "store"
+    # A recorded result corrected (auction_lots.undo_outcome): the piece is back In Auction until the
+    # new result's Sold / Unsold — so a sale undone this way is no longer counted as sold (2026-12-09)
+    if action == ACT_CORRECTED and state in ("sold", "store"):
+        return "auction"
     if action == "Sold" and state in ("store", "auction"):
         return "sold"
     if action == "Moved to Open Sale" and state == "store":
@@ -100,7 +105,7 @@ def _replay(evs: list[tuple], start: date, end: date) -> dict:
     are neither received nor gone out."""
     state = before = None
     n = n_before = 0
-    r = {"received": 0, "sold": 0, "sold_open": 0, "out": 0, "unsold": 0, "sold_ev": None, "out_ev": None, "tag_ev": None}
+    r = {"received": 0, "sold": 0, "sold_open": 0, "out": 0, "unsold": 0, "sold_ev": None, "out_ev": None, "tag_ev": None, "unsold_in": False}
     for day, action, detail, by, at, k, new in evs:
         if day is None or day > end:
             break
@@ -110,6 +115,9 @@ def _replay(evs: list[tuple], start: date, end: date) -> dict:
                 r["received"] += k; r["tag_ev"] = (day, by)
         elif action == "Unsold" and state == "auction" and new == "store":
             r["unsold"] += k if inp else 0
+            r["unsold_in"] = inp
+        elif action == ACT_CORRECTED and new == "auction" and state == "store" and inp and r["unsold_in"]:
+            r["unsold"] -= k; r["unsold_in"] = False      # an Unsold result corrected in the same period
         elif new == "sold" and state != "sold":
             if inp:
                 r["sold"] += k; r["sold_ev"] = (day, detail)
@@ -117,7 +125,7 @@ def _replay(evs: list[tuple], start: date, end: date) -> dict:
         elif new == "out" and state != "out":
             if inp:
                 r["out"] += k; r["out_ev"] = (day, detail, by)
-        elif action == "Back to store" and state == "sold" and inp:
+        elif action in ("Back to store", ACT_CORRECTED) and state == "sold" and new != "sold" and inp:
             if r["sold_ev"]:
                 r["sold"] -= k; r["sold_ev"] = None
             else:

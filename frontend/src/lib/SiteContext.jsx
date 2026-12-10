@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from 'react'
-import { PublicAPI } from '../api/client.js'
+import { PublicAPI, getErrorMessage } from '../api/client.js'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Public-site content, served dynamically from the backend (/api/public/site).
@@ -53,7 +53,7 @@ export function SiteProvider({ children }) {
       })
       .catch((e) => {
         // Only show error if we don't have cached data
-        if (alive && !site) setError(e?.detail || 'Could not load temple information.')
+        if (alive && !site) setError(getErrorMessage(e, 'Could not load temple information.'))
       })
       .finally(() => { if (alive) setLoading(false) })
     return () => { alive = false }

@@ -2,7 +2,7 @@
 from datetime import date, datetime, timedelta
 from typing import Literal
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import func, case, extract
+from sqlalchemy import func, case
 from sqlalchemy.orm import Session
 
 from ..helpers import ist_day, ist_today
@@ -20,6 +20,56 @@ def _parse_date(v: str) -> date | None:
         return datetime.strptime(v, "%Y-%m-%d").date() if v else None
     except ValueError:
         return None
+
+
+def _as_date(v) -> date:
+    """An IST-day value from the DB: a date on Postgres, an ISO string on SQLite."""
+    if isinstance(v, datetime):
+        return v.date()
+    if isinstance(v, date):
+        return v
+    return date.fromisoformat(str(v)[:10])
+
+
+def _period_label(d: date, granularity: str) -> str:
+    """Weekly: ISO year + ISO week ("2027-W01" for 1 Jan 2027 that falls in week 1 of
+    2027, and "2026-W53" when it still belongs to the last week of 2026), so labels sort
+    in time order. Monthly: "YYYY-MM"."""
+    if granularity == "weekly":
+        y, w, _ = d.isocalendar()
+        return f"{y}-W{w:02d}"
+    return f"{d.year}-{d.month:02d}"
+
+
+def _bucket(daily, granularity: str) -> list[dict]:
+    """Roll (IST date, count, amount) rows up into weeks or months, in time order."""
+    out: dict[str, dict] = {}
+    for d, c, a in daily:
+        key = _period_label(d, granularity)
+        b = out.setdefault(key, {"date": key, "count": 0, "amount": 0.0})
+        b["count"] += c
+        b["amount"] += a
+    return [out[k] for k in sorted(out)]
+
+
+def _comparison_periods(today: date, period: str):
+    """(current_start, current_end, prev_start, prev_end). The current period runs to
+    today, so the previous one covers the same number of days from its own start
+    (capped at its end) — e.g. 1–9 Dec against 1–9 Nov, not against all of November."""
+    if period == "day":
+        return today, today, today - timedelta(days=1), today - timedelta(days=1)
+    if period == "week":
+        current_start = today - timedelta(days=today.weekday())
+        prev_start = current_start - timedelta(days=7)
+    elif period == "month":
+        current_start = today.replace(day=1)
+        prev_start = (current_start - timedelta(days=1)).replace(day=1)
+    else:  # year
+        current_start = today.replace(month=1, day=1)
+        prev_start = current_start.replace(year=current_start.year - 1)
+    prev_period_end = current_start - timedelta(days=1)
+    prev_end = min(prev_start + (today - current_start), prev_period_end)
+    return current_start, today, prev_start, prev_end
 
 
 def _live_filters(model):
@@ -60,50 +110,20 @@ def get_trends(
         date_col = date_col or model.created_at
         filters = (ist_day(date_col) >= s, ist_day(date_col) <= e, *_live_filters(model))
 
+        # Grouped by IST day in SQL (works on Postgres and SQLite); weeks and months
+        # are then bucketed here from those IST dates — never from UTC created_at.
+        rows = (db.query(
+            ist_day(date_col).label('period'),
+            func.count(model.id).label('count'),
+            func.coalesce(func.sum(amount_col), 0).label('amount')
+        ).filter(*filters)
+         .group_by(ist_day(date_col))
+         .order_by(ist_day(date_col))
+         .all())
+        daily = [(_as_date(r.period), int(r.count), float(r.amount)) for r in rows]
         if granularity == "daily":
-            group_expr = ist_day(date_col)
-            label_format = "%Y-%m-%d"
-        elif granularity == "weekly":
-            # Group by year and week number
-            group_expr = func.concat(extract('year', date_col), '-W', func.lpad(extract('week', date_col).cast(db.bind.dialect.name == 'postgresql' and 'TEXT' or 'CHAR'), 2, '0'))
-            label_format = None  # Will format differently
-        else:  # monthly
-            group_expr = func.concat(extract('year', date_col), '-', func.lpad(extract('month', date_col).cast(db.bind.dialect.name == 'postgresql' and 'TEXT' or 'CHAR'), 2, '0'))
-            label_format = None
-
-        # For PostgreSQL, use to_char for better date formatting
-        if granularity == "daily":
-            rows = (db.query(
-                ist_day(date_col).label('period'),
-                func.count(model.id).label('count'),
-                func.coalesce(func.sum(amount_col), 0).label('amount')
-            ).filter(*filters)
-             .group_by(ist_day(date_col))
-             .order_by(ist_day(date_col))
-             .all())
-            return [{"date": str(r.period), "count": int(r.count), "amount": float(r.amount)} for r in rows]
-        elif granularity == "weekly":
-            rows = (db.query(
-                extract('year', date_col).label('year'),
-                extract('week', date_col).label('week'),
-                func.count(model.id).label('count'),
-                func.coalesce(func.sum(amount_col), 0).label('amount')
-            ).filter(*filters)
-             .group_by(extract('year', date_col), extract('week', date_col))
-             .order_by(extract('year', date_col), extract('week', date_col))
-             .all())
-            return [{"date": f"{int(r.year)}-W{int(r.week):02d}", "count": int(r.count), "amount": float(r.amount)} for r in rows]
-        else:  # monthly
-            rows = (db.query(
-                extract('year', date_col).label('year'),
-                extract('month', date_col).label('month'),
-                func.count(model.id).label('count'),
-                func.coalesce(func.sum(amount_col), 0).label('amount')
-            ).filter(*filters)
-             .group_by(extract('year', date_col), extract('month', date_col))
-             .order_by(extract('year', date_col), extract('month', date_col))
-             .all())
-            return [{"date": f"{int(r.year)}-{int(r.month):02d}", "count": int(r.count), "amount": float(r.amount)} for r in rows]
+            return [{"date": str(d), "count": c, "amount": a} for d, c, a in daily]
+        return _bucket(daily, granularity)
 
     result = {"range": {"start": str(s), "end": str(e)}, "granularity": granularity, "metric": metric}
 
@@ -221,24 +241,7 @@ def get_comparison(
     """Compare current period with previous period."""
     today = ist_today()
 
-    if period == "day":
-        current_start = current_end = today
-        prev_start = prev_end = today - timedelta(days=1)
-    elif period == "week":
-        current_start = today - timedelta(days=today.weekday())
-        current_end = today
-        prev_start = current_start - timedelta(days=7)
-        prev_end = current_start - timedelta(days=1)
-    elif period == "month":
-        current_start = today.replace(day=1)
-        current_end = today
-        prev_end = current_start - timedelta(days=1)
-        prev_start = prev_end.replace(day=1)
-    else:  # year
-        current_start = today.replace(month=1, day=1)
-        current_end = today
-        prev_start = (current_start - timedelta(days=1)).replace(month=1, day=1)
-        prev_end = current_start - timedelta(days=1)
+    current_start, current_end, prev_start, prev_end = _comparison_periods(today, period)
 
     def get_period_stats(model, amount_col, start_dt, end_dt):
         filters = (ist_day(model.created_at) >= start_dt, ist_day(model.created_at) <= end_dt, *_live_filters(model))
@@ -332,15 +335,7 @@ def get_top_performers(
         result["items"] = [{"rank": i+1, "name": f or "General", "count": int(c), "amount": float(a)} for i, (f, c, a) in enumerate(rows)]
 
     elif type == "devotees":
-        # Top devotees by total spending (bookings + donations)
-        booking_sums = (db.query(Booking.devotee_id, func.coalesce(func.sum(Booking.amount), 0).label('amt'))
-                        .filter(ist_day(Booking.created_at) >= s, ist_day(Booking.created_at) <= e, *_live_filters(Booking))
-                        .group_by(Booking.devotee_id).subquery())
-        donation_sums = (db.query(Donation.devotee_id, func.coalesce(func.sum(Donation.amount), 0).label('amt'))
-                         .filter(ist_day(Donation.created_at) >= s, ist_day(Donation.created_at) <= e, *_live_filters(Donation))
-                         .group_by(Donation.devotee_id).subquery())
-
-        # Get top devotees from bookings (simplified approach)
+        # Top devotees by pooja booking spend in the period
         rows = (db.query(Devotee.name, Devotee.code, func.coalesce(func.sum(Booking.amount), 0))
                 .join(Booking, Booking.devotee_id == Devotee.id)
                 .filter(ist_day(Booking.created_at) >= s, ist_day(Booking.created_at) <= e, *_live_filters(Booking))

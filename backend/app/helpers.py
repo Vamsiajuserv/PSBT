@@ -252,13 +252,23 @@ def is_indian_mobile(v) -> bool:
     return bool(_INDIAN_MOBILE.fullmatch(str(v or "").strip()))
 
 
-def clean_mobile(v, *, foreign_ok: bool = False) -> str | None:
-    """The mobile cleaned (spaces / dashes dropped), None when blank; 422 when malformed."""
+def clean_mobile(v, *, foreign_ok: bool = False, foreign_needs_code: bool = False) -> str | None:
+    """The mobile cleaned (spaces / dashes dropped), None when blank; 422 when malformed.
+    foreign_needs_code (pooja bookings, 2026-12-09): a number without a country code must be a valid
+    Indian mobile; a foreign one is taken only with its "+code" (e.g. +14155550123); "+91…" must be
+    an Indian mobile and is kept as its 10 digits. Without it any 7–15 digits passed as "foreign"."""
     s = re.sub(r"[\s\-]", "", str(v or ""))
     if not s:
         return None
     if _INDIAN_MOBILE.fullmatch(s):
         return s
+    if foreign_needs_code:
+        if s.startswith("+91"):
+            if _INDIAN_MOBILE.fullmatch(s[3:]):
+                return s[3:]
+        elif re.fullmatch(r"\+[1-9]\d{6,14}", s):
+            return s
+        raise HTTPException(422, "Enter a valid 10-digit mobile number (starting with 6, 7, 8 or 9).")
     if foreign_ok:
         if re.fullmatch(r"\+?\d{7,15}", s):
             return s

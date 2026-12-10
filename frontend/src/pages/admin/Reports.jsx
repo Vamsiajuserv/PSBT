@@ -7,7 +7,7 @@ import {
 import { toast } from '../../components/common/Dialog.jsx'
 import { PageTitle, num } from '../../components/admin/ui.jsx'
 import { LOAD_ERROR } from '../../components/common/states.jsx'
-import { ReportsAPI } from '../../api/client.js'
+import { ReportsAPI, getErrorMessage } from '../../api/client.js'
 import { exportReportToExcel } from '../../lib/excel.js'
 import { exportReportToPdf } from '../../lib/pdf.js'
 import { DateField } from '../../components/common/Field.jsx'
@@ -135,7 +135,7 @@ export default function Reports() {
       const cat = r.categories.find((c) => c.key === category) || r.categories[0]
       setCategory(cat.key)
       setReport(cat.reports.includes(report) ? report : cat.reports[0])
-    }).catch((ex) => setLoadErr(ex?.detail || tr("Couldn't load reports — check your connection and retry.")))
+    }).catch((ex) => setLoadErr(getErrorMessage(ex, tr("Couldn't load reports — check your connection and retry."))))
   }, []) // eslint-disable-line react-hooks/exhaustive-deps -- once, with the URL selection at mount
 
   // Every report, grouped by category; a search looks across all of them (2026-12-08)
@@ -158,7 +158,7 @@ export default function Reports() {
       }
     } catch (ex) {
       toast(tr('Report generation failed'), 'error')
-      setLoadErr(ex?.detail || ex?.message || LOAD_ERROR)
+      setLoadErr(getErrorMessage(ex, LOAD_ERROR))
     } finally { setLoading(false) }
   }
 

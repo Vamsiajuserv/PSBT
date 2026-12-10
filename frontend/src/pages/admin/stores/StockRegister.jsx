@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { Boxes, Store, Gavel, BadgeIndianRupee, Archive, Search, RotateCcw, PackageOpen, XCircle, Tags, AlertTriangle, MapPin, Send, SearchX, MoreHorizontal, List, LayoutGrid } from 'lucide-react'
+import { Boxes, Store, Gavel, BadgeIndianRupee, Archive, Search, RotateCcw, PackageOpen, XCircle, Tags, AlertTriangle, MapPin, Send, SearchX, MoreHorizontal, List, LayoutGrid, X } from 'lucide-react'
 import { PageTitle, StatTile, KpiGrid, FilterPanel, Pill, Pager, inr, num, fmtDate } from '../../../components/admin/ui.jsx'
 import { StoresAPI, getErrorMessage } from '../../../api/client.js'
 import { canAccessKey } from '../../../auth/access.js'
@@ -100,7 +100,8 @@ export default function StockRegister() {
   const [stickers, setStickers] = useState(null)
   const [moveFor, setMoveFor] = useState(null)
   const [placeFor, setPlaceFor] = useState(null)   // { items: [...], location_id, note }
-  const [placing, setPlacing] = useState(false)
+  const [placing, setPlacing] = useState(false)          // Place or Move in progress
+  const busy = useRef(false)                               // one click saves once
   const [issueFor, setIssueFor] = useState(null)   // pieces to issue
 
   const load = useCallback(async () => {
@@ -152,19 +153,21 @@ export default function StockRegister() {
       title: `${tr('Ask to write off')} — ${item.tag_id}`, tone: 'danger', confirmLabel: tr('Send to committee'),
       message: tr('A committee member approves it in Write-offs & Approvals. Until then the item stays in the register and cannot be issued or sold.'),
       // a bundle: only the damaged pieces (1 torn pancha of 8) — 2026-11-27
-      fields: [...(item.bundle ? [{ k: 'pieces', label: `${tr('How many?')} (1 – ${item.pieces})`, type: 'number', required: true, defaultValue: '1' }] : []),
+      fields: [...(item.bundle ? [{ k: 'pieces', label: `${tr('How many?')} (1 – ${item.pieces})`, type: 'number', prefix: '', required: true, defaultValue: '1' }] : []),
         { k: 'reason', label: tr('Reason'), required: true, placeholder: tr('e.g. Torn, cannot be used') }],
     })
     if (!res) return
-    const n = item.bundle ? Math.round(Number(res.pieces)) : null
-    if (item.bundle && !(n >= 1 && n <= item.pieces)) { toast(`${item.tag_id}: ${tr('enter how many pieces — 1 to')} ${item.pieces}.`, 'error'); return }
+    if (res.reason.trim().length < 5) { toast(tr('Enter the reason (at least 5 characters).'), 'error'); return }
+    const n = item.bundle ? Number(res.pieces) : null
+    if (item.bundle && !(Number.isInteger(n) && n >= 1 && n <= item.pieces)) { toast(`${item.tag_id}: ${tr('enter how many pieces — 1 to')} ${item.pieces}.`, 'error'); return }
     try { await StoresAPI.writeOff(item.id, res.reason.trim(), n); toast(tr('Sent to the committee for approval.')); load(); window.dispatchEvent(new Event('stores:changed')) }
     catch (ex) { toast(errText(ex, 'Could not write off this piece.'), 'error') }
   }
 
   async function doPlace(e) {
     e.preventDefault()
-    setPlacing(true)
+    if (busy.current || !placeFor.location_id) return
+    busy.current = true; setPlacing(true)
     try {
       const res = await StoresAPI.place({ ids: placeFor.items.map((i) => i.id), location_id: Number(placeFor.location_id),
         note: placeFor.note.trim() || null })
@@ -172,15 +175,18 @@ export default function StockRegister() {
       setPlaceFor(null); setPicked({}); load()
       window.dispatchEvent(new Event('stores:changed'))   // sidebar badge
     } catch (ex) { toast(errText(ex, 'Could not place these pieces.'), 'error') }
-    finally { setPlacing(false) }
+    finally { busy.current = false; setPlacing(false) }
   }
 
   async function doMove(e) {
     e.preventDefault()
+    if (busy.current || !moveFor.location_id) return
+    busy.current = true; setPlacing(true)
     try {
       await StoresAPI.move(moveFor.item.id, { location_id: Number(moveFor.location_id) })
       toast(tr('Moved.')); setMoveFor(null); load()
     } catch (ex) { toast(errText(ex, 'Could not move this piece.'), 'error') }
+    finally { busy.current = false; setPlacing(false) }
   }
 
   return (
@@ -331,17 +337,19 @@ export default function StockRegister() {
 
       {moveFor && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/40" onClick={() => setMoveFor(null)} />
+          <div className="absolute inset-0 bg-black/40" onClick={() => !placing && setMoveFor(null)} />
           <form onSubmit={doMove} className="relative bg-white rounded-xl shadow-2xl w-full max-w-sm">
-            <div className="px-5 py-4 border-b border-gray-100"><h3 className="font-serif text-lg font-bold text-maroon-800"><T>Move piece</T></h3>
+            <div className="px-5 py-4 border-b border-gray-100 relative pr-12">
+              <button type="button" disabled={placing} onClick={() => setMoveFor(null)} className="absolute right-4 top-4 text-gray-400 hover:text-maroon-700" aria-label={tr('Close')}><X size={20} /></button><h3 className="font-serif text-lg font-bold text-maroon-800"><T>Move piece</T></h3>
               <div className="text-[0.75rem] text-gray-500"><span className="font-mono">{moveFor.item.tag_id}</span> · {tr('now at')} {tr(moveFor.item.location || '—')}</div></div>
             <div className="px-5 py-4"><label className="label"><T>New location *</T></label>
               <Select required className="input" value={moveFor.location_id} onChange={(e) => setMoveFor({ ...moveFor, location_id: e.target.value })}>
                 <option value="">{tr('Select')}</option>{activeLocations.filter((l) => l.id !== moveFor.item.location_id).map((l) => <option key={l.id} value={l.id}>{tr(l.name)}</option>)}
               </Select></div>
-            <div className="px-5 py-4 border-t border-gray-100 flex gap-3">
-              <button type="button" onClick={() => setMoveFor(null)} className="btn-outline flex-1 justify-center"><T>Cancel</T></button>
-              <button type="submit" className="btn-maroon flex-1 justify-center"><T>Move</T></button>
+            {/* one main button (form rules, 2026-12-09): no Cancel — the X and a click outside close it */}
+            <div className="px-5 py-4 border-t border-gray-100">
+              {!moveFor.location_id && <div className="text-[0.6875rem] text-gray-400 text-right mb-2"><T>Choose an active store location.</T></div>}
+              <button type="submit" disabled={placing || !moveFor.location_id} className="btn-maroon w-full justify-center disabled:opacity-60">{placing ? tr('Saving…') : tr('Move')}</button>
             </div>
           </form>
         </div>
@@ -350,7 +358,8 @@ export default function StockRegister() {
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div className="absolute inset-0 bg-black/40" onClick={() => !placing && setPlaceFor(null)} />
           <form onSubmit={doPlace} className="relative bg-white rounded-xl shadow-2xl w-full max-w-md">
-            <div className="px-5 py-4 border-b border-gray-100"><h3 className="font-serif text-lg font-bold text-maroon-800"><T>Place in location</T></h3>
+            <div className="px-5 py-4 border-b border-gray-100 relative pr-12">
+              <button type="button" disabled={placing} onClick={() => setPlaceFor(null)} className="absolute right-4 top-4 text-gray-400 hover:text-maroon-700" aria-label={tr('Close')}><X size={20} /></button><h3 className="font-serif text-lg font-bold text-maroon-800"><T>Place in location</T></h3>
               <div className="text-[0.75rem] text-gray-500 mt-0.5">{placeFor.items.length} {tr('piece(s)')}: <span className="font-mono">{placeFor.items.slice(0, 8).map((i) => i.tag_id).join(', ')}{placeFor.items.length > 8 ? ' …' : ''}</span></div></div>
             <div className="px-5 py-4 space-y-4">
               <div><label className="label"><T>Location *</T></label>
@@ -361,9 +370,10 @@ export default function StockRegister() {
                 <input className="input" maxLength={200} value={placeFor.note} onChange={(e) => setPlaceFor({ ...placeFor, note: e.target.value })} placeholder={tr('e.g. Top shelf, box 3')} /></div>
               <p className="text-[0.75rem] text-gray-500"><T>Each piece's history records who placed it, where and when.</T></p>
             </div>
-            <div className="px-5 py-4 border-t border-gray-100 flex gap-3">
-              <button type="button" disabled={placing} onClick={() => setPlaceFor(null)} className="btn-outline flex-1 justify-center"><T>Cancel</T></button>
-              <button type="submit" disabled={placing} className="btn-maroon flex-1 justify-center disabled:opacity-60"><MapPin size={15} className="mr-1" />{placing ? tr('Saving…') : tr('Place')}</button>
+            {/* one main button (form rules, 2026-12-09): no Cancel — the X and a click outside close it */}
+            <div className="px-5 py-4 border-t border-gray-100">
+              {!placeFor.location_id && <div className="text-[0.6875rem] text-gray-400 text-right mb-2"><T>Choose the store location for these pieces.</T></div>}
+              <button type="submit" disabled={placing || !placeFor.location_id} className="btn-maroon w-full justify-center disabled:opacity-60"><MapPin size={15} className="mr-1" />{placing ? tr('Saving…') : tr('Place')}</button>
             </div>
           </form>
         </div>

@@ -231,10 +231,18 @@ def create_donation(body: DonationCreate, request: Request,
                        window_minutes=DONATION_RATE_WINDOW_MIN, ip=client_ip(request))
     data = body.model_dump()
     confirmed = data.pop("confirmed", False)
+    # The donor's name is required, as on the screen (FORM-RULES 2026-12-09)
+    data["donor_name"] = (data.get("donor_name") or "").strip()
+    if not data["donor_name"]:
+        raise HTTPException(422, "Please enter the donor name.")
+    if len(data["donor_name"]) > 120:
+        raise HTTPException(422, "The donor name can be at most 120 letters.")
+    if data.get("notes") and len(data["notes"]) > 250:
+        raise HTTPException(422, "Notes can be at most 250 letters.")
     _check_category(db, data)
     _check_date(db, data, user)
     # Walk-in donor's mobile: link the devotee on that number, or register them (one devotee per phone)
-    data["mobile"] = clean_mobile(data.get("mobile"), foreign_ok=True)
+    data["mobile"] = clean_mobile(data.get("mobile"), foreign_needs_code=True)
     if not data.get("devotee_id") and data["mobile"]:
         from .devotees import link_devotee_by_mobile
         data["devotee_id"] = link_devotee_by_mobile(db, data.get("donor_name"), data["mobile"])
@@ -351,7 +359,14 @@ def delete_donation(did: int, body: DonationVoidIn, request: Request,
     # A closed day is final (decision Q2): its closing must keep matching the register
     for day in {d.donated_on, ist_date_of(d.created_at) if d.created_at else None} - {None}:
         if day_is_closed(db, day):
-            raise HTTPException(409, f"{day:%d %b %Y} is closed in Daily Closing — record a refund today instead of voiding.")
+            raise HTTPException(409, f"{day:%d %b %Y} is closed in Daily Closing — reopen that day in Daily Closing to void this receipt.")
+    # A refund already took (part of) this money out on its own day; voiding would take the full
+    # amount out again — the books would count the refunded part twice.
+    from .refunds import refunded_so_far
+    refunded = refunded_so_far(db, "Donation", d.id)
+    if refunded > 0:
+        raise HTTPException(409, f"₹{refunded:,.2f} of this donation was already refunded — it cannot also be voided "
+                                 "(the refunded money would be taken out twice).")
     if d.donation_type == "Material":
         _assert_stock_allows_void(db, d)
     d.voided = True

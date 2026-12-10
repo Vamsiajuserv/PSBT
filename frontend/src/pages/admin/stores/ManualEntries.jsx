@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Plus, X, CheckCircle2, XCircle, Tag, Search, RotateCcw } from 'lucide-react'
 import { PageTitle, Pill, Pager, fmtStamp, fmtDate, FilterPanel } from '../../../components/admin/ui.jsx'
@@ -55,6 +55,8 @@ export default function ManualEntries() {
   const [loadErr, setLoadErr] = useState('')
   const [drawer, setDrawer] = useState(null)
   const [saving, setSaving] = useState(false)
+  const busy = useRef(false)                    // one click saves once
+  const [err, setErr] = useState('')
   const [tagging, setTagging] = useState(null)
   // ?new=1 opens the form at once (2026-12-07; no screen links to it since 2026-12-08 — kept for bookmarks)
   const [, setParams] = useSearchParams()
@@ -77,10 +79,20 @@ export default function ManualEntries() {
   const isQty = cat?.tracking === 'Quantity'
   async function save(e) {
     e.preventDefault()
+    if (busy.current) return
     const bought = drawer.source === BOUGHT
-    if (!bought && drawer.reason.trim().length < 5) { toast(tr('Enter the reason (at least 5 characters).'), 'error'); return }
-    if (drawer.donor_mobile.trim() && !validatePhone(drawer.donor_mobile.trim()).valid) { toast(validatePhone(drawer.donor_mobile.trim()).error, 'error'); return }
-    setSaving(true)
+    // every field checked here first (form rules, 2026-12-09); the server refuses the same
+    const q = Number(drawer.quantity)
+    const problem = !cat ? tr('Choose a material item from Donation Master.')
+      : !(q > 0) ? tr('Enter a quantity above zero.')
+      : !isQty && !cat.weight && !Number.isInteger(q) ? tr('Enter a whole number of pieces.')
+      : !isQty && !drawer.location_id ? tr('Choose the store location for these pieces.')
+      : isQty && drawer.expiry_date && drawer.expiry_date < todayIST() ? tr('This stock is already past its best-before date — do not add it to stock.')
+      : bought && drawer.bill_no.trim() && drawer.bill_date > todayIST() ? tr('The bill date cannot be in the future.')
+      : !bought && drawer.donor_mobile.trim() && !validatePhone(drawer.donor_mobile.trim()).valid ? validatePhone(drawer.donor_mobile.trim()).error
+      : !bought && drawer.reason.trim().length < 5 ? tr('Enter the reason (at least 5 characters).') : ''
+    if (problem) { setErr(problem); return }
+    busy.current = true; setSaving(true); setErr('')
     try {
       const m = await StoresAPI.createManual({
         category_id: Number(drawer.category_id), quantity: Number(drawer.quantity), source: drawer.source,
@@ -94,8 +106,8 @@ export default function ManualEntries() {
         : `${m.code} ${tr('sent to the committee for verification.')}`)
       if (m.status === 'Verified' && !isQty) setTagging({ type: 'Manual', id: m.id })
       setDrawer(null); load()
-    } catch (ex) { toast(errText(ex, 'Could not save the entry.'), 'error') }
-    finally { setSaving(false) }
+    } catch (ex) { setErr(errText(ex, 'Could not save the entry.')) }
+    finally { busy.current = false; setSaving(false) }
   }
 
   async function verify(m) {
@@ -117,7 +129,7 @@ export default function ManualEntries() {
     <div>
       <PageTitle title={tr('Purchased Items')} subtitle={tr('Stock that did not come from a donation — bought from a shop, opening balance, old stock.')}
         help={tr('Bought from a shop with a bill no.: counts at once — the bill is the proof. Without a bill (and opening balance, old stock…): a committee member verifies it first.')}
-        actions={canWrite && <button onClick={() => setDrawer(empty())} className="btn-maroon !py-2.5"><Plus size={16} />{' '}<T>Add Purchased Item</T></button>} />
+        actions={canWrite && <button onClick={() => { setErr(''); setDrawer(empty()) }} className="btn-maroon !py-2.5"><Plus size={16} />{' '}<T>Add Purchased Item</T></button>} />
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
         <FilterPanel>
         <form onSubmit={(e) => { e.preventDefault(); apply(f) }} className="px-5 py-4 flex flex-wrap items-end gap-3 border-b border-gray-100">
@@ -184,7 +196,7 @@ export default function ManualEntries() {
 
       {drawer && (
         <div className="fixed inset-0 z-50 flex justify-end">
-          <div className="absolute inset-0 bg-black/30" onClick={() => setDrawer(null)} />
+          <div className="absolute inset-0 bg-black/30" onClick={() => !saving && setDrawer(null)} />
           <form onSubmit={save} className="relative w-full max-w-md bg-white h-full overflow-y-auto shadow-2xl flex flex-col">
             <div className="px-6 py-5 border-b border-gray-100 flex items-start justify-between">
               <div><h3 className="font-serif text-xl font-bold text-maroon-800"><T>Add Purchased Item</T></h3>
@@ -192,7 +204,7 @@ export default function ManualEntries() {
                 <p className="text-[0.8125rem] text-gray-500 mt-0.5">{drawer.source === BOUGHT && drawer.bill_no.trim()
                   ? tr('For items with no donation receipt. With a bill no. it counts at once — the bill is the proof.')
                   : tr('For items with no donation receipt. A committee member verifies it before it counts.')}</p></div>
-              <button type="button" onClick={() => setDrawer(null)} className="text-gray-400 hover:text-maroon-700" aria-label={tr('Close')}><X size={20} /></button>
+              <button type="button" disabled={saving} onClick={() => setDrawer(null)} className="text-gray-400 hover:text-maroon-700" aria-label={tr('Close')}><X size={20} /></button>
             </div>
             <div className="px-6 py-5 space-y-4 flex-1">
               <div><label className="label"><T>Item type *</T></label>
@@ -220,7 +232,7 @@ export default function ManualEntries() {
                 </div>
               ) : (
               <div className="grid grid-cols-2 gap-3">
-                <div><label className="label"><T>Donor (optional)</T></label><input className="input" value={drawer.donor_name} onChange={(e) => setDrawer({ ...drawer, donor_name: e.target.value })} /></div>
+                <div><label className="label"><T>Donor (optional)</T></label><input className="input" maxLength={120} value={drawer.donor_name} onChange={(e) => setDrawer({ ...drawer, donor_name: e.target.value })} /></div>
                 <div><label className="label"><T>Mobile (optional)</T></label><input className="input" inputMode="numeric" maxLength={10} value={drawer.donor_mobile} onChange={(e) => setDrawer({ ...drawer, donor_mobile: e.target.value.replace(/\D/g, '') })} /></div>
               </div>)}
               {isQty && cat?.track_expiry && <div><label className="label">{tr('Expiry date (optional)')}</label>
@@ -233,11 +245,14 @@ export default function ManualEntries() {
                 <textarea required={drawer.source !== BOUGHT} minLength={drawer.source === BOUGHT ? undefined : 5} maxLength={500} rows={3} className="input" value={drawer.reason} onChange={(e) => setDrawer({ ...drawer, reason: e.target.value })} placeholder={tr('e.g. Found in store during October audit, not on record')} /></div>
               <div className="text-[0.75rem] text-gray-600 bg-blue-50/60 border border-blue-100 rounded-lg px-3 py-2"><T>For oil, ghee, rice and other quantity items, choose "Opening balance (physical count)" to enter what is already in the store. After verification it adds to Consumables Stock.</T></div>
             </div>
-            <div className="px-6 py-4 border-t border-gray-100 flex gap-3 sticky bottom-0 bg-white">
-              <button type="button" onClick={() => setDrawer(null)} className="btn-outline flex-1 justify-center"><T>Cancel</T></button>
+            {/* Reset · Save / Send for verification (form rules, 2026-12-09): no Cancel — the drawer's X closes it */}
+            <div className="px-6 py-4 border-t border-gray-100 sticky bottom-0 bg-white">
+              {err && <div className="text-[0.75rem] text-red-600 mb-2">{err}</div>}
+              <div className="flex gap-3">
               {/* Reset (client, 2026-11-20): back to a freshly opened entry */}
-              <ResetButton onReset={() => setDrawer(empty())} disabled={saving} className="justify-center !px-3 shrink-0" />
+              <ResetButton onReset={() => { setDrawer(empty()); setErr('') }} disabled={saving} className="justify-center !px-3 shrink-0" />
               <button disabled={saving} className="btn-maroon flex-1 justify-center disabled:opacity-60">{saving ? tr('Saving…') : drawer.source === BOUGHT && drawer.bill_no.trim() ? <T>Save</T> : <T>Send for verification</T>}</button>
+              </div>
             </div>
           </form>
         </div>

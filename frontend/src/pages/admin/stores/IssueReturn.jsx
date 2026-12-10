@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Send, AlertTriangle, PackageMinus, Undo2, Search, RotateCcw, Receipt as ReceiptIcon } from 'lucide-react'
-import { PageTitle, StatTile, KpiGrid, Pager, fmtDate, fmtStamp, num } from '../../../components/admin/ui.jsx'
+import { PageTitle, StatTile, KpiGrid, Pager, fmtDate, fmtStamp, num, parseAsUTC } from '../../../components/admin/ui.jsx'
 import { StoresAPI, getErrorMessage } from '../../../api/client.js'
 import { useAuth } from '../../../auth/AuthContext.jsx'
 import { TableStates } from '../../../components/common/states.jsx'
@@ -84,7 +84,10 @@ export default function IssueReturn() {
                     <div key={l.id} className={`text-[0.8125rem] ${l.returned_at ? 'text-gray-600' : 'text-gray-800'}`}>
                       <Link to={itemPath(l.tag_id)} className="font-mono font-semibold hover:underline">{l.tag_id}</Link>{' '}
                       {tr(l.description || l.item_name)}{itemsText(l)}{l.weight_g != null && <span className="text-gray-500"> · {qty(l.weight_g)} {gramUnit()}</span>}
-                      {l.returned_at && <span className="ml-1.5 text-[0.6875rem] font-semibold text-emerald-700 whitespace-nowrap">✓ {tr('Returned')} {fmtDate(l.returned_at)}</span>}
+                      {/* a kept piece never came back: "Kept by poojari", not "✓ Returned" (2026-12-09) */}
+                      {l.returned_at && (l.condition === 'Kept'
+                        ? <span className="ml-1.5 text-[0.6875rem] font-semibold text-amber-700 whitespace-nowrap">{tr('Kept by poojari')} {fmtDate(parseAsUTC(l.returned_at))}</span>
+                        : <span className="ml-1.5 text-[0.6875rem] font-semibold text-emerald-700 whitespace-nowrap">✓ {tr('Returned')} {fmtDate(parseAsUTC(l.returned_at))}</span>)}
                       {l.returned_at && l.condition === 'Damaged' && <span className="text-red-600"> ({tr('Damaged')})</span>}
                     </div>))}</div></td>
                   <td className="px-3 py-3 text-gray-800">{staffName(s.issued_to)}</td>

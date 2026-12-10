@@ -4,7 +4,7 @@ import {
   Flame, Layers, CalendarCheck, Clock, LayoutGrid, ArrowUp, ArrowDown, ChevronsUpDown,
 } from 'lucide-react'
 import { PageTitle, StatTile, KpiGrid, SearchInput, Pill, num } from '../../components/admin/ui.jsx'
-import { PoojasAPI } from '../../api/client.js'
+import { PoojasAPI, getErrorMessage } from '../../api/client.js'
 import { useAuth } from '../../auth/AuthContext.jsx'
 import { Select, Toggle, NumberField, Combobox } from '../../components/common/Field.jsx'
 import { confirmDialog, toast } from '../../components/common/Dialog.jsx'
@@ -170,7 +170,7 @@ export default function PoojaMaster() {
   async function remove(p) {
     if (!(await confirmDialog({ title: tr('Delete pooja') + ` "${tr(p.name)}"?`, message: tr('This cannot be undone. Poojas with bookings must be marked Inactive instead.'), tone: 'danger', confirmLabel: tr('Delete') }))) return
     try { await PoojasAPI.remove(p.id); toast(tr('Pooja deleted.')); load() }
-    catch (ex) { toast(ex?.detail || tr('Could not delete this pooja.'), 'error') }
+    catch (ex) { toast(getErrorMessage(ex, tr('Could not delete this pooja.')), 'error') }
   }
   // One click Active / Inactive (client, 2026-11-26): an inactive pooja leaves the Counter Billing and
   // Advance Booking lists; the Administrator switches a festival pooja on again before its season.
@@ -179,7 +179,7 @@ export default function PoojaMaster() {
       await PoojasAPI.setActive(p.id, !p.active)
       toast(`${tr(p.name)}: ${p.active ? tr('Inactive — hidden from Counter Billing and Advance Booking.') : tr('Active — shown in Counter Billing and Advance Booking.')}`)
       load()
-    } catch (ex) { toast(ex?.detail || tr('Could not change the status.'), 'error') }
+    } catch (ex) { toast(getErrorMessage(ex, tr('Could not change the status.')), 'error') }
   }
 
   async function save(e) {
@@ -218,7 +218,7 @@ export default function PoojaMaster() {
       toast(drawer.mode === 'create' ? tr('Pooja created.') : tr('Pooja updated.'))
       setDrawer(null); load()
     } catch (ex) {
-      toast(ex?.detail || tr('Could not save this pooja — check the details and try again.'), 'error')
+      toast(getErrorMessage(ex, tr('Could not save this pooja — check the details and try again.')), 'error')
     }
   }
   const setPlan = (i, patch) => setDrawer((dr) => ({ ...dr, data: { ...dr.data, plans: dr.data.plans.map((pl, j) => j === i ? { ...pl, ...patch } : pl) } }))

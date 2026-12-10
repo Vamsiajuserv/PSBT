@@ -14,22 +14,25 @@ from fastapi import HTTPException
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
-from app.models import Auction, Base, Devotee, DonationCategory, Donation, StockItem, StoreLocation
+from app.models import Auction, Base, CommitteeMember, Devotee, DonationCategory, Donation, StockItem, StoreLocation
 from app.routers import auction_lots as lots
 from app.routers import daily_closing as dc
 from app.routers import misc as r
-from app.schemas import (AuctionApproveIn, AuctionCreate, AuctionPaymentIn, AuctionReauctionIn, AuctionResultIn,
+from app.schemas import (AuctionCreate, AuctionPaymentIn, AuctionReauctionIn, AuctionResultIn,
                          AuctionStockCreate, DonationVoidIn, LotResultIn)
 from app.security import RequireRole
 
-TODAY = date.today()
+from app.helpers import ist_today
+
+TODAY = ist_today()
 
 
-def login(username, role):
-    return SimpleNamespace(username=username, name=username.title(), role=role)
+def login(username, role, member=None):
+    return SimpleNamespace(username=username, name=username.title(), role=role, committee_member_id=member)
 
 
-COUNTER, COMMITTEE, ADMIN = login("counter1", "Counter Staff"), login("committee1", "Committee"), login("admin", "Administrator")
+COUNTER, COMMITTEE, ADMIN = (login("counter1", "Counter Staff"), login("committee1", "Committee", 1),
+                             login("admin", "Administrator"))
 
 
 class AuctionRules(unittest.TestCase):
@@ -42,7 +45,8 @@ class AuctionRules(unittest.TestCase):
         self.req = SimpleNamespace(headers={}, client=SimpleNamespace(host="127.0.0.1"))
         self.db.add_all([DonationCategory(id=1, code="C1", name="Cloth / Vastram", type="Material", unit="Nos",
                                           tracking="Tagged", id_prefix="PAN"),
-                         StoreLocation(id=1, code="L1", name="Rack 2", active=True)])
+                         StoreLocation(id=1, code="L1", name="Rack 2", active=True),
+                         CommitteeMember(id=1, code="CM-0001", name="Rao Garu", active=True)])
         for n in range(1, 5):
             self.db.add(StockItem(id=n, tag_id=f"PAN-{n:05d}", category_id=1, item_name="Cloth / Vastram",
                                   location_id=1, status="In Store", source_type="Manual"))
@@ -60,20 +64,25 @@ class AuctionRules(unittest.TestCase):
         return cm.exception.detail
 
     def lot(self, ids=(1, 2, 3, 4), when=TODAY):
-        au = lots.create_stock_auction(AuctionStockCreate(category_id=1, piece_ids=list(ids), base_price=500,
-                                                          auction_date=when, start_time="10:00 AM"), self.req, self.db, COUNTER)
-        return r.approve_auction(au.id, AuctionApproveIn(), self.req, self.db, COMMITTEE)
+        return lots.create_stock_auction(AuctionStockCreate(category_id=1, items=[{"piece_id": i, "base_price": 500} for i in ids],
+                                                            committee_member_id=1, auction_date=when, start_time="10:00 AM"),
+                                         self.req, self.db, COUNTER)
 
     def single(self):
-        """An older free-text auction (they keep working), approved."""
+        """An older free-text auction (they keep working)."""
         au = Auction(code="AUC-2026-0900", item="Silver Lamp", base_amount=2000, current_amount=2000, bids=0, status="Scheduled",
-                     auction_date=TODAY, start_time="10:00 AM", created_by="counter1", approval_status="Pending")
+                     auction_date=TODAY, start_time="10:00 AM", created_by="counter1", committee_member_id=1)
         self.db.add(au); self.db.commit()
-        return r.approve_auction(au.id, AuctionApproveIn(), self.req, self.db, COMMITTEE)
+        return au
 
-    def sell(self, au, mobile="9000000101", winner="Ravi"):
-        return r.record_result(au.id, AuctionResultIn(status="Completed", winner=winner, winner_mobile=mobile, current_amount=2500),
-                               self.req, self.db, COUNTER)
+    def approved(self, au):
+        """The committee member present approves the result (2026-12-10)."""
+        return r.verify_auction(au.id, self.req, self.db, COMMITTEE)
+
+    def sell(self, au, mobile="9000000101", winner="Ravi", approve=True):
+        au = r.record_result(au.id, AuctionResultIn(status="Completed", winner=winner, winner_mobile=mobile, current_amount=2500),
+                             self.req, self.db, COUNTER)
+        return self.approved(au) if approve else au
 
     # ── who creates, from where (Q1, Q2) ──
     def test_new_auctions_come_from_stock_made_by_counter_or_admin(self):
@@ -123,15 +132,22 @@ class AuctionRules(unittest.TestCase):
         au = r.winner_did_not_pay(au.id, DonationVoidIn(reason="did not come back"), self.req, self.db, ADMIN)
         self.assertEqual((au.status, au.winner, au.current_amount), ("Unsold", None, 0))
         self.assertIn("Ravi (9000000101) did not pay ₹2,500", au.notes)
-        new = r.reauction(au.id, AuctionReauctionIn(auction_date=TODAY + timedelta(days=7), start_time="10:00 AM"), self.req, self.db, COUNTER)
-        self.assertEqual((new.status, new.approval_status), ("Scheduled", "Pending"))
+        self.assertEqual(au.verification_status, "Verified")                                # the Administrator's own act
+        new = r.reauction(au.id, AuctionReauctionIn(auction_date=TODAY + timedelta(days=7), start_time="10:00 AM",
+                                                    committee_member_id=1), self.req, self.db, COUNTER)
+        self.assertEqual((new.status, new.approval_status), ("Scheduled", "Approved"))
+
+    def test_did_not_pay_waits_for_the_approved_result(self):
+        au = self.sell(self.single(), approve=False)
+        self.assertIn("waiting for approval", self.refused(409, lambda: r.winner_did_not_pay(
+            au.id, DonationVoidIn(reason="did not come back"), self.req, self.db, ADMIN)))
 
     def test_a_lot_buyer_who_did_not_pay_returns_only_their_pieces(self):
         au = self.lot()
         p = [x.id for x in au.pieces]
-        au = lots.record_lot_result(au.id, LotResultIn(lines=[
+        au = self.approved(lots.record_lot_result(au.id, LotResultIn(lines=[
             {"buyer_name": "Ravi", "buyer_mobile": "9000000101", "piece_ids": p[:2], "amount": 1200},
-            {"buyer_name": "Sita", "buyer_mobile": "9000000102", "piece_ids": p[2:], "amount": 1100}]), self.req, self.db, COUNTER)
+            {"buyer_name": "Sita", "buyer_mobile": "9000000102", "piece_ids": p[2:], "amount": 1100}]), self.req, self.db, COUNTER))
         ravi, sita = au.sales
         lots.collect_sale_payment(au.id, sita.id, AuctionPaymentIn(mode="Cash"), self.req, self.db, COUNTER)
         au = lots.buyer_did_not_pay(au.id, ravi.id, DonationVoidIn(reason="did not come back"), self.req, self.db, ADMIN)
@@ -146,15 +162,19 @@ class AuctionRules(unittest.TestCase):
 
     # ── money counted when paid (Q6) ──
     def test_auction_money_is_counted_when_paid_by_mode(self):
-        au = self.sell(self.single())                                                      # sold, not paid
+        au = self.sell(self.single(), approve=False)                                       # sold, not approved
+        with mock.patch.object(dc, "_opening_cash", return_value=0):
+            row = next(m for m in dc._summary(self.db, TODAY)["modules"] if m["name"] == "Auction Receipts")
+        self.assertEqual(row["total"], 0.0)                                                 # not income
+        au = self.approved(au)                                                             # approved, not paid
         with mock.patch.object(dc, "_opening_cash", return_value=0):
             row = next(m for m in dc._summary(self.db, TODAY)["modules"] if m["name"] == "Auction Receipts")
         self.assertEqual(row["total"], 0.0)                                                 # nothing collected yet
         r.collect_auction_payment(au.id, AuctionPaymentIn(mode="Cash"), self.req, self.db, COUNTER)
         lot = self.lot(ids=(1, 2))
-        lot = lots.record_lot_result(lot.id, LotResultIn(lines=[
+        lot = self.approved(lots.record_lot_result(lot.id, LotResultIn(lines=[
             {"buyer_name": "Sita", "buyer_mobile": "9000000102", "piece_ids": [x.id for x in lot.pieces], "amount": 1500}]),
-            self.req, self.db, COUNTER)
+            self.req, self.db, COUNTER))
         lots.collect_sale_payment(lot.id, lot.sales[0].id, AuctionPaymentIn(mode="UPI/QR Code", txn_ref="UTRLOT000001"), self.req, self.db, COUNTER)
         today = (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).date()
         rc = r.auction_receipts(self.db, today, today)

@@ -64,6 +64,22 @@ class StoreBundles(unittest.TestCase):
         s = r.summary(db=self.db, user=self.counter)
         self.assertEqual((s["received"], s["by_status"]["In Store"]["count"], s["balanced"]), (9, 9, True))
 
+    def test_register_balances_is_a_real_check(self):
+        """2026-12-09: pieces tagged (set once at tagging) against pieces held by the records now — so a
+        bundle split into parts still balances, but lost or doubled pieces do not."""
+        d = self.donation("Cloth / Vastram", 9, "Nos")
+        b = self.db.get(StockItem, self.tag("Donation", d.id, [{"location_id": 1, "pieces": 8}, {"location_id": 2}])["items"][0]["id"])
+        part = r.take_pieces(self.db, b, 3, COUNTER, "test")
+        self.db.commit()
+        self.assertTrue(r.summary(db=self.db, user=self.counter)["balanced"])                  # 5 + 3 + 1 = 9
+        self.assertTrue(r.summary(db=self.db, user=self.counter, location_id=2)["balanced"])   # list filters do not split it
+        part.pieces = 4                                                                          # a piece out of nowhere
+        self.db.commit()
+        self.assertFalse(r.summary(db=self.db, user=self.counter)["balanced"])
+        part.pieces, part.status = 3, "Lent"                                                    # a status nobody counts
+        self.db.commit()
+        self.assertFalse(r.summary(db=self.db, user=self.counter)["balanced"])
+
     def test_a_single_piece_is_unchanged(self):
         d = self.donation("Cloth / Vastram", 1, "Nos")
         out = self.tag("Donation", d.id, [{"location_id": 1}])
@@ -188,10 +204,12 @@ class BundleIssueReturn(unittest.TestCase):
 # ── Step 3: Auction and Open Sale ─────────────────────────────────────────────
 from datetime import date as _date                                       # noqa: E402
 from app.routers import auction_lots as lots, misc as rm, open_sale as osr   # noqa: E402
-from app.schemas import AuctionApproveIn, AuctionReauctionIn, AuctionStockCreate, LotResultIn   # noqa: E402
+from app.helpers import ist_today as ist_today  # noqa: E402
+from app.models import CommitteeMember                                      # noqa: E402
+from app.schemas import AuctionReauctionIn, AuctionStockCreate, LotResultIn   # noqa: E402
 
-COUNTER = _NS(username="counter1", name="Counter1", role="Counter Staff")
-COMMITTEE = _NS(username="committee1", name="Committee1", role="Committee")
+COUNTER = _NS(username="counter1", name="Counter1", role="Counter Staff", committee_member_id=None)
+COMMITTEE = _NS(username="committee1", name="Committee1", role="Committee", committee_member_id=1)   # the member present
 
 
 class BundleAuctionOpenSale(unittest.TestCase):
@@ -200,14 +218,19 @@ class BundleAuctionOpenSale(unittest.TestCase):
     bundle = BundleIssueReturn.bundle
 
     def lot(self, b, n, base=100):
-        au = lots.create_stock_auction(AuctionStockCreate(category_id=1, piece_ids=[b.id], base_price=base, pieces={b.id: n},
-                                                          auction_date=_date.today(), start_time="10:00 AM"),
-                                       self.req, self.db, COUNTER)
-        return rm.approve_auction(au.id, AuctionApproveIn(), self.req, self.db, COMMITTEE)
+        """A lot of n pieces of the bundle at `base` a piece (the line's base price is for all n)."""
+        if not self.db.get(CommitteeMember, 1):
+            self.db.add(CommitteeMember(id=1, code="CM-0001", name="Rao Garu", active=True)); self.db.commit()
+        return lots.create_stock_auction(AuctionStockCreate(category_id=1, items=[{"piece_id": b.id, "base_price": base * n}],
+                                                            pieces={b.id: n}, committee_member_id=1,
+                                                            auction_date=ist_today(), start_time="10:00 AM"),
+                                         self.req, self.db, COUNTER)
 
     def result(self, au, lines):
-        return lots.record_lot_result(au.id, LotResultIn(lines=[{**l, "buyer_mobile": "9000000101"} for l in lines], bids=1),
-                                      self.req, self.db, COUNTER)
+        """Record the result; the member present approves it (stock moves then, 2026-12-10)."""
+        au = lots.record_lot_result(au.id, LotResultIn(lines=[{**l, "buyer_mobile": "9000000101"} for l in lines], bids=1),
+                                    self.req, self.db, COUNTER)
+        return rm.verify_auction(au.id, self.req, self.db, COMMITTEE)
 
     def test_a_lot_takes_some_pieces_of_a_bundle_and_sells_them_whole(self):
         b = self.bundle(8, value=4000)
@@ -240,6 +263,10 @@ class BundleAuctionOpenSale(unittest.TestCase):
             sale = osr.sell(on["id"], osr.SellIn(buyer_name="Ravi", pieces=3), self.req, self.db, COUNTER)
         self.assertEqual((sale["amount"], sale["item_name"]), (450.0, "Pancha × 3"))
         self.assertEqual(self.db.get(StockItem, on["id"]).pieces, 1)               # 1 still on sale
+        # a double-click sends the same sale again: refused, the last piece is not sold too (2026-12-09)
+        with unittest.mock.patch.object(osr, "assert_txn_date_open"):
+            self.assertIn("just sold", self.status(409, lambda: osr.sell(on["id"], osr.SellIn(buyer_name="ravi", pieces=1), self.req, self.db, COUNTER)))
+        self.assertEqual(self.db.get(StockItem, on["id"]).pieces, 1)
         osr.back_to_store(on["id"], self.req, self.db, COMMITTEE)                  # and taken back
         self.db.refresh(b)
         self.assertEqual(b.pieces, 5)                                              # 8 − 3 sold
@@ -257,7 +284,8 @@ class BundleAuctionOpenSale(unittest.TestCase):
     def test_reauction_takes_the_unsold_pieces_from_the_bundle_again(self):
         b = self.bundle(8)
         au = self.result(self.lot(b, 5), [])
-        new = rm.reauction(au.id, AuctionReauctionIn(auction_date=_date.today(), start_time="04:00 PM"), self.req, self.db, COUNTER)
+        new = rm.reauction(au.id, AuctionReauctionIn(auction_date=ist_today(), start_time="04:00 PM", committee_member_id=1),
+                           self.req, self.db, COUNTER)
         self.assertEqual((new.item, new.pieces[0].pieces, float(new.pieces[0].base_price)), ("Cloth / Vastram × 5", 5, 500.0))
         self.db.refresh(b)
         self.assertEqual(b.pieces, 3)

@@ -7,7 +7,7 @@ import {
 import { PageTitle, fmtDate, fmtStamp } from '../../components/admin/ui.jsx'
 import { LoadingBlock, ErrorBlock } from '../../components/common/states.jsx'
 import { TicketShell, TF } from '../../components/admin/BookingTicket.jsx'
-import { PoojaHistoryAPI } from '../../api/client.js'
+import { PoojaHistoryAPI, getErrorMessage } from '../../api/client.js'
 import { PrintMobileToggle, usePrintMobile } from '../../components/admin/PrintMobile.jsx'
 import { T, tr, personName, useLang, stamp, teText, clock12 } from '../../i18n/LanguageContext.jsx'
 
@@ -39,7 +39,7 @@ export default function PoojaHistoryDetails() {
   const [loadErr, setLoadErr] = useState('')
   const load = useCallback(() => {
     setLoadErr('')
-    PoojaHistoryAPI.detail(id).then(setD).catch((ex) => { setD(null); setLoadErr(ex?.detail || tr("Couldn't load this pooja record — check your connection and retry.")) })
+    PoojaHistoryAPI.detail(id).then(setD).catch((ex) => { setD(null); setLoadErr(getErrorMessage(ex, tr("Couldn't load this pooja record — check your connection and retry."))) })
   }, [id])
   useEffect(() => { load() }, [load])
   if (loadErr) return <ErrorBlock message={loadErr} onRetry={load} />
@@ -48,7 +48,8 @@ export default function PoojaHistoryDetails() {
   const dev = d.devotee || {}, plan = d.plan || {}, pr = d.poojari || {}
   const ticketNo = d.ticket_no || d.receipt_no
   const mode = modeLabel(d.payment_method)
-  const isUpi = mode.includes('UPI')
+  // From the raw method: the label is translated (and says "Online"), so the UTR row never showed
+  const isUpi = ['UPI', 'UPI/QR Code', 'Online'].includes(d.payment_method)
   const validRange = validityRange(plan, d.scheduled_date, d.valid_until)
   const completed = d.completion === 'Completed'
   const tone = DONE_TONE[d.completion] || DONE_TONE.Ongoing

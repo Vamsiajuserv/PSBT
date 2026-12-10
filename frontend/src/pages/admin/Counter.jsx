@@ -7,14 +7,14 @@ import {
 import { PageHeader } from '../../components/common/UI.jsx'
 import { TicketShell, TF } from '../../components/admin/BookingTicket.jsx'
 import { Combobox, CountryCodeSelect, getCountryDigits } from '../../components/common/Field.jsx'
-import { PoojasAPI, DevoteesAPI, BookingsAPI, FestivalsAPI, AlmanacAPI } from '../../api/client.js'
+import { PoojasAPI, DevoteesAPI, BookingsAPI, FestivalsAPI, AlmanacAPI, getErrorMessage } from '../../api/client.js'
 import { useAuth } from '../../auth/AuthContext.jsx'
 import { canAccessKey } from '../../auth/access.js'
 import PaymentQr from '../../components/common/PaymentQr.jsx'
 import { toast, confirmDialog } from '../../components/common/Dialog.jsx'
 import usePickList from '../../hooks/usePickList.js'
 import { T, tr, useLang, personName, stamp, teTerm, clock12 } from '../../i18n/LanguageContext.jsx'
-import { sanitizePhone, sanitizeName, validatePhone, sanitizeVehicle } from '../../lib/validation.js'
+import { sanitizePhone, sanitizeName, validatePhone, sanitizeVehicle, validateName } from '../../lib/validation.js'
 import { GOTHRAMS, NAKSHATRAMS, RASHIS } from '../../lib/sankalpam.js'
 import { planValidUntil, planSpan, addDaysISO } from '../../lib/planTerms.js'
 import { festDaysLeftMsg, festTicketNote } from '../../lib/festivalPlan.js'
@@ -165,7 +165,7 @@ export default function Counter() {
         }
         setCatalog(flat)
       })
-      .catch((e) => setCatalogErr(e.detail || tr('Could not load the pooja catalogue.')))
+      .catch((e) => setCatalogErr(getErrorMessage(e, tr('Could not load the pooja catalogue.'))))
   }, [])
 
   // ── Festival Windows ──
@@ -584,9 +584,13 @@ export default function Counter() {
   }
 
   // ── Checkout ──
+  const billingRef = useRef(false)   // one click bills once (FORM-RULES 2026-12-09)
   const checkout = async () => {
+    if (busy || billingRef.current) return
     setError('')
     if (!name.trim()) { setError(tr('Please enter the devotee name.')); return }
+    const nameCheck = validateName(name)
+    if (!nameCheck.valid) { setError(nameCheck.error); return }
     // Validate mobile number - must be exactly 10 digits for Indian numbers
     const mobileTrimmed = mobile.trim()
     if (countryCode === '+91') {
@@ -643,6 +647,7 @@ export default function Counter() {
     if (sameDay.length && !(await confirmDialog({ title: tr('Already booked'), confirmLabel: tr('Book again'),
       message: sameDay.map((w) => tr(w.message)).join('\n') + '\n\n' + tr('Book this pooja again?') }))) return
 
+    billingRef.current = true
     setBusy(true)
     const originalItems = [...selected]
 
@@ -650,7 +655,8 @@ export default function Counter() {
       const items = originalItems.map((item) => ({
         devotee_id: devotee?.id ?? undefined,
         devotee_name: name.trim(),
-        mobile: mobile.trim(),
+        // A foreign number goes with its country code — the server takes digits alone only as an Indian mobile
+        mobile: countryCode === '+91' || !mobile.trim() ? mobile.trim() : `${countryCode}${mobile.trim()}`,
         pooja_id: item.pooja_id,
         plan_id: item.plan_id,
         plan_name: item.plan_name,
@@ -680,18 +686,32 @@ export default function Counter() {
         const f = result.failed?.[0]
         const lineName = originalItems[f?.index]?.pooja_name
         setError(`${tr('Nothing was billed')} — ${lineName ? `${teTerm(lineName)}: ` : ''}${f?.error || tr('Unknown error')}`)
+        billingRef.current = false
         setBusy(false)
         return
       }
 
+      // Which cart lines the server refused, by name: "Pooja: reason; Pooja: reason"
+      const failedLines = (result.failed || []).map((f) => {
+        const lineName = originalItems[f?.index]?.pooja_name
+        return `${lineName ? `${teTerm(lineName)}: ` : ''}${f?.error || tr('Unknown error')}`
+      }).join('; ')
       const successItems = result.success || []
+      // Every line refused: nothing was billed, so no receipt is opened (one used to print for ₹0)
+      if (!successItems.length) {
+        setError(`${tr('Nothing was billed')} — ${failedLines || tr('Unknown error')}`)
+        billingRef.current = false
+        setBusy(false)
+        return
+      }
       const done = successItems.map((s) => {
         const cartItem = originalItems[s.index] || {}
         return {
           ...cartItem,
           pooja_name: cartItem.pooja_name || s.seva_name || 'Seva',
           plan_name: cartItem.plan_name || s.plan_name || 'Daily',
-          amount: cartItem.amount || s.amount || 0,
+          // The receipt shows what the server charged, not the cart's price
+          amount: s.amount ?? cartItem.amount ?? 0,
           booking: { id: s.id, booking_code: s.booking_code, ticket_no: s.ticket_no, receipt_no: s.receipt_no, seva_name: s.seva_name, plan_name: s.plan_name, amount: s.amount, valid_until: s.valid_until, scheduled_date: s.scheduled_date, time_slot: s.time_slot, batch_slot: s.batch_slot, festival_id: s.festival_id, bill_no: s.bill_no },
         }
       })
@@ -723,10 +743,9 @@ export default function Counter() {
       }
 
       if (failedCount) {
-        const firstError = result.failed?.[0]?.error || tr('Unknown error')
         const failedIdx = new Set((result.failed || []).map((f) => f.index))
         setSelected(originalItems.filter((_, i) => failedIdx.has(i)))
-        setError(`${done.length} ${tr('item(s) billed')}; ${failedCount} ${tr('failed')}. ${firstError}`)
+        setError(`${done.length} ${tr('item(s) billed')}; ${failedCount} ${tr('failed')}. ${failedLines || tr('Unknown error')}`)
       } else {
         setSelected([])
         clearDevotee()
@@ -734,9 +753,10 @@ export default function Counter() {
         setUtr('')
       }
     } catch (err) {
-      setError(err.detail || err.message || tr('Billing failed.'))
+      setError(getErrorMessage(err, tr('Billing failed.')))
     }
 
+    billingRef.current = false
     setBusy(false)
   }
 
@@ -801,7 +821,7 @@ export default function Counter() {
                 </div>
                 <div>
                   <label className="text-xs font-medium text-gray-600 mb-1 block"><T>Name</T> *</label>
-                  <input value={name} onChange={(e) => handleNameChange(e.target.value)} placeholder={tr("Devotee Name")} className="input !text-sm !py-2" />
+                  <input maxLength={120} value={name} onChange={(e) => handleNameChange(e.target.value)} placeholder={tr("Devotee Name")} className="input !text-sm !py-2" />
                 </div>
               </div>
 
@@ -1172,6 +1192,9 @@ export default function Counter() {
           {/* Fixed Footer - Compact Total & Checkout */}
           <div className="flex-shrink-0 px-4 py-3 border-t border-gray-200 bg-gradient-to-r from-gray-50 to-white rounded-b-xl">
             {error && <div className="mb-2 bg-red-50 border border-red-200 rounded px-3 py-2 text-xs text-red-700 font-medium text-center">{error}</div>}
+            {/* a greyed-out Bill says why (FORM-RULES 2026-12-09) */}
+            {!error && !busy && !selected.length && <div className="mb-1 text-[0.6875rem] text-gray-400 text-right"><T>Select at least one pooja.</T></div>}
+            {!error && !busy && selected.length > 0 && dupChecking && <div className="mb-1 text-[0.6875rem] text-gray-400 text-right"><T>Checking existing plans, please wait.</T></div>}
             <div className="flex items-center gap-3">
               <div className="flex-1">
                 <div className="text-xs text-gray-500"><T>Total</T></div>

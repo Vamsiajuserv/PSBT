@@ -19,12 +19,12 @@ def _require_field(body: dict, field: str, max_len: int = 200) -> str:
     """Validate and return a required string field."""
     val = body.get(field)
     if val is None:
-        raise HTTPException(400, f"'{field}' is required")
+        raise HTTPException(422, "Name is required" if field == "name" else f"'{field}' is required")
     val = str(val).strip()
     if not val:
-        raise HTTPException(400, f"'{field}' cannot be empty")
+        raise HTTPException(422, "Name is required" if field == "name" else f"'{field}' cannot be empty")
     if len(val) > max_len:
-        raise HTTPException(400, f"'{field}' cannot exceed {max_len} characters")
+        raise HTTPException(422, f"'{field}' cannot exceed {max_len} characters")
     return val
 
 
@@ -35,8 +35,43 @@ def _optional_field(body: dict, field: str, max_len: int = 500) -> str | None:
         return None
     val = str(val).strip()
     if len(val) > max_len:
-        raise HTTPException(400, f"'{field}' cannot exceed {max_len} characters")
+        raise HTTPException(422, f"'{field}' cannot exceed {max_len} characters")
     return val if val else None
+
+
+def _active(body: dict) -> bool:
+    v = body.get("active", True)
+    if isinstance(v, str):
+        return v.strip().lower() not in ("false", "0", "no", "inactive", "")
+    return bool(v)
+
+
+def _price(body: dict, field: str = "base_price") -> Decimal:
+    """A money amount from a create/update body: blank = 0; text, negative or
+    absurd values are refused (422) instead of failing in the database (500)."""
+    v = body.get(field)
+    if v in (None, ""):
+        return Decimal("0")
+    try:
+        amt = Decimal(str(v).replace(",", "").strip())
+    except Exception:
+        raise HTTPException(422, "Base price must be a valid amount.")
+    if not amt.is_finite():
+        raise HTTPException(422, "Base price must be a valid amount.")
+    if amt < 0:
+        raise HTTPException(422, "Base price cannot be negative.")
+    if amt >= Decimal("10000000000"):   # Numeric(12, 2) limit
+        raise HTTPException(422, "Base price is too large.")
+    return amt
+
+
+def _unique_name(db, model, name: str, exclude_id: int | None = None):
+    """Two catalogue items with the same name (any letter case) can't be told apart."""
+    q = db.query(model).filter(func.lower(func.trim(model.name)) == name.strip().lower())
+    if exclude_id:
+        q = q.filter(model.id != exclude_id)
+    if q.first():
+        raise HTTPException(409, f"An item named '{name}' already exists.")
 
 
 def _base_stats(db, model):
@@ -81,10 +116,11 @@ def ai_list(q: str = "", status: str = "", db: Session = Depends(get_db), user=D
 
 @auction_items_router.post("")
 def ai_create(body: dict, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
-    name = _require_field(body, "name")
-    x = AuctionItem(code=_next_code(db, AuctionItem, "AITM-"), name=name, category=_optional_field(body, "category"),
-                    base_price=Decimal(str(body.get("base_price") or 0)), unit=_optional_field(body, "unit", 50),
-                    description=_optional_field(body, "description"), active=body.get("active", True))
+    name = _require_field(body, "name", 160)
+    _unique_name(db, AuctionItem, name)
+    x = AuctionItem(code=_next_code(db, AuctionItem, "AITM-"), name=name, category=_optional_field(body, "category", 60),
+                    base_price=_price(body), unit=_optional_field(body, "unit", 20),
+                    description=_optional_field(body, "description"), active=_active(body))
     db.add(x); db.commit(); db.refresh(x)
     log_action(db, username=user.username, action="CREATE", entity="AuctionItem", detail=x.name, ip=client_ip(request))
     return _ai(x)
@@ -95,11 +131,22 @@ def ai_update(iid: int, body: dict, request: Request, db: Session = Depends(get_
     x = db.get(AuctionItem, iid)
     if not x:
         raise HTTPException(404, "Item not found")
-    for k in ("name", "category", "unit", "description", "active"):
-        if k in body:
-            setattr(x, k, body[k])
+    # Same checks as create — a raw setattr let an empty name or "abc" price through (500).
+    if "name" in body:
+        name = _require_field(body, "name", 160)
+        if name.lower() != (x.name or "").strip().lower():   # existing duplicates stay editable
+            _unique_name(db, AuctionItem, name, exclude_id=x.id)
+        x.name = name
+    if "category" in body:
+        x.category = _optional_field(body, "category", 60)
+    if "unit" in body:
+        x.unit = _optional_field(body, "unit", 20)
+    if "description" in body:
+        x.description = _optional_field(body, "description")
+    if "active" in body:
+        x.active = _active(body)
     if "base_price" in body:
-        x.base_price = Decimal(str(body["base_price"] or 0))
+        x.base_price = _price(body)
     db.commit(); db.refresh(x)
     log_action(db, username=user.username, action="UPDATE", entity="AuctionItem", detail=x.name, ip=client_ip(request))
     return _ai(x)
@@ -143,9 +190,10 @@ def hi_list(q: str = "", status: str = "", db: Session = Depends(get_db), user=D
 
 @hundi_items_router.post("")
 def hi_create(body: dict, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
-    name = _require_field(body, "name")
-    x = HundiItem(code=_next_code(db, HundiItem, "HITM-"), name=name, item_type=_optional_field(body, "item_type", 100),
-                  unit=_optional_field(body, "unit", 50), description=_optional_field(body, "description"), active=body.get("active", True))
+    name = _require_field(body, "name", 160)
+    _unique_name(db, HundiItem, name)
+    x = HundiItem(code=_next_code(db, HundiItem, "HITM-"), name=name, item_type=_optional_field(body, "item_type", 40),
+                  unit=_optional_field(body, "unit", 20), description=_optional_field(body, "description"), active=_active(body))
     db.add(x); db.commit(); db.refresh(x)
     log_action(db, username=user.username, action="CREATE", entity="HundiItem", detail=x.name, ip=client_ip(request))
     return _hi(x)
@@ -156,9 +204,19 @@ def hi_update(iid: int, body: dict, request: Request, db: Session = Depends(get_
     x = db.get(HundiItem, iid)
     if not x:
         raise HTTPException(404, "Item not found")
-    for k in ("name", "item_type", "unit", "description", "active"):
-        if k in body:
-            setattr(x, k, body[k])
+    if "name" in body:
+        name = _require_field(body, "name", 160)
+        if name.lower() != (x.name or "").strip().lower():
+            _unique_name(db, HundiItem, name, exclude_id=x.id)
+        x.name = name
+    if "item_type" in body:
+        x.item_type = _optional_field(body, "item_type", 40)
+    if "unit" in body:
+        x.unit = _optional_field(body, "unit", 20)
+    if "description" in body:
+        x.description = _optional_field(body, "description")
+    if "active" in body:
+        x.active = _active(body)
     db.commit(); db.refresh(x)
     log_action(db, username=user.username, action="UPDATE", entity="HundiItem", detail=x.name, ip=client_ip(request))
     return _hi(x)
@@ -201,12 +259,23 @@ def cm_list(q: str = "", status: str = "", db: Session = Depends(get_db), user=D
     return {"items": [_cm(x) for x in query.order_by(CommitteeMember.id.desc()).all()]}
 
 
+def _cm_name(body: dict) -> str:
+    """A member's name: required, letters only (the screen's rule, FORM-RULES 2026-12-09)."""
+    name = _require_field(body, "name", 120)
+    if any(ch.isdigit() for ch in name):
+        raise HTTPException(422, "Name cannot contain numbers")
+    if len(name) < 2:
+        raise HTTPException(422, "Name must be at least 2 characters")
+    return name
+
+
 @committee_router.post("")
 def cm_create(body: dict, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
-    name = _require_field(body, "name")
+    name = _cm_name(body)
     x = CommitteeMember(code=_next_code(db, CommitteeMember, "CM-"), name=name,
-                        designation=_optional_field(body, "designation", 100), phone=clean_mobile(_optional_field(body, "phone", 20)),
-                        email=clean_email(_optional_field(body, "email", 100)), active=body.get("active", True))
+                        name_te=_optional_field(body, "name_te", 160),   # the form's Telugu name was dropped (2026-12-09)
+                        designation=_optional_field(body, "designation", 60), phone=clean_mobile(_optional_field(body, "phone", 20)),
+                        email=clean_email(_optional_field(body, "email", 100)), active=_active(body))
     db.add(x); db.commit(); db.refresh(x)
     log_action(db, username=user.username, action="CREATE", entity="CommitteeMember", detail=x.name, ip=client_ip(request))
     return _cm(x)
@@ -217,13 +286,18 @@ def cm_update(iid: int, body: dict, request: Request, db: Session = Depends(get_
     x = db.get(CommitteeMember, iid)
     if not x:
         raise HTTPException(404, "Member not found")
+    if "name" in body:
+        x.name = _cm_name(body)
+    if "name_te" in body:
+        x.name_te = _optional_field(body, "name_te", 160)
+    if "designation" in body:
+        x.designation = _optional_field(body, "designation", 60)
     if "phone" in body:
-        body["phone"] = clean_mobile(body["phone"])
+        x.phone = clean_mobile(_optional_field(body, "phone", 20))
     if "email" in body:
-        body["email"] = clean_email(body["email"])
-    for k in ("name", "designation", "phone", "email", "active"):
-        if k in body:
-            setattr(x, k, body[k])
+        x.email = clean_email(_optional_field(body, "email", 100))
+    if "active" in body:
+        x.active = _active(body)
     db.commit(); db.refresh(x)
     log_action(db, username=user.username, action="UPDATE", entity="CommitteeMember", detail=x.name, ip=client_ip(request))
     return _cm(x)
@@ -256,13 +330,13 @@ def _wm_rate(body: dict):
     try:
         rate = Decimal(str(v))
     except Exception:
-        raise HTTPException(400, "Invalid default rate")
+        raise HTTPException(422, "Invalid default rate")
     if not rate.is_finite():
-        raise HTTPException(400, "Invalid default rate")
+        raise HTTPException(422, "Invalid default rate")
     if rate < 0:
-        raise HTTPException(400, "Default rate cannot be negative")
+        raise HTTPException(422, "Default rate cannot be negative")
     if rate >= Decimal("10000000000"):   # Numeric(12, 2) limit
-        raise HTTPException(400, "Default rate is too large")
+        raise HTTPException(422, "Default rate is too large")
     return rate
 
 
@@ -391,6 +465,23 @@ def _almanac_code(body: dict):
     return code
 
 
+def _fe_date(v):
+    """A festival date from the body ('' / None = no date)."""
+    if v in (None, ""):
+        return None
+    if isinstance(v, date):
+        return v
+    try:
+        return date.fromisoformat(str(v).strip()[:10])
+    except ValueError:
+        raise HTTPException(422, "Invalid date format. Use YYYY-MM-DD")
+
+
+def _fe_check_dates(start, end):
+    if start and end and end < start:
+        raise HTTPException(422, "Start date cannot be after end date.")
+
+
 def _fe(db, x: Festival):
     # Linked festivals carry their almanac day; almanac_ok is False when the
     # entry's dates do not contain it (e.g. dates copied from last year).
@@ -432,16 +523,22 @@ def fe_list(q: str = "", status: str = "", db: Session = Depends(get_db), user=D
 @festivals_router.post("")
 def fe_create(body: dict, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
     # Validate required name field
-    name = (body.get("name") or "").strip()
+    name = str(body.get("name") or "").strip()
     if not name:
-        raise HTTPException(400, "Festival name is required")
+        raise HTTPException(422, "Festival name is required")
+    if len(name) > 160:
+        raise HTTPException(422, "'name' cannot exceed 160 characters")
+    start_date, end_date = _fe_date(body.get("start_date")), _fe_date(body.get("end_date"))
+    if not start_date:
+        raise HTTPException(422, "Select the start date.")   # required on the form too (FORM-RULES 2026-12-09)
+    _fe_check_dates(start_date, end_date)
     # Safely convert pooja_ids to integers
     try:
         ids = ",".join(str(int(i)) for i in body.get("pooja_ids", []))
     except (ValueError, TypeError):
         raise HTTPException(400, "Invalid pooja_ids - must be integers")
     x = Festival(code=_next_code(db, Festival, "FEST-"), name=name, almanac_code=_almanac_code(body),
-                 start_date=body.get("start_date") or None, end_date=body.get("end_date") or None,
+                 start_date=start_date, end_date=end_date,
                  pooja_ids=ids, status=body.get("status", "Active"), description=body.get("description"),
                  plan_fees=(json.dumps(body["plan_fees"]) if body.get("plan_fees") else None))
     db.add(x); db.commit(); db.refresh(x)
@@ -454,13 +551,20 @@ def fe_update(iid: int, body: dict, request: Request, db: Session = Depends(get_
     x = db.get(Festival, iid)
     if not x:
         raise HTTPException(404, "Festival not found")
-    for k in ("name", "status", "description"):
+    if "name" in body:
+        name = str(body.get("name") or "").strip()
+        if not name:
+            raise HTTPException(422, "Festival name is required")
+        if len(name) > 160:
+            raise HTTPException(422, "'name' cannot exceed 160 characters")
+        x.name = name
+    for k in ("status", "description"):
         if k in body:
             setattr(x, k, body[k])
-    if "start_date" in body:
-        x.start_date = body["start_date"] or None
-    if "end_date" in body:
-        x.end_date = body["end_date"] or None
+    start_date = _fe_date(body["start_date"]) if "start_date" in body else x.start_date
+    end_date = _fe_date(body["end_date"]) if "end_date" in body else x.end_date
+    _fe_check_dates(start_date, end_date)
+    x.start_date, x.end_date = start_date, end_date
     if "pooja_ids" in body:
         try:
             x.pooja_ids = ",".join(str(int(i)) for i in body["pooja_ids"])

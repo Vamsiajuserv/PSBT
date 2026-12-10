@@ -10,7 +10,7 @@ import { useFilterableSortableTable, SortFilterPanel, SortableFilterableTh, filt
 import { PageTitle, StatTile, KpiGrid, Pager, inr, num, fmtDate, FilterPanel } from '../../components/admin/ui.jsx'
 import { Receipt, amountInWords } from '../../components/common/Receipt.jsx'
 import { te } from '../../lib/telugu.js'
-import { WasteAPI, VendorsAPI, CommitteeAPI, DevoteesAPI, WasteMaterialsAPI } from '../../api/client.js'
+import { WasteAPI, VendorsAPI, CommitteeAPI, DevoteesAPI, WasteMaterialsAPI, getErrorMessage } from '../../api/client.js'
 import { useAuth } from '../../auth/AuthContext.jsx'
 import { TableStates } from '../../components/common/states.jsx'
 import ExportButtons from '../../components/common/ExportButtons.jsx'
@@ -74,6 +74,9 @@ export default function WasteSales() {
   const [rejectModal, setRejectModal] = useState(null)
   const [rejectReason, setRejectReason] = useState('')
   const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)          // one click saves once (FORM-RULES 2026-12-09)
+  const [formErr, setFormErr] = useState('') // the drawer's problem, one line above its buttons
+  const [deciding, setDeciding] = useState(false)   // Verify / Reject: one click decides once
 
   // State for all filtered records (for export when date filter applied)
   const [allFilteredData, setAllFilteredData] = useState([])
@@ -117,26 +120,28 @@ export default function WasteSales() {
 
   // Verify sale handler
   const handleVerify = async () => {
-    if (!verifyModal) return
+    if (!verifyModal || deciding) return
+    setDeciding(true)
     try {
       await WasteAPI.verify(verifyModal.id, {})
       setVerifyModal(null)
       load()
     } catch (ex) {
-      alert(ex?.detail || tr('Verification failed'))
-    }
+      alert(getErrorMessage(ex, tr('Verification failed')))
+    } finally { setDeciding(false) }
   }
 
   // Reject sale handler
   const handleReject = async () => {
-    if (!rejectModal || !rejectReason.trim()) return
+    if (!rejectModal || !rejectReason.trim() || deciding) return
+    setDeciding(true)
     try {
       await WasteAPI.reject(rejectModal.id, { reason: rejectReason.trim() })
       setRejectModal(null); setRejectReason('')
       load()
     } catch (ex) {
-      alert(ex?.detail || tr('Rejection failed'))
-    }
+      alert(getErrorMessage(ex, tr('Rejection failed')))
+    } finally { setDeciding(false) }
   }
 
   // Check if user can verify a sale (not creator)
@@ -232,7 +237,7 @@ export default function WasteSales() {
       ])
       setRows(d.items); setTotal(d.total); if (s) setStats(s)
     } catch (ex) {
-      setLoadErr(ex?.detail || tr("Couldn't load sales — check your connection and retry."))
+      setLoadErr(getErrorMessage(ex, tr("Couldn't load sales — check your connection and retry.")))
       setRows([])
     } finally {
       setLoading(false)
@@ -309,7 +314,7 @@ export default function WasteSales() {
     if (!mm) return {}
     return { unit: mm.unit || 'Kilogram (kg)', ...(mm.default_rate ? { rate: String(mm.default_rate) } : {}) }
   }
-  const openNewSale = () => setDrawer(emptyForm(activeMaterials[0]))
+  const openNewSale = () => { setFormErr(''); setDrawer(emptyForm(activeMaterials[0])) }
   const onVendor = (id) => {
     if (!id) { setM({ vendor_id: '', vendor_name: '', devotee_id: null }); return }
     const v = vendors.find((x) => String(x.id) === String(id))
@@ -321,8 +326,9 @@ export default function WasteSales() {
 
   async function save(e) {
     e.preventDefault()
-    if (saving) return
+    if (saving || savingRef.current) return
     const m = drawer
+    setFormErr('')
 
     // Validate fields only for walk-in buyers (not vendor or devotee selected)
     if (!m.vendor_id && !m.devotee_id) {
@@ -339,11 +345,19 @@ export default function WasteSales() {
       }
     }
     setFieldErrors({})
-    // One UTR rule on every bill (2026-11-15)
-    if (m.mode === 'UPI/QR Code' && !/^[A-Za-z0-9]{6,40}$/.test((m.txn_ref || '').trim())) {
-      toast(tr('The UTR must be 6–40 letters and digits.'), 'error'); return
-    }
+    // Every field is checked before sending; the message shows above the buttons (FORM-RULES 2026-12-09)
+    const nowLocal = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+    const err = !(m.buyer_name || m.vendor_name || '').trim() ? tr("Enter the buyer's name.")
+      : !(m.material || '').trim() ? tr('Material type is required')
+      : !(Number(m.quantity) > 0) ? tr('Quantity must be greater than zero.')
+      : !(Number(m.rate) > 0) ? tr('Rate must be greater than zero.')
+      // One UTR rule on every bill (2026-11-15)
+      : m.mode === 'UPI/QR Code' && !/^[A-Za-z0-9]{6,40}$/.test((m.txn_ref || '').trim()) ? tr('The UTR must be 6–40 letters and digits.')
+      : isAdmin && m.paid_at && String(m.paid_at).slice(0, 10) > nowLocal.slice(0, 10) ? tr('The date cannot be in the future.')
+      : ''
+    if (err) { setFormErr(err); return }
 
+    savingRef.current = true
     setSaving(true)
     try {
       const created = await WasteAPI.createSale({
@@ -360,8 +374,8 @@ export default function WasteSales() {
       setDrawer(null); setDevQ(''); load()
       toast(tr('Sale saved ({code}). Print the bill after the Committee verifies it.').replace('{code}', created?.code || ''), 'success')
     } catch (ex) {
-      // Error is already handled by API client with toast
-    } finally { setSaving(false) }
+      setFormErr(getErrorMessage(ex, tr('Could not save the sale. Please try again.')))
+    } finally { savingRef.current = false; setSaving(false) }
   }
 
   const ALL_EXPORT_COLS = [{ key: 'code', label: tr('Sale ID') }, { key: 'vendor_name', label: tr('Buyer / Vendor') }, { key: 'material', label: tr('Material') },
@@ -373,7 +387,10 @@ export default function WasteSales() {
   const dataForExport = (start || end) ? allFilteredData : displayRows
   const labelled = dataForExport.map(r => ({ ...r, mode: r.mode === 'UPI/QR Code' ? 'Online' : r.mode }))
   const exportRows = canSeeAmounts ? labelled : labelled.map(r => ({ ...r, rate: null, amount: null }))
-  const exportTotal = canSeeAmounts ? { code: 'Total', amount: dataForExport.reduce((s, r) => s + Number(r.amount || 0), 0) } : null
+  const exportTotal = canSeeAmounts ? { code: 'Total', amount: dataForExport
+    // voided and rejected sales stay listed but are not money received — keep them out of the total
+    .filter((r) => r.status !== 'Void' && r.verification_status !== 'Rejected')
+    .reduce((s, r) => s + Number(r.amount || 0), 0) } : null
   return (
     <div>
       <PageTitle title={tr("Other Sales")} subtitle={tr("Record other material sales, accept payments and generate receipt.")}
@@ -548,7 +565,7 @@ export default function WasteSales() {
                     <div className="space-y-4">
                       <div>
                         <label className="label"><T>Buyer Name *</T></label>
-                        <input required className={`input ${fieldErrors.buyer_name ? 'border-red-400' : ''}`} placeholder={tr("Buyer Name")} value={drawer.buyer_name} onChange={(e) => { setFieldErrors((p) => ({ ...p, buyer_name: null })); setM({ buyer_name: sanitizeName(e.target.value) }) }} />
+                        <input required maxLength={120} className={`input ${fieldErrors.buyer_name ? 'border-red-400' : ''}`} placeholder={tr("Buyer Name")} value={drawer.buyer_name} onChange={(e) => { setFieldErrors((p) => ({ ...p, buyer_name: null })); setM({ buyer_name: sanitizeName(e.target.value) }) }} />
                         {fieldErrors.buyer_name && <div className="text-[0.7rem] text-red-500 mt-0.5">{fieldErrors.buyer_name}</div>}
                       </div>
                       <div>
@@ -654,11 +671,15 @@ export default function WasteSales() {
                 </div>
               </div>
             </div>
-            <div className="px-6 py-4 border-t border-gray-100 flex gap-3 sticky bottom-0 bg-white">
+            {/* Reset · main (FORM-RULES 2026-12-09); no Cancel — the X / a click outside closes the drawer.
+                No bill here: it is printed only after the Committee verifies the sale (client, 2026-11-27) */}
+            <div className="px-6 py-4 border-t border-gray-100 sticky bottom-0 bg-white">
+              {formErr && <div className="text-[0.75rem] text-red-600 mb-2">{formErr}</div>}
+              <div className="flex gap-3">
               {/* Reset (client, 2026-11-20): back to a freshly opened sale form */}
               <ResetButton onReset={() => { openNewSale(); setDevQ(''); setDevResults([]); setFieldErrors({}) }} disabled={saving} className="justify-center shrink-0" />
-              <button type="button" onClick={() => setDrawer(null)} className="btn-outline flex-1 justify-center"><T>Cancel</T></button>
-              <button disabled={saving} className="btn-maroon flex-1 justify-center disabled:opacity-60">{saving ? tr('Saving…') : <>{tr('Save & Send for Verification')} <Check size={15} /></>}</button>
+              <button type="submit" disabled={saving} className="btn-maroon flex-1 justify-center disabled:opacity-60">{saving ? tr('Saving…') : <>{tr('Save & Send for Verification')} <Check size={15} /></>}</button>
+              </div>
             </div>
           </form>
         </div>
@@ -718,8 +739,8 @@ export default function WasteSales() {
               <p className="text-[0.8125rem] text-gray-600 mt-4"><T>By verifying, you confirm that this sale transaction is accurate and complete.</T></p>
             </div>
             <div className="px-6 py-4 border-t border-gray-100 flex gap-3">
-              <button onClick={() => setVerifyModal(null)} className="btn-outline flex-1 justify-center"><T>Cancel</T></button>
-              <button onClick={handleVerify} className="btn-maroon flex-1 justify-center !bg-emerald-600 hover:!bg-emerald-700"><CheckCircle size={15} /> <T>Verify Sale</T></button>
+              <button onClick={() => setVerifyModal(null)} disabled={deciding} className="btn-outline flex-1 justify-center disabled:opacity-50"><T>Cancel</T></button>
+              <button onClick={handleVerify} disabled={deciding} className="btn-maroon flex-1 justify-center !bg-emerald-600 hover:!bg-emerald-700 disabled:opacity-60">{deciding ? tr('Saving…') : <><CheckCircle size={15} /> <T>Verify Sale</T></>}</button>
             </div>
           </div>
         </div>
@@ -743,11 +764,13 @@ export default function WasteSales() {
                 <div className="flex justify-between"><span className="text-gray-500"><T>Amount</T>:</span><span className="font-semibold text-gray-800">₹{money2(rejectModal.amount)}</span></div>
               </div>
               <label className="label"><T>Rejection Reason *</T></label>
-              <textarea className="input min-h-[80px]" placeholder={tr("Enter reason for rejection…")} value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} />
+              <textarea className="input min-h-[80px]" maxLength={500} placeholder={tr("Enter reason for rejection…")} value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} />
             </div>
+            {/* a greyed-out main button says why (FORM-RULES 2026-12-09) */}
+            {!rejectReason.trim() && <div className="px-6 text-[0.6875rem] text-gray-400 text-right"><T>Enter the reason to reject.</T></div>}
             <div className="px-6 py-4 border-t border-gray-100 flex gap-3">
-              <button onClick={() => { setRejectModal(null); setRejectReason('') }} className="btn-outline flex-1 justify-center"><T>Cancel</T></button>
-              <button onClick={handleReject} disabled={!rejectReason.trim()} className="btn-maroon flex-1 justify-center !bg-red-600 hover:!bg-red-700 disabled:opacity-50"><XCircle size={15} /> <T>Reject Sale</T></button>
+              <button onClick={() => { setRejectModal(null); setRejectReason('') }} disabled={deciding} className="btn-outline flex-1 justify-center disabled:opacity-50"><T>Cancel</T></button>
+              <button onClick={handleReject} disabled={!rejectReason.trim() || deciding} className="btn-maroon flex-1 justify-center !bg-red-600 hover:!bg-red-700 disabled:opacity-50">{deciding ? tr('Saving…') : <><XCircle size={15} /> <T>Reject Sale</T></>}</button>
             </div>
           </div>
         </div>

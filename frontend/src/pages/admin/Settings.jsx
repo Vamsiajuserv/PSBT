@@ -8,6 +8,7 @@ import { LoadingBlock, ErrorBlock } from '../../components/common/states.jsx'
 import { SettingsAPI, getErrorMessage } from '../../api/client.js'
 import { useAuth } from '../../auth/AuthContext.jsx'
 import { Select } from '../../components/common/Field.jsx'
+import ResetButton from '../../components/common/ResetButton.jsx'
 import { T, tr, trLocal, stamp, personName, useLang, teText } from '../../i18n/LanguageContext.jsx'
 
 const CATS = [
@@ -94,7 +95,7 @@ const CATS = [
     key: 'security', title: tr('Security Settings'), desc: tr('Manage login policy and security preferences.'),
     icon: Shield, color: '#2563eb', bg: 'bg-blue-50',
     subs: [{ key: 'login', label: tr('Login Policy'), subtitle: tr('Lock an account after too many failed sign-in attempts.'),
-      fields: [{ k: 'max_login_attempts', label: tr('Max Login Attempts') }] }],
+      fields: [{ k: 'max_login_attempts', label: tr('Max Login Attempts'), type: 'number', placeholder: '5' }] }],
   },
 ]
 
@@ -169,6 +170,8 @@ export default function Settings() {
   const [saved, setSaved] = useState(false)
   const [loadErr, setLoadErr] = useState('')
   const [saveErr, setSaveErr] = useState('')
+  const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)   // one click saves once (FORM-RULES 2026-12-09)
   const [fieldErrs, setFieldErrs] = useState({})   // each wrong Temple Information field, all at once (2026-11-26)
   // What the server last returned — Save sends only the fields changed since,
   // never the records other modules keep in the same settings table.
@@ -188,11 +191,18 @@ export default function Settings() {
   const set = (k, v) => setData((d) => ({ ...d, [k]: v }))
 
   async function save() {
+    if (savingRef.current) return
     setSaveErr('')
     const changed = Object.fromEntries(Object.entries(data).filter(([k, v]) => v !== loaded.current[k]))
     // Temple Information formats (client, 2026-11-26) — the server checks the same; blank is allowed.
     // Every wrong field is marked together, each with its own message.
     const errs = {}
+    // a required field (*) left blank (FORM-RULES 2026-12-09)
+    for (const f of CATS.flatMap((c) => c.subs).flatMap((x) => x.fields || [])) {
+      if (f.req && f.k in changed && !String(changed[f.k] ?? '').trim()) {
+        errs[f.k] = f.k === 'temple_name' ? tr('Enter the temple name.') : f.k === 'short_name' ? tr("Enter the temple's short name.") : tr('This field is required.')
+      }
+    }
     for (const [k, re, msg] of TEMPLE_FORMATS) {
       const v = String(changed[k] ?? '').trim()
       if (k in changed && v && (!re.test(k === 'ifsc' || k === 'gst_number' ? v.toUpperCase() : v) || (k === 'phone' && v.replace(/\D/g, '').length < 10))) {
@@ -206,12 +216,13 @@ export default function Settings() {
       const labelOf = (k) => CATS.flatMap((c) => c.subs).flatMap((x) => x.fields || []).find((f) => f.k === k)?.label || k
       setSaveErr(`${tr('Please fix the errors above.')} (${wrong.map((k) => tr(labelOf(k))).join(', ')})`); return
     }
+    savingRef.current = true; setSaving(true)
     try {
       const res = await SettingsAPI.update(changed)
       receive(res); setSaved(true); setTimeout(() => setSaved(false), 2500)
     } catch (ex) {
       setSaveErr(getErrorMessage(ex, tr('Could not save settings — check your connection and try again.')))
-    }
+    } finally { savingRef.current = false; setSaving(false) }
   }
 
   function selectCat(c) { setCat(c.key); setSub(c.subs[0].key) }
@@ -259,7 +270,12 @@ export default function Settings() {
                 <h3 className="font-serif text-lg font-bold text-maroon-800">{tr(section.label)}</h3>
                 <p className="text-[0.8125rem] text-gray-500 mt-0.5">{tr(section.subtitle)}</p>
               </div>
-              {isAdmin && <button onClick={save} className="btn-maroon !py-2.5"><Save size={15} />{' '}<T>Save Changes</T></button>}
+              {/* Reset · Save Changes (FORM-RULES 2026-12-09): Reset puts back the saved values */}
+              {isAdmin && <div className="flex items-center gap-2">
+                <ResetButton disabled={saving} dirty={Object.keys(data).some((k) => data[k] !== loaded.current[k])}
+                  onReset={() => { setData(loaded.current); setFieldErrs({}); setSaveErr('') }} className="!py-2.5" />
+                <button onClick={save} disabled={saving} className="btn-maroon !py-2.5 disabled:opacity-60"><Save size={15} />{' '}{saving ? tr('Saving…') : tr('Save Changes')}</button>
+              </div>}
             </div>
 
             <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-5">
@@ -282,7 +298,7 @@ export default function Settings() {
                   ) : f.type === 'select' ? (
                     <Select className="input" value={data[f.k] || ''} onChange={(e) => set(f.k, e.target.value)}>{f.options.map((o) => <option key={o} value={o}>{tr(o)}</option>)}</Select>
                   ) : (
-                    <input className={`input ${f.telugu ? 'font-telugu' : ''} ${fieldErrs[f.k] ? 'border-red-400 ring-1 ring-red-300' : ''}`} value={data[f.k] || ''}
+                    <input maxLength={f.max || 250} className={`input ${f.telugu ? 'font-telugu' : ''} ${fieldErrs[f.k] ? 'border-red-400 ring-1 ring-red-300' : ''}`} value={data[f.k] || ''}
                       onChange={(e) => { set(f.k, e.target.value); if (fieldErrs[f.k]) setFieldErrs(({ [f.k]: _, ...rest }) => rest) }} />
                   )}
                   {fieldErrs[f.k] && <div className="text-[0.71875rem] text-red-600 mt-1">{fieldErrs[f.k]}</div>}

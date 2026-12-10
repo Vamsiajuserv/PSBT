@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { Moon, Sparkles, AlertTriangle, ShieldCheck, RefreshCw, CalendarClock, Check, Loader2 } from 'lucide-react'
 import { PageTitle, StatTile, KpiGrid, Pill, Section, fmtDate } from '../../components/admin/ui.jsx'
-import { AlmanacAPI } from '../../api/client.js'
+import { AlmanacAPI, getErrorMessage } from '../../api/client.js'
 import { Select, Toggle } from '../../components/common/Field.jsx'
 import { toast, confirmDialog, promptDialog } from '../../components/common/Dialog.jsx'
 import { T, tr, useLang, staffName } from '../../i18n/LanguageContext.jsx'
@@ -38,7 +38,7 @@ export default function AlmanacReview() {
     setLoading(true)
     return Promise.all([AlmanacAPI.events({ year }), AlmanacAPI.rules()])
       .then(([e, r]) => { setRows(e.items || []); setRules(r.items || []) })
-      .catch((ex) => toast(ex?.detail || tr('Could not load the almanac.'), 'error'))
+      .catch((ex) => toast(getErrorMessage(ex, tr('Could not load the almanac.')), 'error'))
       .finally(() => setLoading(false))
   }
   useEffect(() => { load() }, [year])   // eslint-disable-line react-hooks/exhaustive-deps
@@ -58,7 +58,7 @@ export default function AlmanacReview() {
   async function confirm(r) {
     setBusyId(r.id)
     try { replace(await AlmanacAPI.publish(r.id)); toast(tr('Confirmed.')) }
-    catch (ex) { toast(ex?.detail || tr('Could not confirm.'), 'error') }
+    catch (ex) { toast(getErrorMessage(ex, tr('Could not confirm.')), 'error') }
     finally { setBusyId(null) }
   }
 
@@ -76,7 +76,7 @@ export default function AlmanacReview() {
     if ((res.reason || '').trim().length < 5) { toast(tr('Give a reason of at least 5 characters.'), 'error'); return }
     setBusyId(r.id)
     try { replace(await AlmanacAPI.move(r.id, res.event_date, res.reason)); toast(tr('Date saved.')) }
-    catch (ex) { toast(ex?.detail || tr('Could not change the date.'), 'error') }
+    catch (ex) { toast(getErrorMessage(ex, tr('Could not change the date.')), 'error') }
     finally { setBusyId(null) }
   }
 
@@ -89,7 +89,7 @@ export default function AlmanacReview() {
     if (!ok) return
     setRecalc(true)
     try { await AlmanacAPI.generate(year); await load(); toast(tr('Recalculated.')) }
-    catch (ex) { toast(ex?.detail || tr('Could not recalculate.'), 'error') }
+    catch (ex) { toast(getErrorMessage(ex, tr('Could not recalculate.')), 'error') }
     finally { setRecalc(false) }
   }
 
@@ -98,7 +98,7 @@ export default function AlmanacReview() {
     try { await AlmanacAPI.toggleRule(rule.code, active); await load() }
     catch (ex) {
       setRules((list) => list.map((x) => (x.code === rule.code ? { ...x, active: !active } : x)))
-      toast(ex?.detail || tr('Could not update the festival list.'), 'error')
+      toast(getErrorMessage(ex, tr('Could not update the festival list.')), 'error')
     }
   }
 

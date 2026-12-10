@@ -108,7 +108,7 @@ export default function PoojariQueue() {
     const params = isQueueMode ? { day: startDate } : { start: startDate, end: endDate, mine: onlyMine || undefined }
     return PoojarisAPI.queue(params)
       .then((r) => { setData(r); setUpdatedAt(new Date()) })
-      .catch((e) => { if (!silent) setError(e instanceof ApiError ? e.detail : tr('Could not load the pooja queue.')) })
+      .catch((e) => { if (!silent) setError(e instanceof ApiError ? getErrorMessage(e) : tr('Could not load the pooja queue.')) })
       .finally(() => { if (!silent) setLoading(false) })
   }, [startDate, endDate, isQueueMode, onlyMine])
   useEffect(() => { load() }, [load])

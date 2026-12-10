@@ -247,18 +247,25 @@ def list_sales(q: str = "", material: str = "", mode: str = "",
 @router.post("/sales")
 def create_sale(body: dict, request: Request, db: Session = Depends(get_db), user=Depends(write)):
     from datetime import datetime
-    # Validate required fields
-    if body.get("weight_kg") is None:
-        raise HTTPException(400, "Weight is required")
-    if body.get("rate") is None:
-        raise HTTPException(400, "Rate is required")
-    if not body.get("material"):
-        raise HTTPException(400, "Material type is required")
+    # Validate required fields — 422 with a plain message, as the screen says it (FORM-RULES 2026-12-09)
+    if body.get("weight_kg") in (None, ""):
+        raise HTTPException(422, "Weight is required")
+    if body.get("rate") in (None, ""):
+        raise HTTPException(422, "Rate is required")
+    if not str(body.get("material") or "").strip():
+        raise HTTPException(422, "Material type is required")
+    if len(str(body["material"]).strip()) > 120:
+        raise HTTPException(422, "The material name can be at most 120 letters.")
+    buyer = str(body.get("buyer_name") or body.get("vendor_name") or "").strip()
+    if not buyer:
+        raise HTTPException(422, "Enter the buyer's name.")
+    if len(buyer) > 120:
+        raise HTTPException(422, "The buyer's name can be at most 120 letters.")
     try:
         weight = Decimal(str(body["weight_kg"]))
         rate = Decimal(str(body["rate"]))
     except (ValueError, TypeError, decimal.InvalidOperation):
-        raise HTTPException(400, "Invalid weight or rate value")
+        raise HTTPException(422, "Invalid weight or rate value")
     assert_positive(weight, "Weight")
     assert_positive(rate, "Rate")
     # Amount is always weight × rate — never trusted from the client.
@@ -286,7 +293,7 @@ def create_sale(body: dict, request: Request, db: Session = Depends(get_db), use
     vendor_id = body.get("vendor_id")
     s = WasteSale(code=f"WMS-{year}-{str(seq).zfill(4)}",
                   vendor_id=(int(vendor_id) if vendor_id not in (None, "") else None),
-                  vendor_name=body.get("buyer_name") or body.get("vendor_name", "Buyer"),
+                  vendor_name=buyer,
                   mobile=clean_mobile(body.get("mobile")), material=body["material"],
                   unit=body.get("unit", "Kilogram (kg)"), weight_kg=weight, rate=rate, amount=amount,
                   mode=mode, txn_ref=ref, paid_at=paid_dt, payment_ref=ref,

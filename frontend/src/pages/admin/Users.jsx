@@ -1,18 +1,19 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react'
 import {
-  Plus, Pencil, X, Search, RotateCcw, Eye, EyeOff, Save, Trash2,
+  Plus, Pencil, X, Search, Eye, EyeOff, Save, Trash2,
   Users as UsersIcon, UserCheck, UserX, ShieldCheck,
 } from 'lucide-react'
 import { useFilterableSortableTable, SortFilterPanel, SortableFilterableTh } from '../../components/common/SortableTable.jsx'
 import { PageTitle, StatTile, KpiGrid, Pill, num, fmtStamp } from '../../components/admin/ui.jsx'
 import { TableStates, LOAD_ERROR } from '../../components/common/states.jsx'
-import { UsersAPI, RolesAPI, PoojarisAPI, CommitteeAPI } from '../../api/client.js'
+import { UsersAPI, RolesAPI, PoojarisAPI, CommitteeAPI, getErrorMessage } from '../../api/client.js'
 import { useAuth } from '../../auth/AuthContext.jsx'
 import { Select, Checkbox, CountryCodeSelect, getCountryDigits } from '../../components/common/Field.jsx'
 import { alertDialog, confirmDialog, toast } from '../../components/common/Dialog.jsx'
 import { T, tr, personName, loginId, initialsOf, useLang } from '../../i18n/LanguageContext.jsx'
 import { sanitizeName, sanitizePhone, validateName, validatePhone, validateEmail, validatePassword, getPasswordStrength } from '../../lib/validation.js'
 import { useFilterParams } from '../../hooks/useUrlState.js'
+import ResetButton from '../../components/common/ResetButton.jsx'
 
 const AVATAR_TONES = ['bg-maroon-700', 'bg-blue-600', 'bg-emerald-600', 'bg-violet-600', 'bg-amber-600', 'bg-rose-600']
 const initials = (n) => initialsOf(n)
@@ -31,6 +32,9 @@ export default function Users() {
   const [tab, setTab] = useState('details')
   const [showPw, setShowPw] = useState(false)
   const [err, setErr] = useState('')
+  // Save User is disabled while a save is in flight — a double click made two users
+  const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)
   const [fieldErrors, setFieldErrors] = useState({})
   const [loading, setLoading] = useState(true)
   const [loadErr, setLoadErr] = useState('')
@@ -70,7 +74,7 @@ export default function Users() {
       setRows(uniqueItems)
       if (s) setStats(s); if (meta) setRoles(meta.roles); if (cat) setCatalog(cat.modules)
     })
-      .catch((ex) => { setLoadErr(ex?.detail || LOAD_ERROR); setRows([]) })
+      .catch((ex) => { setLoadErr(getErrorMessage(ex, LOAD_ERROR)); setRows([]) })
       .finally(() => setLoading(false))
   }
   useEffect(() => { load() }, [])
@@ -140,6 +144,7 @@ export default function Users() {
 
   async function save(e) {
     e.preventDefault()
+    if (savingRef.current) return
     const d = drawer.data
 
     // Validate fields
@@ -170,8 +175,11 @@ export default function Users() {
     setFieldErrors({})
 
     if ((drawer.mode === 'create' || d.password) && d.password !== d.confirm) { setErr(tr('Passwords do not match.')); return }
+    // the linked master record the server requires (FORM-RULES 2026-12-09)
+    if (d.role === 'Poojari' && !d.poojari_id) { setErr(tr('Select the Poojari Master record this login belongs to (Linked Poojari).')); return }
+    savingRef.current = true; setSaving(true)
     try {
-      const payload = { name: d.name, email: d.email?.trim() || null, mobile: d.mobile?.trim() || null, role: d.role, is_active: d.is_active, modules: d.modules,
+      const payload = { name: d.name, name_te: d.name_te?.trim() || null, email: d.email?.trim() || null, mobile: d.mobile?.trim() || null, role: d.role, is_active: d.is_active, modules: d.modules,
         poojari_id: d.role === 'Poojari' && d.poojari_id ? Number(d.poojari_id) : null,
         committee_member_id: d.role === 'Committee' && d.committee_member_id ? Number(d.committee_member_id) : null }
       if (drawer.mode === 'create') await UsersAPI.create({ ...payload, password: d.password })
@@ -188,9 +196,9 @@ export default function Users() {
         errMsg = ex.message
       }
       setErr(errMsg)
-    }
+    } finally { savingRef.current = false; setSaving(false) }
   }
-  async function remove(u) { if (await confirmDialog({ title: tr('Delete user') + ` "${personName(u, lang)}"?`, message: tr('They will no longer be able to sign in.'), tone: 'danger', confirmLabel: tr('Delete') })) { try { await UsersAPI.remove(u.id); toast(tr('User deleted.')); load() } catch (ex) { toast(ex.detail || tr('Failed'), 'error') } } }
+  async function remove(u) { if (await confirmDialog({ title: tr('Delete user') + ` "${personName(u, lang)}"?`, message: tr('They will no longer be able to sign in.'), tone: 'danger', confirmLabel: tr('Delete') })) { try { await UsersAPI.remove(u.id); toast(tr('User deleted.')); load() } catch (ex) { toast(getErrorMessage(ex, tr('Failed')), 'error') } } }
 
   return (
     <div>
@@ -278,7 +286,7 @@ export default function Users() {
                             message: tr('Enter the secret manually in Google Authenticator / Authy, or add it via the otpauth link. Without this the user CANNOT log in.'),
                             mono: `${tr('Secret:')} ${t.secret}\n\n${t.otpauth_uri}`,
                           })
-                        } catch (ex) { toast(ex?.detail || tr('Could not fetch the 2FA setup.'), 'error') }
+                        } catch (ex) { toast(getErrorMessage(ex, tr('Could not fetch the 2FA setup.')), 'error') }
                       }} title={tr("Show 2FA setup secret")} className="px-2 h-8 rounded-lg border border-amber-200 text-amber-700 text-[0.6875rem] font-bold hover:bg-amber-50"><T>2FA</T></button>}
                     </div>
                   </td>
@@ -324,13 +332,13 @@ export default function Users() {
                 <>
                   <div>
                     <label className="label"><T>Full Name *</T></label>
-                    <input required className={`input ${fieldErrors.name ? 'border-red-400' : ''}`} placeholder={tr("Full Name")} value={drawer.data.name} onChange={(e) => { setFieldErrors((p) => ({ ...p, name: null })); setD({ name: sanitizeName(e.target.value) }) }} />
+                    <input required maxLength={120} className={`input ${fieldErrors.name ? 'border-red-400' : ''}`} placeholder={tr("Full Name")} value={drawer.data.name} onChange={(e) => { setFieldErrors((p) => ({ ...p, name: null })); setD({ name: sanitizeName(e.target.value) }) }} />
                     {fieldErrors.name && <div className="text-[0.7rem] text-red-500 mt-0.5">{fieldErrors.name}</div>}
                   </div>
-                  <div><label className="label"><T>Full Name (Telugu)</T></label><input className="input font-telugu" placeholder={tr("Full Name (Telugu)")} value={drawer.data.name_te || ''} onChange={(e) => setD({ name_te: sanitizeName(e.target.value) })} /><div className="text-[0.6875rem] text-gray-400 mt-1"><T>Shown when the user selects తెలుగు. Leave blank to keep the English spelling.</T></div></div>
+                  <div><label className="label"><T>Full Name (Telugu)</T></label><input maxLength={160} className="input font-telugu" placeholder={tr("Full Name (Telugu)")} value={drawer.data.name_te || ''} onChange={(e) => setD({ name_te: sanitizeName(e.target.value) })} /><div className="text-[0.6875rem] text-gray-400 mt-1"><T>Shown when the user selects తెలుగు. Leave blank to keep the English spelling.</T></div></div>
                   <div>
                     <label className="label"><T>Email ID</T></label>
-                    <input type="text" inputMode="email" autoComplete="email" className={`input ${fieldErrors.email ? 'border-red-400' : ''}`} placeholder={tr("Enter email address (optional)")} value={drawer.data.email} onChange={(e) => { setFieldErrors((p) => ({ ...p, email: null })); setD({ email: e.target.value }) }} />
+                    <input type="text" inputMode="email" autoComplete="email" maxLength={160} className={`input ${fieldErrors.email ? 'border-red-400' : ''}`} placeholder={tr("Enter email address (optional)")} value={drawer.data.email} onChange={(e) => { setFieldErrors((p) => ({ ...p, email: null })); setD({ email: e.target.value }) }} />
                     {fieldErrors.email && <div className="text-[0.7rem] text-red-500 mt-0.5">{fieldErrors.email}</div>}
                   </div>
                   <div>
@@ -403,8 +411,9 @@ export default function Users() {
             </div>
             <div className="px-6 py-4 border-t border-gray-100 sticky bottom-0 bg-white">
               <div className="flex gap-3">
-                <button type="button" onClick={() => setDrawer({ ...drawer, data: drawer.mode === 'edit' ? { ...drawer.original } : emptyUser() })} className="btn-outline flex-1 justify-center"><RotateCcw size={14} />{' '}<T>Reset</T></button>
-                <button className="btn-maroon flex-1 justify-center"><Save size={15} />{' '}<T>Save User</T></button>
+                {/* Reset · Save User (FORM-RULES 2026-12-09): Reset asks first and is greyed out while saving */}
+                <ResetButton disabled={saving} onReset={() => { setErr(''); setFieldErrors({}); setDrawer({ ...drawer, data: drawer.mode === 'edit' ? { ...drawer.original } : emptyUser() }) }} className="flex-1 justify-center" />
+                <button type="submit" disabled={saving} className="btn-maroon flex-1 justify-center disabled:opacity-50"><Save size={15} />{' '}{saving ? tr('Saving…') : tr('Save User')}</button>
               </div>
             </div>
           </form>

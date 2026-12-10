@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import User, Role, Setting, Poojari, CommitteeMember
 from ..schemas import UserCreate, UserUpdate, UserOut
-from ..security import hash_password, require_admin, log_action, client_ip, MODULES
+from ..security import hash_password, require_admin, log_action, client_ip, MODULES, ADMIN_ROLES
 from ..helpers import clean_mobile  # mobile / email format (2026-11-26)
 from sqlalchemy import func
 
@@ -52,9 +52,24 @@ def totp_setup(uid: int, db: Session = Depends(get_db), admin=Depends(require_ad
     return {"secret": u.totp_secret, "otpauth_uri": uri}
 
 
+def _check_name(name: str | None) -> str:
+    """The user form's name rule, kept on the server (FORM-RULES 2026-12-09): letters, 2–120."""
+    name = (name or "").strip()
+    if not name:
+        raise HTTPException(422, "Name is required")
+    if any(ch.isdigit() for ch in name):
+        raise HTTPException(422, "Name cannot contain numbers")
+    if len(name) < 2:
+        raise HTTPException(422, "Name must be at least 2 characters")
+    if len(name) > 120:
+        raise HTTPException(422, "The name can be at most 120 letters.")
+    return name
+
+
 @router.post("", response_model=UserOut, status_code=201)
 def create_user(body: UserCreate, request: Request,
                 db: Session = Depends(get_db), admin=Depends(require_admin)):
+    body.name = _check_name(body.name)
     # Username is always derived from the name: lowercase, no spaces ("Ravi Kumar" -> "ravikumar")
     username = "".join(body.name.split()).lower() or "user"
 
@@ -66,7 +81,7 @@ def create_user(body: UserCreate, request: Request,
         counter += 1
 
     # Check email uniqueness only if email is provided
-    if body.email and db.query(User).filter(User.email == body.email).first():
+    if body.email and _email_taken(db, body.email):
         raise HTTPException(409, "Email already exists")
     # Fall back to the configured Default New-User Role when none is chosen.
     role = body.role
@@ -101,6 +116,20 @@ def create_user(body: UserCreate, request: Request,
     log_action(db, username=admin.username, action="CREATE", entity="User",
                detail=f"{u.username} ({u.role})", ip=client_ip(request))
     return u
+
+
+def _email_taken(db: Session, email: str, user_id: int | None = None) -> bool:
+    """Same address in any letter case counts as taken (the column is unique)."""
+    q = db.query(User).filter(func.lower(User.email) == email.strip().lower())
+    if user_id:
+        q = q.filter(User.id != user_id)
+    return q.first() is not None
+
+
+def _other_active_admins(db: Session, user_id: int) -> int:
+    return (db.query(func.count(User.id))
+            .filter(User.id != user_id, User.role.in_(ADMIN_ROLES), User.is_active.is_(True))
+            .scalar() or 0)
 
 
 def _linked_poojari(db: Session, role: str | None, poojari_id: int | None) -> int | None:
@@ -141,6 +170,19 @@ def update_user(uid: int, body: UserUpdate, request: Request,
     if not u:
         raise HTTPException(404, "User not found")
     data = body.model_dump(exclude_unset=True)
+    if "name" in data:
+        data["name"] = _check_name(data["name"])
+    # Never let an admin lock themselves (or everyone) out of user management.
+    new_role = data.get("role") or u.role
+    new_active = u.is_active if data.get("is_active") is None else data["is_active"]
+    loses_admin = u.role in ADMIN_ROLES and u.is_active and (new_role not in ADMIN_ROLES or not new_active)
+    if loses_admin:
+        if u.id == getattr(admin, "id", None):
+            raise HTTPException(409, "You cannot deactivate your own account or remove your own Administrator role.")
+        if _other_active_admins(db, u.id) == 0:
+            raise HTTPException(409, "At least one active Administrator must remain.")
+    if data.get("email") and _email_taken(db, data["email"], u.id):
+        raise HTTPException(409, "Email already exists")
     if "mobile" in data:
         data["mobile"] = clean_mobile(data["mobile"])
     if "password" in data and data["password"]:
@@ -177,6 +219,8 @@ def delete_user(uid: int, request: Request,
         raise HTTPException(404, "User not found")
     if u.id == admin.id:
         raise HTTPException(400, "You cannot delete your own account")
+    if u.role in ADMIN_ROLES and u.is_active and _other_active_admins(db, u.id) == 0:
+        raise HTTPException(409, "At least one active Administrator must remain.")
     log_action(db, username=admin.username, action="DELETE", entity="User",
                detail=u.username, ip=client_ip(request))
     db.delete(u)

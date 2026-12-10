@@ -17,7 +17,9 @@ export default function ShortageApprovals({ onDone }) {
   const { user } = useAuth()
   const canDecide = user?.role === 'Committee' || isAdminUser(user)
   const [pending, setPending] = useState([])
-  const load = useCallback(() => StoresAPI.countPending().then((r) => setPending(r.items || [])).catch(() => setPending([])), [])
+  const [loadErr, setLoadErr] = useState('')     // a failed load is shown, never read as "nothing waiting" (2026-12-09)
+  const load = useCallback(() => StoresAPI.countPending().then((r) => { setPending(r.items || []); setLoadErr('') })
+    .catch((ex) => { setPending([]); setLoadErr(errText(ex, "Couldn't load — check your connection and retry.")) }), [])
   useEffect(() => {
     load()
     window.addEventListener('stores:changed', load)
@@ -34,12 +36,17 @@ export default function ShortageApprovals({ onDone }) {
         const res = await promptDialog({ title: `${tr('Reject shortage')} — ${p.code}`, tone: 'danger', confirmLabel: tr('Reject'),
           fields: [{ k: 'reason', label: tr('Reason'), required: true, placeholder: tr('e.g. Recount tomorrow') }] })
         if (!res) return
+        if (res.reason.trim().length < 5) { toast(tr('Enter the reason (at least 5 characters).'), 'error'); return }
         await StoresAPI.rejectShortage(p.id, res.reason.trim()); toast(tr('Rejected.'))
       }
       changed(); onDone?.()
     } catch (ex) { toast(errText(ex, ok ? 'Could not approve.' : 'Could not reject.'), 'error') }
   }
 
+  if (loadErr) return (
+    <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-[0.8125rem] text-red-700">
+      <AlertTriangle size={14} className="inline mr-1" />{tr('Stock count shortages waiting for the committee')}: {loadErr}{' '}
+      <button onClick={load} className="underline font-semibold">{tr('Retry')}</button></div>)
   if (!pending.length) return null
   return (
     <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50/70 px-4 py-3 text-[0.8125rem]">

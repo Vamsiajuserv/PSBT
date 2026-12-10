@@ -9,6 +9,7 @@ sequences are re-synced afterwards so later inserts don't collide.
 Administrator-only, and a restore must be explicitly confirmed.
 """
 import json
+import logging
 from datetime import date, datetime
 from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -22,6 +23,7 @@ from ..security import require_admin, log_action, client_ip
 from ..schemas import BackupValidateIn, BackupRestoreIn
 from ..helpers import enforce_rate_limit, encrypt_backup_payload, decrypt_backup_payload
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/backups", tags=["backups"])
 SCHEMA_VERSION = "2.0"
 
@@ -164,21 +166,14 @@ def validate_backup(body: BackupValidateIn, user=Depends(require_admin)):
     return _validate(snap)
 
 
-@router.post("/restore")
-def restore_backup(body: BackupRestoreIn, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
-    # Phase 1 Security (API-004): Rate limit restore operations (max 3 per hour per user)
-    enforce_rate_limit(db, f"backup_restore:{user.username}", limit=3, window_minutes=60,
-                       ip=client_ip(request))
-    # Phase 1 Security (API-002): Typed schema validates confirmation requirement
-    snap = body.snapshot if body.snapshot else body.model_dump(exclude={"snapshot", "confirm"})
-    if not body.confirm:
-        raise HTTPException(400, "Restore must be confirmed (confirm=true).")
-    info = _validate(snap)
-    payload_tables = snap.get("tables") or {}
+def _apply_restore(db: Session, payload_tables: dict) -> int:
+    """Upsert every row (no commit — the caller commits or rolls back the whole lot)."""
+    dialect = db.get_bind().dialect.name
+    if dialect == "sqlite":
+        from sqlalchemy.dialects.sqlite import insert as dialect_insert
+    else:
+        dialect_insert = pg_insert
     written = 0
-    # Batch size for commits - balance between performance and memory
-    BATCH_SIZE = 500
-    batch_count = 0
     # Parents before children so foreign keys always resolve; id-preserving upsert
     # (never deletes) keeps every relationship intact across the whole graph.
     for t in _ordered_tables():
@@ -190,7 +185,7 @@ def restore_backup(body: BackupRestoreIn, request: Request, db: Session = Depend
             data = _coerce_row(t, row)
             if not data:
                 continue
-            stmt = pg_insert(t).values(**data)
+            stmt = dialect_insert(t).values(**data)
             non_pk = [c for c in data if c not in pk_cols]
             if pk_cols and non_pk:
                 stmt = stmt.on_conflict_do_update(
@@ -200,22 +195,41 @@ def restore_backup(body: BackupRestoreIn, request: Request, db: Session = Depend
                 stmt = stmt.on_conflict_do_nothing(index_elements=pk_cols)
             db.execute(stmt)
             written += 1
-            batch_count += 1
-            # Commit in batches to improve performance for large restores
-            if batch_count >= BATCH_SIZE:
-                db.commit()
-                batch_count = 0
-    # Final commit for any remaining rows
-    if batch_count > 0:
+    if dialect == "postgresql":
+        # Re-sync identity sequences so the next INSERT doesn't collide with a
+        # restored id. Table names come from metadata (trusted), not user input.
+        for t in _ordered_tables():
+            if "id" in t.c:
+                db.execute(text(
+                    f"SELECT setval(pg_get_serial_sequence('{t.name}', 'id'), "
+                    f"GREATEST(COALESCE((SELECT MAX(id) FROM \"{t.name}\"), 1), 1))"))
+    return written
+
+
+@router.post("/restore")
+def restore_backup(body: BackupRestoreIn, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
+    # Phase 1 Security (API-004): Rate limit restore operations (max 3 per hour per user)
+    enforce_rate_limit(db, f"backup_restore:{user.username}", limit=3, window_minutes=60,
+                       ip=client_ip(request))
+    # Phase 1 Security (API-002): Typed schema validates confirmation requirement
+    snap = body.snapshot if body.snapshot else body.model_dump(exclude={"snapshot", "confirm"})
+    if not body.confirm:
+        raise HTTPException(400, "Restore must be confirmed (confirm=true).")
+    info = _validate(snap)
+    payload_tables = snap.get("tables") or {}
+    # One transaction: a restore either lands completely or not at all — a failure
+    # half way must never leave the database part old, part restored.
+    try:
+        written = _apply_restore(db, payload_tables)
         db.commit()
-    # Re-sync identity sequences so the next INSERT doesn't collide with a
-    # restored id. Table names come from metadata (trusted), not user input.
-    for t in _ordered_tables():
-        if "id" in t.c:
-            db.execute(text(
-                f"SELECT setval(pg_get_serial_sequence('{t.name}', 'id'), "
-                f"GREATEST(COALESCE((SELECT MAX(id) FROM \"{t.name}\"), 1), 1))"))
-    db.commit()  # Commit sequence updates
+    except Exception:
+        db.rollback()
+        logger.exception("Backup restore failed and was rolled back")
+        log_action(db, username=user.username, action="UPDATE", entity="Restore",
+                   detail="Restore failed and was rolled back — nothing changed",
+                   status_="FAILURE", ip=client_ip(request))
+        raise HTTPException(422, "Restore failed and nothing was changed. "
+                                 "Check that the file is a backup taken from this app.")
     counts = {name: len(rows or []) for name, rows in payload_tables.items() if name in info["table_counts"]}
     rec = Backup(filename=f"restore-{datetime.now().strftime('%Y%m%d-%H%M%S')}.json", kind="Restore",
                  schema_version=snap.get("schema_version"), record_counts=json.dumps(counts),

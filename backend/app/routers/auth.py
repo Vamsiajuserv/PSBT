@@ -128,9 +128,11 @@ _DUMMY_HASH = hash_password("psbt-constant-time-dummy")
 def _max_attempts(db: Session) -> int:
     row = db.query(Setting).filter(Setting.skey == "max_login_attempts").first()
     try:
-        return int(row.svalue) if row and row.svalue else DEFAULT_MAX_ATTEMPTS
+        n = int(str(row.svalue).strip()) if row and row.svalue else DEFAULT_MAX_ATTEMPTS
     except (TypeError, ValueError):
         return DEFAULT_MAX_ATTEMPTS
+    # A stored 0 / negative value would lock every account out — fall back to the default.
+    return n if n >= 1 else DEFAULT_MAX_ATTEMPTS
 
 
 def _recent_failures(db: Session, username: str) -> int:
@@ -260,7 +262,8 @@ def change_password(body: PasswordChangeIn, request: Request, response: Response
     if not verify_password(body.current_password, user.password_hash):
         log_action(db, username=user.username, action="UPDATE", entity="Password",
                    detail="Failed: incorrect current password", status_="FAILURE", ip=ip)
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Current password is incorrect")
+        # 400, not 401: the session is fine, and the app signs out on any 401.
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Current password is incorrect")
 
     # Prevent reusing the same password
     if verify_password(body.new_password, user.password_hash):
@@ -270,7 +273,9 @@ def change_password(body: PasswordChangeIn, request: Request, response: Response
     # Update password, clear the must_change_password flag, and invalidate old sessions
     user.password_hash = hash_password(body.new_password)
     user.must_change_password = False
-    user.password_changed_at = datetime.now(timezone.utc)  # Invalidates all tokens issued before now
+    # Whole seconds: a JWT's iat is whole seconds, so a token issued later in this same
+    # second (the new one below) must not count as "before" the change.
+    user.password_changed_at = datetime.now(timezone.utc).replace(microsecond=0)
     db.commit()
     db.refresh(user)
 

@@ -99,10 +99,24 @@ class DonationRules(unittest.TestCase):
         dev = self.db.query(Devotee).one()
         self.assertEqual((dev.name, dev.mobile, d.devotee_id), ("Ravi", "9000000101", dev.id))
 
+    def test_donor_mobile_must_be_indian_or_carry_its_country_code(self):
+        # 2026-12-09: digits alone must be a real Indian mobile; a foreign one comes with its "+code"
+        for bad in ("1234567890", "4155550123", "+9112345"):
+            self.refused(422, lambda: self.give(mobile=bad))
+        self.assertEqual(self.give(mobile="+14155550123").mobile, "+14155550123")
+        self.assertEqual(self.give(mobile="+919000000102").mobile, "9000000102")
+
     def test_mobile_of_a_registered_devotee_links_them(self):
         self.db.add(Devotee(id=7, code="DEV-7", name="Ravi Kumar", mobile="9000000101")); self.db.commit()
         self.assertEqual(self.give(mobile="9000000101").devotee_id, 7)
         self.assertEqual(self.db.query(Devotee).count(), 1)
+
+    def test_donor_name_is_required_and_kept_short(self):
+        # FORM-RULES 2026-12-09: the server refuses what the screen refuses
+        self.assertIn("donor name", self.refused(422, lambda: self.give(donor_name="   ")))
+        self.assertIn("120", self.refused(422, lambda: self.give(donor_name="R" * 121)))
+        self.assertIn("250", self.refused(422, lambda: self.give(notes="n" * 251)))
+        self.assertEqual(self.give(donor_name="  Ravi  ").donor_name, "Ravi")
 
     def test_anonymous_donor_is_not_registered(self):
         d = self.give(donor_name="Anonymous", mobile="9000000101")
@@ -173,7 +187,18 @@ class DonationRules(unittest.TestCase):
     def test_a_closed_day_cannot_be_voided(self):
         d = self.give()
         self.db.add(DailyClosing(closing_date=TODAY, total_amount=500, cash_amount=500, upi_amount=0, status="Closed")); self.db.commit()
-        self.assertIn("record a refund", self.refused(409, lambda: r.delete_donation(d.id, DonationVoidIn(reason="wrong amount"), REQ, db=self.db, user=ADMIN)))
+        self.assertIn("reopen that day", self.refused(409, lambda: r.delete_donation(d.id, DonationVoidIn(reason="wrong amount"), REQ, db=self.db, user=ADMIN)))
+        self.assertFalse(self.db.get(Donation, d.id).voided)
+
+    def test_a_refunded_donation_cannot_also_be_voided(self):
+        # the refund already took the money out on its own day — a void would take it out again
+        from app.routers.refunds import record_refund
+        d = self.give()
+        record_refund(self.db, entity_type="Donation", entity_id=d.id, entity_code=d.receipt_no, amount=200,
+                      mode="Cash", reason="part returned", created_by="admin", on=TODAY)
+        self.db.commit()
+        self.assertIn("already refunded", self.refused(409, lambda: r.delete_donation(
+            d.id, DonationVoidIn(reason="wrong amount"), REQ, db=self.db, user=ADMIN)))
         self.assertFalse(self.db.get(Donation, d.id).voided)
 
     # ── Annadanam (Q4) ──
@@ -193,6 +218,12 @@ class DonationRules(unittest.TestCase):
         self.assertEqual(self.annadanam(mode="UPI/QR Code", txn_ref="UTRANNA00002").txn_ref, "UTRANNA00002")
         self.assertIn("for today", self.refused(422, lambda: self.annadanam(paid_at=datetime(2026, 11, 14, 10, 0))))
         self.assertEqual(self.annadanam(user=ADMIN, paid_at=datetime(2026, 11, 14, 10, 0)).amount, Decimal(500))
+
+    def test_annadanam_refused_when_today_is_closed(self):
+        # no payment date sent = today; a closed today takes no more money (2026-12-09)
+        self.db.add(DailyClosing(closing_date=TODAY, total_amount=0, cash_amount=0, upi_amount=0, status="Closed")); self.db.commit()
+        self.assertIn("closed", self.refused(409, lambda: self.annadanam()))
+        self.assertEqual(self.db.query(Annadanam).count(), 0)
 
     def test_annadanam_mobile_links_the_devotee(self):
         a = self.annadanam(mobile="9000000101")
@@ -239,6 +270,13 @@ class DonationRules(unittest.TestCase):
         cfg = st.operational_config(db=self.db, user=COUNTER)
         self.assertEqual((cfg["upi_id"], cfg["annadanam_rate"], cfg["donation_backdate_days"], cfg["donation_confirm_amount"], cfg["banks"]),
                          ("templename@sbi", 75.0, 3, 200000, ["SBI", "HDFC", "ICICI"]))
+
+
+    def test_settings_temple_name_and_short_name_required(self):
+        # FORM-RULES 2026-12-09: the starred Temple Information fields are never saved blank
+        self.assertIn("temple name", self.refused(422, lambda: self.save(temple_name="  ")))
+        self.assertIn("short name", self.refused(422, lambda: self.save(short_name="")))
+        self.save(temple_name="Sri Sai Temple", short_name="SST")
 
 
 if __name__ == "__main__":

@@ -289,7 +289,7 @@ export default function FestivalMaster() {
         render: (data, setD) => <PanchangamReference data={data} setD={setD} />,
       },
       { k: 'start_date', label: tr('Start Date'), type: 'date', required: true },
-      { k: 'end_date', label: tr('End Date'), type: 'date' },
+      { k: 'end_date', label: tr('End Date'), type: 'date', minFrom: 'start_date' },
       { k: 'pooja_ids', label: tr('Associated Poojas'), type: 'multiselect', options: poojaOptions },
       {
         k: 'plan_fees', label: tr('Committee Prices (set once for this festival)'), type: 'custom', default: {},

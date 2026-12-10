@@ -534,6 +534,32 @@ def _taken_note(taken: list[tuple[dict, Decimal]], unit: str | None) -> str | No
     return ("Taken from " + ", ".join(parts)) if parts else None
 
 
+def _check_on_date(db: Session, cat: DonationCategory, start: date, quantity: Decimal, used_on: date) -> None:
+    """A back-dated use (2026-12-09): the stock must have been there on that day, and taking it then must not
+    leave any later day's closing balance below zero (a later use already counted on it). End-of-day
+    balances from the ledger: the order of entries within one day is not held against the staff."""
+    day = str(used_on)
+    eod: dict[str, Decimal] = {}
+    carried = Decimal("0")
+    for e in _ledger_entries(db, cat, start, {}):
+        if e["date"] is None:
+            continue
+        bal = Decimal(str(e["balance"]))
+        if e["date"] < day:
+            carried = bal
+        else:
+            eod[e["date"]] = bal
+    on_day = eod.get(day, carried)
+    if quantity > on_day:
+        raise HTTPException(422, f"Only {_qty(on_day)} {cat.unit or ''} of {cat.name} was in stock on {used_on}.".replace("  ", " "))
+    later = [(d, b) for d, b in sorted(eod.items()) if d > day and quantity > b]
+    if later:
+        d, b = min(later, key=lambda x: x[1])
+        most = min([on_day] + [v for k, v in eod.items() if k > day])
+        raise HTTPException(422, f"{cat.name}: that would leave less than nothing on {d}, counting the uses after {used_on} — "
+                                 f"at most {_qty(most)} {cat.unit or ''} can be entered for {used_on}.".replace("  ", " "))
+
+
 def make_use(db: Session, user, cat: DonationCategory, quantity: Decimal, purpose: str, used_on: date,
              issued_to: str | None = None, notes: str | None = None, start: date | None = None,
              location_id: int | None = None) -> ConsumableUse:
@@ -548,6 +574,7 @@ def make_use(db: Session, user, cat: DonationCategory, quantity: Decimal, purpos
     remaining = _balance_of(cat, now, _used(db, cat.id))["remaining"]
     if quantity > Decimal(str(remaining)):
         raise HTTPException(422, f"Only {_qty(remaining)} {cat.unit or ''} of {cat.name} is left.".replace("  ", " "))
+    _check_on_date(db, cat, start, quantity, used_on)
     pool = [b for b in now if b["left"] > 0]
     if location_id is not None:
         loc = db.get(StoreLocation, location_id)
@@ -708,6 +735,11 @@ def count_stock(cid: int, body: CountIn, request: Request, db: Session = Depends
     start = _start(db)
     if db.query(ConsumableUse.id).filter(ConsumableUse.category_id == cat.id, ConsumableUse.status == PENDING).first():
         raise HTTPException(409, f"A count shortage of {cat.name} is already waiting for the committee.")
+    # an extra found by an earlier count is still waiting for verification: counting again now would
+    # add the same extra twice (2026-12-09)
+    if db.query(ManualStockEntry.id).filter(ManualStockEntry.category_id == cat.id, ManualStockEntry.status == "Pending Verification",
+                                            ManualStockEntry.reason.like("Stock count:%")).first():
+        raise HTTPException(409, f"An extra of {cat.name} found by an earlier count is still waiting for verification.")
     book = Decimal(str(_balance(db, cat, start)["remaining"]))
     diff = body.counted - book
     note = (body.note or "").strip()

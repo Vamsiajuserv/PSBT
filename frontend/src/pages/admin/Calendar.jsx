@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react'
 import { ChevronLeft, ChevronRight, ChevronDown, X } from 'lucide-react'
-import { BookingsAPI, FestivalsAPI, PanchangamAPI, AlmanacAPI } from '../../api/client.js'
+import { BookingsAPI, FestivalsAPI, PanchangamAPI, AlmanacAPI, getErrorMessage } from '../../api/client.js'
 import { Select } from '../../components/common/Field.jsx'
 import { T, tr, useLang, staffName } from '../../i18n/LanguageContext.jsx'
 import { useFilterParams } from '../../hooks/useUrlState.js'
@@ -100,7 +100,7 @@ export default function Calendar() {
       const [bookingsRes, festivalsRes, panchangamRes, almanacRes] = await Promise.all([
         fetchMonthBookings(monthFrom, monthTo),
         FestivalsAPI.list().catch(() => ({ items: [] })),
-        PanchangamAPI.month(year, month + 1).catch((ex) => ({ panchangam: [], error: ex?.detail || 'unavailable' })),
+        PanchangamAPI.month(year, month + 1).catch((ex) => ({ panchangam: [], error: getErrorMessage(ex, 'unavailable') })),
         AlmanacAPI.days(monthFrom, monthTo, 'all').catch(() => ({ items: [] })),
       ])
       setBookings(Array.isArray(bookingsRes?.items) ? bookingsRes.items : [])
@@ -122,7 +122,7 @@ export default function Calendar() {
       setPournamis(almanac.filter((d) => d.event_type === 'Pournami' || d.event_type === 'Amavasya'))
       setAlmanacFests(almanac.filter((d) => d.event_type === 'Festival'))
     } catch (ex) {
-      setError(ex?.detail || tr('Could not load calendar events.'))
+      setError(getErrorMessage(ex, tr('Could not load calendar events.')))
       setBookings([])
     } finally {
       setLoading(false)
@@ -240,7 +240,7 @@ export default function Calendar() {
       toast(tr('Pournami confirmed.'), 'success')
       setPournamis((list) => list.map((x) => (x.id === p.id ? { ...x, status: 'PUBLISHED', provisional: false } : x)))
     } catch (ex) {
-      toast(ex?.detail || tr('Could not confirm this Pournami.'), 'error')
+      toast(getErrorMessage(ex, tr('Could not confirm this Pournami.')), 'error')
     } finally {
       setConfirming(false)
     }

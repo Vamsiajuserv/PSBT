@@ -98,8 +98,15 @@ class Consumables(unittest.TestCase):
         extra = self.count(19)                                                          # 2 L more than the book
         self.assertEqual(extra["result"], "Extra")
         self.assertEqual(self.oil()["remaining"], 17)                                   # verified like any manual entry
+        # 2026-12-09: no second count while that extra waits — it would add the same extra twice
+        self.assertIn("earlier count", self.status(409, lambda: self.count(19)))
+        self.assertIn("earlier count", self.status(409, lambda: self.count(15)))
         s.verify_manual(extra["id"], self.req, self.db, self.committee)
         self.assertEqual(self.oil()["remaining"], 19)
+        self.assertEqual(self.count(19)["result"], "Matches")                          # verified: counting is open again
+        extra2 = self.count(21)
+        s.reject_manual(extra2["id"], s.ReasonIn(reason="Miscounted"), self.req, self.db, self.committee)
+        self.assertEqual(self.count(19)["result"], "Matches")                          # rejected: open again too
 
     def test_count_shortage_rejected_changes_nothing(self):
         short = self.count(15)
@@ -126,6 +133,25 @@ class Consumables(unittest.TestCase):
             c.UseIn(category_id=1, quantity=0, purpose="x", used_on=TODAY)
         with self.assertRaises(ValidationError):
             c.UseIn(category_id=1, quantity=1, purpose="  ", used_on=TODAY)
+
+    def test_back_dated_use_checks_that_day_and_later_days(self):
+        """2026-12-09: a use dated earlier must fit the stock of that day, and must not leave a later day
+        below zero (the uses already entered after it)."""
+        from datetime import datetime
+        from app.models import ManualStockEntry
+        self.assertIn("was in stock on", self.status(422, lambda: self.use(5, when=TODAY - timedelta(days=5))))   # oil came on day −2
+        self.use(15, when=TODAY - timedelta(days=1))                                     # day −1 closes at 5
+        self.db.add(ManualStockEntry(code="MSE-0001", category_id=1, item_name="Oil", quantity=10, unit="Liters",
+                                     source="Purchased", reason="Bought", status="Verified", verified_by="Committee1",
+                                     verified_at=datetime(TODAY.year, TODAY.month, TODAY.day, 6, 30)))   # noon IST today
+        self.db.commit()
+        self.assertEqual(self.oil()["remaining"], 15)
+        self.assertIn("Only 5", self.status(422, lambda: self.use(8, when=TODAY - timedelta(days=1))))   # only 5 that day
+        self.assertIn("less than nothing", self.status(422, lambda: self.use(6, when=TODAY - timedelta(days=2))))
+        self.use(5, when=TODAY - timedelta(days=2))                                      # fits every day after
+        self.assertEqual(self.oil()["remaining"], 10)
+        self.use(10)                                                                      # today: the purchase is here
+        self.assertEqual(self.oil()["remaining"], 0)
 
     def test_cancel_use_and_ledger(self):
         u = self.use(5)

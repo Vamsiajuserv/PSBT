@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Plus, Pencil, X } from 'lucide-react'
 import { PageTitle, Pill, num } from '../../../components/admin/ui.jsx'
@@ -18,6 +18,8 @@ export default function StoreLocations() {
   const [loading, setLoading] = useState(true)
   const [loadErr, setLoadErr] = useState('')
   const [drawer, setDrawer] = useState(null)
+  const [saving, setSaving] = useState(false)
+  const busy = useRef(false)                    // one click saves once
   // Active / Inactive is the Administrator's decision (client, 2026-11-27); the Stores Officer adds and renames
   const { user } = useAuth()
   const canStatus = isAdminUser(user)
@@ -32,12 +34,15 @@ export default function StoreLocations() {
 
   async function save(e) {
     e.preventDefault()
+    if (busy.current || !drawer.name.trim()) return
+    busy.current = true; setSaving(true)
     const body = { name: drawer.name.trim(), loc_type: (drawer.loc_type || '').trim() || null, custodian: drawer.custodian.trim() || null, active: drawer.active }
     try {
       if (drawer.id) await StoresAPI.updateLocation(drawer.id, body)
       else await StoresAPI.createLocation(body)
       toast(tr('Saved.')); setDrawer(null); load()
     } catch (ex) { toast(errText(ex, 'Could not save the location.'), 'error') }
+    finally { busy.current = false; setSaving(false) }
   }
 
   return (
@@ -71,11 +76,11 @@ export default function StoreLocations() {
       </div>
       {drawer && (
         <div className="fixed inset-0 z-50 flex justify-end">
-          <div className="absolute inset-0 bg-black/30" onClick={() => setDrawer(null)} />
+          <div className="absolute inset-0 bg-black/30" onClick={() => !saving && setDrawer(null)} />
           <form onSubmit={save} className="relative w-full max-w-md bg-white h-full overflow-y-auto shadow-2xl flex flex-col">
             <div className="px-6 py-5 border-b border-gray-100 flex items-start justify-between">
               <h3 className="font-serif text-xl font-bold text-maroon-800">{drawer.id ? <T>Edit Location</T> : <T>Add Location</T>}</h3>
-              <button type="button" onClick={() => setDrawer(null)} className="text-gray-400 hover:text-maroon-700" aria-label={tr('Close')}><X size={20} /></button>
+              <button type="button" disabled={saving} onClick={() => setDrawer(null)} className="text-gray-400 hover:text-maroon-700" aria-label={tr('Close')}><X size={20} /></button>
             </div>
             <div className="px-6 py-5 space-y-4 flex-1">
               <div><label className="label"><T>Location name *</T></label><input required maxLength={120} className="input" value={drawer.name} onChange={(e) => setDrawer({ ...drawer, name: e.target.value })} placeholder={tr('e.g. Store Room A – Rack 2')} /></div>
@@ -90,9 +95,10 @@ export default function StoreLocations() {
                   : <div className="flex items-center gap-2 py-1.5"><Pill tone={drawer.active ? 'green' : 'gray'}>{tr(drawer.active ? 'Active' : 'Inactive')}</Pill>
                       <span className="text-[0.75rem] text-gray-500">{tr('Only the Administrator can change this.')}</span></div>}</div>
             </div>
-            <div className="px-6 py-4 border-t border-gray-100 flex gap-3 sticky bottom-0 bg-white">
-              <button type="button" onClick={() => setDrawer(null)} className="btn-outline flex-1 justify-center"><T>Cancel</T></button>
-              <button className="btn-maroon flex-1 justify-center"><T>Save</T></button>
+            {/* one main button (form rules, 2026-12-09): no Cancel — the drawer's X closes it */}
+            <div className="px-6 py-4 border-t border-gray-100 sticky bottom-0 bg-white">
+              {!drawer.name.trim() && <div className="text-[0.6875rem] text-gray-400 text-right mb-2"><T>Enter the location name.</T></div>}
+              <button disabled={saving || !drawer.name.trim()} className="btn-maroon w-full justify-center disabled:opacity-60">{saving ? tr('Saving…') : tr('Save')}</button>
             </div>
           </form>
         </div>

@@ -26,6 +26,10 @@ function verdictText(r) {
     case 'unpaid': return tr('Payment pending — send to counter')
     case 'expired': return tr('Expired on ${date}').replace('${date}', d)
     case 'not_started': return tr('Not started — valid from ${date}').replace('${date}', d)
+    // Paid and in date, but this pooja is not performed today (Sai Vratam off Pournami, Yearly off its dates)
+    case 'not_today': return r.verdict_date
+      ? tr('Not performed today — next on ${date}').replace('${date}', d)
+      : tr('Not performed today')
     default: return tr(r.verdict)
   }
 }
@@ -51,7 +55,7 @@ export default function VerifyTicket() {
     try {
       setResult(await lookup(code))
     } catch (err) {
-      setError(err instanceof ApiError ? err.detail : tr('Verification failed. Please try again.'))
+      setError(err instanceof ApiError ? getErrorMessage(err) : tr('Verification failed. Please try again.'))
     } finally {
       setBusy(false)
     }
@@ -64,7 +68,7 @@ export default function VerifyTicket() {
   // Open one pooja of a bill on its own (its own ticket number)
   async function openOne(code) {
     setTicket(code); setBusy(true); setError('')
-    try { setResult(await lookup(code)) } catch (err) { setError(err instanceof ApiError ? err.detail : tr('Verification failed. Please try again.')) } finally { setBusy(false) }
+    try { setResult(await lookup(code)) } catch (err) { setError(err instanceof ApiError ? getErrorMessage(err) : tr('Verification failed. Please try again.')) } finally { setBusy(false) }
   }
 
   const ok = result?.valid

@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { SearchX, Hourglass, CheckCircle2, XCircle, Info, Search, RotateCcw } from 'lucide-react'
-import { PageTitle, StatTile, KpiGrid, Pill, Pager, inr, fmtDate, fmtStamp, num, FilterPanel } from '../../../components/admin/ui.jsx'
+import { SearchX, Hourglass, CheckCircle2, XCircle, Info, Search, RotateCcw, X } from 'lucide-react'
+import { PageTitle, StatTile, KpiGrid, Pill, Pager, inr, fmtDate, fmtStamp, num, FilterPanel, parseAsUTC } from '../../../components/admin/ui.jsx'
 import { StoresAPI, getErrorMessage } from '../../../api/client.js'
 import { useAuth } from '../../../auth/AuthContext.jsx'
 import { TableStates } from '../../../components/common/states.jsx'
@@ -45,6 +45,8 @@ export default function MissingItems() {
   const [loading, setLoading] = useState(true)
   const [loadErr, setLoadErr] = useState('')
   const [foundFor, setFoundFor] = useState(null)   // { case, location_id, note }
+  const [saving, setSaving] = useState(false)
+  const busy = useRef(false)                        // one click saves once
 
   const load = useCallback(() => {
     setLoading(true); setLoadErr('')
@@ -62,16 +64,20 @@ export default function MissingItems() {
 
   async function found(e) {
     e.preventDefault()
+    if (busy.current || !foundFor.location_id) return
+    busy.current = true; setSaving(true)
     try {
       await StoresAPI.markFound(foundFor.case.id, { location_id: Number(foundFor.location_id), note: foundFor.note.trim() || null })
       setFoundFor(null); done(`${foundFor.case.tag_id}: ${tr('found — back in store.')}`)
     } catch (ex) { toast(errText(ex, 'Could not mark this piece found.'), 'error') }
+    finally { busy.current = false; setSaving(false) }
   }
   async function reportLost(c) {
     const res = await promptDialog({ title: `${tr('Report lost')} — ${c.tag_id}`, tone: 'danger', confirmLabel: tr('Send to committee'),
       message: tr('The committee decides. The piece stays Missing until they approve the write-off.'),
       fields: [{ k: 'reason', label: tr('Reason'), required: true, placeholder: tr('e.g. Not found after 2 checks') }] })
     if (!res) return
+    if (res.reason.trim().length < 5) { toast(tr('Enter the reason (at least 5 characters).'), 'error'); return }
     try { await StoresAPI.reportLost(c.id, res.reason.trim()); done(`${c.tag_id}: ${tr('write-off sent to the committee.')}`) }
     catch (ex) { toast(errText(ex, 'Could not send the write-off.'), 'error') }
   }
@@ -88,6 +94,7 @@ export default function MissingItems() {
       message: isChange(c) ? tr('The piece keeps its present details.') : c.kind === 'Damaged' ? tr('The piece stays in the store.') : tr('The piece stays Missing and the search goes on.'),
       fields: [{ k: 'reason', label: tr('Reason'), required: true, placeholder: tr('e.g. Search the old shed first') }] })
     if (!res) return
+    if (res.reason.trim().length < 5) { toast(tr('Enter the reason (at least 5 characters).'), 'error'); return }
     try { await StoresAPI.rejectLost(c.id, res.reason.trim()); done(`${c.tag_id}: ${isMissing(c) ? tr('write-off rejected — still missing.') : tr('rejected.')}`) }
     catch (ex) { toast(errText(ex, 'Could not reject.'), 'error') }
   }
@@ -148,7 +155,7 @@ export default function MissingItems() {
                     <div className="text-[0.6875rem] text-gray-500">{[tr(c.item_name), c.weight_g != null ? `${qty(c.weight_g)} ${gramUnit()}` : '', personName({ name: c.donor_name }, lang)].filter(Boolean).join(' · ')}</div></td>
                   <td className="px-3 py-3 text-gray-700">{tr(c.location || '—')}</td>
                   <td className="px-3 py-3 whitespace-nowrap text-[0.8125rem]"><Pill tone={isMissing(c) ? 'red' : 'orange'}>{tr(KIND_LABEL[c.kind] || 'Missing')}</Pill>
-                    <div className="text-[0.6875rem] text-gray-500 mt-0.5">{isMissing(c) && c.check_code ? `${c.check_code} · ` : ''}{fmtDate(c.missing_since)}</div></td>
+                    <div className="text-[0.6875rem] text-gray-500 mt-0.5">{isMissing(c) && c.check_code ? `${c.check_code} · ` : ''}{fmtDate(parseAsUTC(c.missing_since))}</div></td>
                   {/* days missing — only for a piece not found; a write-off or change shows its date only */}
                   <td className="px-3 py-3 tabular-nums">{isMissing(c) && c.status === 'Missing' ? (c.days ?? '—') : '—'}</td>
                   <td className="px-3 py-3 tabular-nums">{c.est_value != null ? inr(c.est_value) : '—'}</td>
@@ -183,9 +190,10 @@ export default function MissingItems() {
 
       {foundFor && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/40" onClick={() => setFoundFor(null)} />
+          <div className="absolute inset-0 bg-black/40" onClick={() => !saving && setFoundFor(null)} />
           <form onSubmit={found} className="relative bg-white rounded-xl shadow-2xl w-full max-w-md">
-            <div className="px-5 py-4 border-b border-gray-100"><h3 className="font-serif text-lg font-bold text-maroon-800"><T>Mark found</T> — {foundFor.case.tag_id}</h3>
+            <div className="px-5 py-4 border-b border-gray-100 relative pr-12">
+              <button type="button" disabled={saving} onClick={() => setFoundFor(null)} className="absolute right-4 top-4 text-gray-400 hover:text-maroon-700" aria-label={tr('Close')}><X size={20} /></button><h3 className="font-serif text-lg font-bold text-maroon-800"><T>Mark found</T> — {foundFor.case.tag_id}</h3>
               <div className="text-[0.75rem] text-gray-500">{tr('Last place')}: {tr(foundFor.case.location || '—')}</div></div>
             <div className="px-5 py-4 space-y-4">
               <div><label className="label"><T>Put back in *</T></label>
@@ -195,9 +203,10 @@ export default function MissingItems() {
               <div><label className="label"><T>Note</T></label>
                 <input className="input" maxLength={200} value={foundFor.note} onChange={(e) => setFoundFor({ ...foundFor, note: e.target.value })} placeholder={tr('e.g. Found behind the cupboard')} /></div>
             </div>
-            <div className="px-5 py-4 border-t border-gray-100 flex gap-3">
-              <button type="button" onClick={() => setFoundFor(null)} className="btn-outline flex-1 justify-center"><T>Cancel</T></button>
-              <button className="btn-maroon flex-1 justify-center"><CheckCircle2 size={15} className="mr-1" /><T>Mark found</T></button>
+            {/* one main button (form rules, 2026-12-09): no Cancel — the X and a click outside close it */}
+            <div className="px-5 py-4 border-t border-gray-100">
+              {!foundFor.location_id && <div className="text-[0.6875rem] text-gray-400 text-right mb-2"><T>Choose an active store location.</T></div>}
+              <button disabled={saving || !foundFor.location_id} className="btn-maroon w-full justify-center disabled:opacity-60"><CheckCircle2 size={15} className="mr-1" />{saving ? tr('Saving…') : tr('Mark found')}</button>
             </div>
           </form>
         </div>

@@ -12,7 +12,7 @@ import { isAdminRole } from '../../../auth/access.js'
 import { useFilterableSortableTable, SortFilterPanel, SortableFilterableTh, filtersToParam } from '../../../components/common/SortableTable.jsx'
 import { StatTile, KpiGrid, Pill, Pager, inr, num, fmtDate, FilterPanel } from '../../../components/admin/ui.jsx'
 import { Receipt, amountInWords } from '../../../components/common/Receipt.jsx'
-import { AnnadanamAPI, DevoteesAPI, SettingsAPI, FestivalsAPI } from '../../../api/client.js'
+import { AnnadanamAPI, DevoteesAPI, SettingsAPI, FestivalsAPI, getErrorMessage } from '../../../api/client.js'
 import { useAuth } from '../../../auth/AuthContext.jsx'
 import { TableStates } from '../../../components/common/states.jsx'
 import ExportButtons from '../../../components/common/ExportButtons.jsx'
@@ -174,7 +174,7 @@ export function AnnadanamReceiptModal({ doc, onClose }) {
 
 // The record form (devotee → persons/rate/occasion → payment). Rendered inside a drawer;
 // it is its own <form> with a sticky footer. A registered devotee is required.
-export function AnnadanamForm({ onSaved, onCancel }) {
+export function AnnadanamForm({ onSaved }) {
   const { lang } = useLang()
   const { user } = useAuth()
   const isAdmin = isAdminRole(user)
@@ -232,7 +232,7 @@ export function AnnadanamForm({ onSaved, onCancel }) {
       })
       onSaved(created)
     } catch (err) {
-      setSaveErr(err?.detail || tr('Could not save the annadanam receipt. Please try again.'))
+      setSaveErr(getErrorMessage(err, tr('Could not save the annadanam receipt. Please try again.')))
     } finally {
       setSaving(false)
     }
@@ -350,11 +350,14 @@ export function AnnadanamForm({ onSaved, onCancel }) {
         </div>
       </div>
       {saveErr && <div className="px-6 pt-3 text-[0.75rem] text-red-600">{saveErr}</div>}
-      {/* Small buttons with short names, like the Donations form (client, 2026-11-26): Cancel · Reset · Print */}
-      <div className="px-6 py-4 border-t border-gray-100 flex items-center justify-end gap-3 sticky bottom-0 bg-white">
-        <button type="button" onClick={onCancel} className="btn-outline !py-2 !px-4 !text-[0.875rem]"><T>Cancel</T></button>
+      {/* Reset · Save (2026-12-09). Save records it and opens the receipt, which has its own Print Receipt
+          button; no Cancel — the drawer's X closes it */}
+      <div className="px-6 py-4 border-t border-gray-100 sticky bottom-0 bg-white">
+      {!m.devotee && <div className="text-[0.6875rem] text-gray-400 text-right mb-2"><T>Pick a devotee to save.</T></div>}
+      <div className="flex items-center justify-end gap-3">
         <ResetButton onReset={reset} disabled={saving} className="!py-2 !px-4 !text-[0.875rem] !gap-1.5" />
-        <button type="submit" disabled={!m.devotee || saving} title={tr('Save Payment & Generate Receipt')} className="btn-maroon !py-2 !px-5 !text-[0.875rem] !gap-1.5 disabled:opacity-50">{saving ? tr('Saving…') : <><Printer size={14} />{tr('Print')}</>}</button>
+        <button type="submit" disabled={!m.devotee || saving} className="btn-maroon !py-2 !px-5 !text-[0.875rem] disabled:opacity-50">{saving ? tr('Saving…') : tr('Save')}</button>
+      </div>
       </div>
     </form>
   )
@@ -451,7 +454,7 @@ export function AnnadanamRegister() {
     })
     if (!res) return
     try { await AnnadanamAPI.void(a.id, res.reason.trim()); toast(tr('Receipt voided.')); load() }
-    catch (ex) { toast(ex?.detail || tr('Could not void this receipt.'), 'error') }
+    catch (ex) { toast(getErrorMessage(ex, tr('Could not void this receipt.')), 'error') }
   }
 
   const load = useCallback(async () => {
@@ -463,7 +466,7 @@ export function AnnadanamRegister() {
       ])
       setRows(d.items); setTotal(d.total); if (s) setStats(s)
     } catch (ex) {
-      setLoadErr(ex?.detail || tr("Couldn't load records — check your connection and retry."))
+      setLoadErr(getErrorMessage(ex, tr("Couldn't load records — check your connection and retry.")))
       setRows([])
     } finally {
       setLoading(false)

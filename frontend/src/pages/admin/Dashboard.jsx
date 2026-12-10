@@ -11,6 +11,8 @@ import { DateField } from '../../components/common/Field.jsx'
 import { toast } from '../../components/common/Dialog.jsx'
 import FitText from '../../components/common/FitText.jsx'
 import { KpiGrid } from '../../components/admin/ui.jsx'
+import { ErrorBlock } from '../../components/common/states.jsx'
+import { todayIST } from '../../lib/slots.js'
 import { T, tr, personName, useLang, stamp, clock12 } from '../../i18n/LanguageContext.jsx'
 import { useFilterParams } from '../../hooks/useUrlState.js'
 import { statusChip } from '../../lib/bookingStatus.js'
@@ -120,7 +122,8 @@ export default function Dashboard() {
   const seesBookings = hasModule('Bookings')
 
   const [d, setD] = useState(null)
-  const todayISO = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })   // IST, not UTC
+  const [loadErr, setLoadErr] = useState(false)   // a failed load shows an error + Retry, not "Loading…" forever
+  const todayISO = todayIST()   // IST, not UTC
   const monthStartISO = todayISO.slice(0, 8) + '01'
   // filters - persisted in URL for state preservation across navigation
   const { start, setStart, end, setEnd, setFilters } = useFilterParams({
@@ -130,7 +133,7 @@ export default function Dashboard() {
   // "Pooja Bookings" counts bookings MADE in the period → open All bookings on the same dates (by=booked)
   const bookingsLink = `/admin/bookings?by=booked&start=${d?.range?.start || start}&end=${d?.range?.end || end}`
   const load = useCallback(
-    () => DashboardAPI.get({ start, end }).then(setD).catch(() => setD(null)),
+    () => { setLoadErr(false); return DashboardAPI.get({ start, end }).then(setD).catch(() => { setD(null); setLoadErr(true) }) },
     [start, end],
   )
   // Manual refresh with visible feedback — a fetch that returns identical data
@@ -146,7 +149,8 @@ export default function Dashboard() {
   // translates while the numerals stay put.
   const rangeLabel = (d?.range?.label || '').replace(/[A-Za-z]{3,}/g, (w) => tr(w))
   const setPreset = (from, to) => { setFilters({ start: from, end: to }) }
-  const shift = (days) => { const t = new Date(); t.setDate(t.getDate() - days); return t.toISOString().slice(0, 10) }
+  // N days before today's IST date (the UTC date is a day behind between 00:00 and 05:30 IST)
+  const shift = (days) => { const t = new Date(`${todayISO}T00:00:00Z`); t.setUTCDate(t.getUTCDate() - days); return t.toISOString().slice(0, 10) }
   const activePreset = () => {
     if (start === todayISO && end === todayISO) return 'today'
     if (start === shift(6) && end === todayISO) return '7d'
@@ -194,7 +198,8 @@ export default function Dashboard() {
       </div>
 
       {/* Loading state */}
-      {!d && (
+      {!d && loadErr && <ErrorBlock onRetry={load} />}
+      {!d && !loadErr && (
         <div className="flex items-center justify-center py-12 text-gray-600" role="status" aria-live="polite">
           <Loader2 size={24} className="animate-spin mr-3" aria-hidden="true" />
           <span className="text-sm"><T>Loading dashboard data...</T></span>
@@ -247,7 +252,7 @@ export default function Dashboard() {
 
         {/* Week chart */}
         {seesBookings && <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-5 overflow-x-auto">
-          <h3 className="font-serif text-lg font-bold text-maroon-800"><T>Pooja Bookings</T>{' '}<span className="text-xs font-sans font-normal text-gray-600">– {ap === 'today' ? tr('This Week') : rangeLabel}</span></h3>
+          <h3 className="font-serif text-lg font-bold text-maroon-800"><T>Pooja Bookings</T>{' '}<span className="text-xs font-sans font-normal text-gray-600">– {ap === 'today' ? tr('Today') : rangeLabel}</span></h3>
           <div className="text-[0.6875rem] text-gray-600 mt-0.5"><T>No. of Bookings</T></div>
           {d && <BarChart days={d.week_chart.days} />}
           <div className="grid grid-cols-3 gap-2 mt-4 pt-4 border-t border-gray-100 text-center">

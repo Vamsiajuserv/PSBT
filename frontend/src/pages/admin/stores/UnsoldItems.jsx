@@ -46,9 +46,10 @@ export default function UnsoldItems() {
   const chosen = view.filter((r) => picked[r.id])   // only ticked pieces still on screen
   const oneType = useMemo(() => new Set(chosen.map((r) => r.category_id)).size <= 1, [chosen])
   const reauction = () => {
-    // Suggest the lowest price these pieces were last offered at; staff can lower it further
+    // Each piece starts at the price it was last offered at (per piece, 2026-12-10); staff can change it
     const bases = chosen.map((r) => r.last_base_price).filter((v) => v != null)
-    setPreset({ category_id: chosen[0].category_id, piece_ids: chosen.map((r) => r.id), base_price: bases.length ? Math.min(...bases) : '' })
+    setPreset({ category_id: chosen[0].category_id, piece_ids: chosen.map((r) => r.id), base_price: bases.length ? Math.min(...bases) : '',
+      prices: Object.fromEntries(chosen.filter((r) => r.last_base_price != null).map((r) => [r.id, r.last_base_price])) })
   }
 
   // Committee only: the Open Sale price is their decision (that price is the approval)
@@ -58,10 +59,12 @@ export default function UnsoldItems() {
     const res = await promptDialog({ title: `${tr('Move to Open Sale')} (${chosen.length})`, confirmLabel: tr('Move to Open Sale'),
       message: `${chosen.map((r) => r.tag_id).join(', ')} — ${tr('Counter staff will sell each piece at this price.')}`,
       fields: [{ k: 'price', label: tr('Open Sale price per piece (₹)'), type: 'number', required: true },
-        ...bundles.map((r) => ({ k: `n${r.id}`, label: `${r.tag_id}: ${tr('How many?')} (1 – ${r.pieces})`, type: 'number', required: true, defaultValue: String(r.pieces) }))] })
+        ...bundles.map((r) => ({ k: `n${r.id}`, label: `${r.tag_id}: ${tr('How many?')} (1 – ${r.pieces})`, type: 'number', prefix: '', required: true, defaultValue: String(r.pieces) }))] })
     if (!res) return
-    const pieces = Object.fromEntries(bundles.map((r) => [r.id, Math.round(Number(res[`n${r.id}`]))]))
-    const bad = bundles.find((r) => !(pieces[r.id] >= 1 && pieces[r.id] <= r.pieces))
+    // checked here first (form rules, 2026-12-09): a price above zero, whole pieces
+    if (!(Number(res.price) > 0)) { toast(tr('Enter a price above zero.'), 'error'); return }
+    const pieces = Object.fromEntries(bundles.map((r) => [r.id, Number(res[`n${r.id}`])]))
+    const bad = bundles.find((r) => !(Number.isInteger(pieces[r.id]) && pieces[r.id] >= 1 && pieces[r.id] <= r.pieces))
     if (bad) { toast(`${bad.tag_id}: ${tr('enter how many pieces — 1 to')} ${bad.pieces}.`, 'error'); return }
     try {
       await StoresAPI.moveToOpenSale({ piece_ids: chosen.map((r) => r.id), price: Number(res.price), pieces })

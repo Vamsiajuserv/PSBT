@@ -10,6 +10,7 @@ import { SchedulesAPI, PoojasAPI, PoojarisAPI, SettingsAPI, getErrorMessage } fr
 import { Select, DateField, MultiSelect } from '../../components/common/Field.jsx'
 import { T, tr, clock12, personName, useLang } from '../../i18n/LanguageContext.jsx'
 import { useFilterParams } from '../../hooks/useUrlState.js'
+import ResetButton from '../../components/common/ResetButton.jsx'
 
 const RECURRING = 'Recurring'
 const ONE_TIME = 'One-Time'
@@ -111,7 +112,7 @@ export default function PoojariSchedule() {
 
   // ── Drawer ──
   const set = (patch) => setDrawer((d) => ({ ...d, data: { ...d.data, ...patch } }))
-  const openNew = (patch = {}) => setDrawer({ data: { ...emptyForm(), ...patch }, err: '' })
+  const openNew = (patch = {}) => setDrawer({ data: { ...emptyForm(), ...patch }, err: '', patch })
   const openEdit = (s) => setDrawer({
     id: s.id, row: s, err: '',
     data: { ...emptyForm(), poojari_id: String(s.poojari_id || ''), schedule_type: s.schedule_type, pooja_ids: s.pooja_id ? [String(s.pooja_id)] : [],
@@ -141,10 +142,19 @@ export default function PoojariSchedule() {
     && (o.schedule_type === RECURRING || (o.start_time || '') === slotStart))
 
   const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)   // one click saves once (FORM-RULES 2026-12-09)
   async function save(e) {
     e.preventDefault()
-    if (saving) return
-    setDrawer((x) => ({ ...x, err: '' }))
+    if (saving || savingRef.current) return
+    // Every field is checked before sending (FORM-RULES 2026-12-09); the server checks the same
+    const err = !d.poojari_id ? tr('Select Poojari')
+      : !d.pooja_ids.length ? tr('Select Pooja(s)')
+      : d.schedule_type === ONE_TIME && !d.schedule_date ? tr('Select the date for this one-time assignment.')
+      : d.schedule_type === ONE_TIME && !drawer.id && d.schedule_date < todayISO() ? tr('The date cannot be in the past.')
+      : ''
+    setDrawer((x) => ({ ...x, err }))
+    if (err) return
+    savingRef.current = true
     setSaving(true)
     try {
       if (drawer.id) {
@@ -168,6 +178,7 @@ export default function PoojariSchedule() {
     } catch (ex) {
       setDrawer((x) => ({ ...x, err: getErrorMessage(ex, tr('Failed to save schedule.')) }))
     } finally {
+      savingRef.current = false
       setSaving(false)
     }
   }
@@ -412,10 +423,14 @@ export default function PoojariSchedule() {
             </div>
 
             {drawer.err && <div className="px-6 py-2 text-[0.8125rem] text-red-600 bg-red-50 border-t border-red-100">{drawer.err}</div>}
-            <div className="px-6 py-4 border-t border-gray-100 flex gap-3 sticky bottom-0 bg-white">
-              <button type="button" onClick={() => setDrawer(null)} className="btn-outline flex-1 justify-center"><T>Cancel</T></button>
-              <button disabled={!d.pooja_ids.length || !d.poojari_id || saving} className="btn-maroon flex-1 justify-center disabled:opacity-50">
+            {/* Reset · main (FORM-RULES 2026-12-09); no Cancel — the X / a click outside closes the drawer */}
+            <div className="px-6 py-4 border-t border-gray-100 sticky bottom-0 bg-white">
+              {(!d.pooja_ids.length || !d.poojari_id) && <div className="text-[0.6875rem] text-gray-400 text-right mb-2"><T>Pick a poojari and the pooja(s) to save.</T></div>}
+              <div className="flex gap-3">
+              <ResetButton disabled={saving} onReset={() => (drawer.id ? openEdit(drawer.row) : openNew(drawer.patch))} className="justify-center shrink-0" />
+              <button type="submit" disabled={!d.pooja_ids.length || !d.poojari_id || saving} className="btn-maroon flex-1 justify-center disabled:opacity-50">
                 <Save size={15} />{' '}{saving ? tr('Saving…') : !drawer.id && d.pooja_ids.length > 1 ? `${tr('Save')} (${d.pooja_ids.length})` : tr('Save Schedule')}</button>
+              </div>
             </div>
           </form>
         </div>

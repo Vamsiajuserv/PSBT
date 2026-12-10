@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Tag, PackageCheck, AlertTriangle, CheckCircle2 } from 'lucide-react'
+import { Tag, PackageCheck, AlertTriangle, CheckCircle2, X } from 'lucide-react'
 import { PageTitle, Pill, Pager, inr, fmtDate, fmtStamp } from '../../../components/admin/ui.jsx'
 import { StoresAPI, getErrorMessage } from '../../../api/client.js'
 import { useAuth } from '../../../auth/AuthContext.jsx'
@@ -90,6 +90,7 @@ export default function PendingTagging() {
       message: `${s.receipt_no} · ${what}. ${tr('The receipt is settled at what the store received.')}`,
       fields: [{ k: 'note', label: tr('Reason'), required: true, placeholder: tr('e.g. Receipt corrected at counter') }] })
     if (!res) return
+    if (res.note.trim().length < 5) { toast(tr('Enter the reason (at least 5 characters).'), 'error'); return }
     try { await StoresAPI.closeShortage(s.id, res.note.trim()); done(`${s.short_code}: ${tr('shortage closed.')}`) }
     catch (ex) { toast(errText(ex, 'Could not close the shortage.'), 'error') }
   }
@@ -236,14 +237,26 @@ function ReceiveDialog({ row, rest, fewer, onClose, onDone }) {
   const [reason, setReason] = useState('')
   const [note, setNote] = useState('')
   const [saving, setSaving] = useState(false)
+  const busy = useRef(false)                    // one click saves once
   const got = Number(n)
   const valid = n !== '' && Number.isFinite(got) && got >= tagged && (!fewer || got < billed) && (!cons || rest || !!loc)
   const short = !rest && valid && got < billed - (weight ? 0.01 : 0)
+  // Every field checked here first (form rules, 2026-12-09); the first problem shows above the buttons
+  // and keeps Confirm greyed out. The server refuses the same.
+  const why = n === '' || !Number.isFinite(got) || (rest && got <= 0) ? tr('Enter how much was received.')
+    : !cons && !weight && !Number.isInteger(got) ? tr('Enter a whole number of pieces.')
+    : got > (rest ? left : billed) + (weight ? 0.01 : 0) ? (rest ? tr('More than is still short.') : tr('More than the counter receipt — ask the counter to correct the receipt first.'))
+    : got < tagged ? `${tr('Already tagged')}: ${amt(tagged)} — ${tr('enter at least that.')}`
+    : fewer && got >= billed ? tr('Enter fewer than the receipt says.')
+    : cons && !rest && !loc ? tr('Choose the location where it is kept.')
+    : cons && !rest && expiry && row.date && expiry < row.date ? tr('The best-before date cannot be before the day it was received.')
+    : short && !reason ? tr('Choose why fewer arrived than the receipt says.')
+    : short && reason === 'Other' && !note.trim() ? tr('Write what happened (reason: Other).') : ''
 
   async function submit(e) {
     e.preventDefault()
-    if (!valid) return
-    setSaving(true)
+    if (!valid || why || busy.current) return
+    busy.current = true; setSaving(true)
     try {
       if (rest) {
         const r = await StoresAPI.receiveRest(row.donation_id, { quantity: got, note: note.trim() || null })
@@ -254,14 +267,15 @@ function ReceiveDialog({ row, rest, fewer, onClose, onDone }) {
         onDone(r.short_code ? `${ref}: ${tr('received')} ${amt(got)} — ${r.short_code} ${tr('opened for the rest.')}`
           : cons ? `${ref}: ${tr('received')} ${amt(got)} — ${tr('now in Consumables.')}` : `${ref}: ${tr('received — ready to tag.')}`)
       }
-    } catch (ex) { toast(errText(ex, 'Could not record the receipt.'), 'error') } finally { setSaving(false) }
+    } catch (ex) { toast(errText(ex, 'Could not record the receipt.'), 'error') } finally { busy.current = false; setSaving(false) }
   }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black/40" onClick={onClose} />
+      <div className="absolute inset-0 bg-black/40" onClick={() => !saving && onClose()} />
       <form onSubmit={submit} className="relative bg-white rounded-xl shadow-2xl w-full max-w-md">
-        <div className="px-5 py-4 border-b border-gray-100">
+        <div className="px-5 py-4 border-b border-gray-100 relative pr-12">
+          <button type="button" disabled={saving} onClick={onClose} className="absolute right-4 top-4 text-gray-400 hover:text-maroon-700" aria-label={tr('Close')}><X size={20} /></button>
           <h3 className="font-serif text-lg font-bold text-maroon-800">{rest ? tr('Received the rest') : fewer ? tr('Fewer arrived') : tr('Receive')} — <span className="font-mono">{ref}</span></h3>
           <div className="text-[0.75rem] text-gray-500">{tr(row.item_name)} · {personName({ name: row.donor_name })}{row.billed_by ? ` · ${tr('billed by')} ${staffName(row.billed_by)}` : ''}</div>
         </div>
@@ -293,11 +307,14 @@ function ReceiveDialog({ row, rest, fewer, onClose, onDone }) {
             <input className="input" maxLength={300} required={short && reason === 'Other'} value={note} onChange={(e) => setNote(e.target.value)}
               placeholder={tr('e.g. 1 pancha still at the counter')} /></div>
         </div>
-        <div className="px-5 py-4 border-t border-gray-100 flex gap-3">
-          <button type="button" onClick={onClose} className="btn-outline flex-1 justify-center"><T>Cancel</T></button>
-          {/* Reset (client, 2026-11-20): back to the values shown when this receipt's form opened */}
-          <ResetButton onReset={() => { setN(startN); setReason(''); setNote(''); setLoc(''); setExpiry(row.expiry_date || '') }} disabled={saving} className="justify-center !px-3 shrink-0" />
-          <button disabled={saving || !valid} className="btn-maroon flex-1 justify-center disabled:opacity-60"><PackageCheck size={15} className="mr-1" />{saving ? tr('Saving…') : tr('Confirm received')}</button>
+        {/* Form rules (2026-12-09): no Cancel — the X and a click outside close it; Reset only on the long
+            consumable form (amount, location, best before, reason, note) */}
+        <div className="px-5 py-4 border-t border-gray-100">
+          {why && !saving && <div className="text-[0.75rem] text-red-600 mb-2">{why}</div>}
+          <div className="flex gap-3">
+          {cons && !rest && <ResetButton onReset={() => { setN(startN); setReason(''); setNote(''); setLoc(''); setExpiry(row.expiry_date || '') }} disabled={saving} className="justify-center !px-3 shrink-0" />}
+          <button disabled={saving || !valid || !!why} className="btn-maroon flex-1 justify-center disabled:opacity-60"><PackageCheck size={15} className="mr-1" />{saving ? tr('Saving…') : tr('Confirm received')}</button>
+          </div>
         </div>
       </form>
     </div>
@@ -317,17 +334,28 @@ function HundiReceiveDialog({ row, rest, onClose, onDone }) {
   const [reason, setReason] = useState('')
   const [note, setNote] = useState('')
   const [saving, setSaving] = useState(false)
+  const busy = useRef(false)                    // one click saves once
   const left = (l) => (rest ? l.short : l.counted)
   const got = (l) => (l.mode === 'value' ? (vals[l.line_id] ? 1 : 0) : Number(vals[l.line_id]))
   const valid = base.every((l) => l.mode === 'value' || (vals[l.line_id] !== '' && Number.isFinite(got(l)) && got(l) >= 0))
   const shortOf = (l) => Math.max(0, left(l) - got(l))
   const shortLines = !rest && valid ? base.filter((l) => shortOf(l) > (l.mode === 'weight' ? 0.01 : 0)) : []
   const set = (id, v) => setVals((x) => ({ ...x, [id]: v }))
+  // Every line checked here first (form rules, 2026-12-09); the server refuses the same
+  const blank = base.find((l) => l.mode !== 'value' && (vals[l.line_id] === '' || !Number.isFinite(got(l)) || got(l) < 0))
+  const notWhole = base.find((l) => l.mode === 'count' && !Number.isInteger(got(l)))
+  const over = base.find((l) => l.mode !== 'value' && got(l) > left(l) + (l.mode === 'weight' ? 0.01 : 0))
+  const why = blank ? `${tr(blank.item_name)}: ${tr('Enter how much was received.')}`
+    : notWhole ? `${tr(notWhole.item_name)}: ${tr('Enter a whole number of pieces.')}`
+    : over ? `${tr(over.item_name)}: ${rest ? tr('More than is still short.') : tr('More than the committee counted.')}`
+    : rest && !base.some((l) => got(l) > 0) ? tr('Enter what arrived.')
+    : shortLines.length && !reason ? tr('Choose why less arrived than the committee counted.')
+    : shortLines.length && reason === 'Other' && !note.trim() ? tr('Write what happened (reason: Other).') : ''
 
   async function submit(e) {
     e.preventDefault()
-    if (!valid) return
-    setSaving(true)
+    if (!valid || why || busy.current) return
+    busy.current = true; setSaving(true)
     const lines = base.map((l) => (l.mode === 'value' ? { line_id: l.line_id, received: !!vals[l.line_id] } : { line_id: l.line_id, quantity: got(l) }))
     try {
       if (rest) {
@@ -337,14 +365,15 @@ function HundiReceiveDialog({ row, rest, onClose, onDone }) {
         const r = await StoresAPI.receiveHundi(hid, { lines, reason: shortLines.length ? reason : null, note: note.trim() || null })
         onDone(r.short_code ? `${ref}: ${tr('received')} — ${r.short_code} ${tr('opened for the rest.')}` : `${ref}: ${tr('received — ready to tag.')}`)
       }
-    } catch (ex) { toast(errText(ex, 'Could not record the receipt.'), 'error') } finally { setSaving(false) }
+    } catch (ex) { toast(errText(ex, 'Could not record the receipt.'), 'error') } finally { busy.current = false; setSaving(false) }
   }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black/40" onClick={onClose} />
+      <div className="absolute inset-0 bg-black/40" onClick={() => !saving && onClose()} />
       <form onSubmit={submit} className="relative bg-white rounded-xl shadow-2xl w-full max-w-lg">
-        <div className="px-5 py-4 border-b border-gray-100">
+        <div className="px-5 py-4 border-b border-gray-100 relative pr-12">
+          <button type="button" disabled={saving} onClick={onClose} className="absolute right-4 top-4 text-gray-400 hover:text-maroon-700" aria-label={tr('Close')}><X size={20} /></button>
           <h3 className="font-serif text-lg font-bold text-maroon-800">{rest ? tr('Received the rest') : tr('Receive')} — <span className="font-mono">{ref}</span></h3>
           <div className="text-[0.75rem] text-gray-500">{tr('Committee verified')}{row.verified_by ? ` · ${staffName(row.verified_by)}` : ''} · {tr('Custody')}: {tr(row.store_location || '—')}{row.custodian ? ` · ${staffName(row.custodian)}` : ''}</div>
         </div>
@@ -377,11 +406,14 @@ function HundiReceiveDialog({ row, rest, onClose, onDone }) {
             <input className="input" maxLength={300} required={!!shortLines.length && reason === 'Other'} value={note} onChange={(e) => setNote(e.target.value)}
               placeholder={tr('e.g. Silver lamp still with the counting team')} /></div>
         </div>
-        <div className="px-5 py-4 border-t border-gray-100 flex gap-3">
-          <button type="button" onClick={onClose} className="btn-outline flex-1 justify-center"><T>Cancel</T></button>
-          {/* Reset (client, 2026-11-20): back to the values shown when this receipt's form opened */}
-          <ResetButton onReset={() => { setVals(startVals()); setReason(''); setNote('') }} disabled={saving} className="justify-center !px-3 shrink-0" />
-          <button disabled={saving || !valid} className="btn-maroon flex-1 justify-center disabled:opacity-60"><PackageCheck size={15} className="mr-1" />{saving ? tr('Saving…') : tr('Confirm received')}</button>
+        {/* Form rules (2026-12-09): no Cancel — the X and a click outside close it; Reset only when there
+            are many lines to fill (3+ counted lines, plus reason and note) */}
+        <div className="px-5 py-4 border-t border-gray-100">
+          {why && !saving && <div className="text-[0.75rem] text-red-600 mb-2">{why}</div>}
+          <div className="flex gap-3">
+          {base.length >= 3 && <ResetButton onReset={() => { setVals(startVals()); setReason(''); setNote('') }} disabled={saving} className="justify-center !px-3 shrink-0" />}
+          <button disabled={saving || !valid || !!why} className="btn-maroon flex-1 justify-center disabled:opacity-60"><PackageCheck size={15} className="mr-1" />{saving ? tr('Saving…') : tr('Confirm received')}</button>
+          </div>
         </div>
       </form>
     </div>

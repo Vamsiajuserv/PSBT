@@ -174,6 +174,10 @@ _TEMPLE_FORMATS = {
 
 
 def _validate_temple_settings(body_dict: dict) -> None:
+    # Required on the Temple Information form (*) — never saved blank (FORM-RULES 2026-12-09)
+    for key, msg in (("temple_name", "Enter the temple name."), ("short_name", "Enter the temple's short name.")):
+        if key in body_dict and not str(body_dict[key] or "").strip():
+            raise HTTPException(422, msg)
     for key, (pattern, msg) in _TEMPLE_FORMATS.items():
         if key not in body_dict:
             continue
@@ -244,6 +248,12 @@ def _validate_booking_settings(body_dict: dict) -> None:
         if not raw.isdigit():
             raise HTTPException(422, "Big donation alert amount must be a whole number of rupees (0 = no alert).")
         body_dict["alert_big_donation_amount"] = raw
+    if "max_login_attempts" in body_dict:
+        # 0 or a negative number would lock every account out (login checks failures >= this).
+        raw = str(body_dict["max_login_attempts"] or "").strip()
+        if not raw.isdigit() or not 1 <= int(raw) <= 100:
+            raise HTTPException(422, "Max login attempts must be a whole number from 1 to 100.")
+        body_dict["max_login_attempts"] = str(int(raw))
 
 
 @router.get("/config")

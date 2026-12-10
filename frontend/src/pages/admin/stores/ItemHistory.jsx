@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, Pencil, Save } from 'lucide-react'
+import { ArrowLeft, Pencil, Save, X } from 'lucide-react'
 import { PageTitle, Pill, inr, num, fmtDate, fmtStamp } from '../../../components/admin/ui.jsx'
 import { StoresAPI, getErrorMessage } from '../../../api/client.js'
 import { T, tr, gramUnit } from '../../../i18n/LanguageContext.jsx'
@@ -117,10 +117,15 @@ function CorrectDialog({ item, form, setForm, onDone }) {
   const detailsChanged = !same(form.description, item.description) || !same(form.details, item.details)
     || (weight && Number(form.weight_g) !== Number(item.weight_g))
   const deityChanged = !!form.deity_used !== !!item.deity_used
+  const busy = useRef(false)                    // one click saves once
+  // every field checked here first (form rules, 2026-12-09); the server refuses the same
+  const why = !detailsChanged && !deityChanged ? tr('Nothing was changed.')
+    : weight && !(Number(form.weight_g) > 0) ? tr('Enter the weight (g).')
+    : form.reason.trim().length < 5 ? tr('Enter the reason for the correction (at least 5 characters).') : ''
   async function submit(e) {
     e.preventDefault()
-    if (!detailsChanged && !deityChanged) { toast(tr('Nothing was changed.'), 'error'); return }
-    setSaving(true)
+    if (why || busy.current) return
+    busy.current = true; setSaving(true)
     try {
       let d = null
       if (detailsChanged) {
@@ -136,13 +141,14 @@ function CorrectDialog({ item, form, setForm, onDone }) {
       }
       toast(d?.pending_change && !item.pending_change ? `${item.tag_id}: ${tr('a lower weight was sent to the committee.')}` : `${item.tag_id}: ${tr('details corrected.')}`)
       onDone(d)
-    } catch (ex) { toast(tr(getErrorMessage(ex, 'Could not save the correction.')).replace(/^Value error, /, ''), 'error') } finally { setSaving(false) }
+    } catch (ex) { toast(tr(getErrorMessage(ex, 'Could not save the correction.')).replace(/^Value error, /, ''), 'error') } finally { busy.current = false; setSaving(false) }
   }
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black/40" onClick={() => setForm(null)} />
+      <div className="absolute inset-0 bg-black/40" onClick={() => !saving && setForm(null)} />
       <form onSubmit={submit} className="relative bg-white rounded-xl shadow-2xl w-full max-w-md">
-        <div className="px-5 py-4 border-b border-gray-100"><h3 className="font-serif text-lg font-bold text-maroon-800">{tr('Correct details')} — <span className="font-mono">{item.tag_id}</span></h3>
+        <div className="px-5 py-4 border-b border-gray-100 relative pr-12">
+          <button type="button" disabled={saving} onClick={() => setForm(null)} className="absolute right-4 top-4 text-gray-400 hover:text-maroon-700" aria-label={tr('Close')}><X size={20} /></button><h3 className="font-serif text-lg font-bold text-maroon-800">{tr('Correct details')} — <span className="font-mono">{item.tag_id}</span></h3>
           <div className="text-[0.75rem] text-gray-500">{tr('The change and the reason are kept in the piece\'s history.')}</div></div>
         <div className="px-5 py-4 space-y-3">
           <div><label className="label"><T>Description</T></label><input className="input" maxLength={200} value={form.description} onChange={(e) => set({ description: e.target.value })} /></div>
@@ -160,9 +166,10 @@ function CorrectDialog({ item, form, setForm, onDone }) {
           </div>
           <div><label className="label"><T>Reason *</T></label><input required minLength={5} maxLength={300} className="input" value={form.reason} onChange={(e) => set({ reason: e.target.value })} placeholder={tr('e.g. Description typed wrong at tagging')} /></div>
         </div>
-        <div className="px-5 py-4 border-t border-gray-100 flex gap-3">
-          <button type="button" onClick={() => setForm(null)} className="btn-outline flex-1 justify-center"><T>Cancel</T></button>
-          <button disabled={saving} className="btn-maroon flex-1 justify-center disabled:opacity-60"><Save size={15} className="mr-1" />{saving ? tr('Saving…') : tr('Save correction')}</button>
+        {/* one main button (form rules, 2026-12-09): no Cancel — the X and a click outside close it */}
+        <div className="px-5 py-4 border-t border-gray-100">
+          {why && <div className="text-[0.6875rem] text-gray-400 text-right mb-2">{why}</div>}
+          <button disabled={saving || !!why} className="btn-maroon w-full justify-center disabled:opacity-60"><Save size={15} className="mr-1" />{saving ? tr('Saving…') : tr('Save correction')}</button>
         </div>
       </form>
     </div>

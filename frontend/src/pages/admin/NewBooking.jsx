@@ -5,7 +5,7 @@ import {
   IndianRupee, Printer, Plus, CreditCard, Ticket, Moon, Car, AlertTriangle, FileText, Loader2, ShoppingBag, Trash2,
 } from 'lucide-react'
 import PaymentQr from '../../components/common/PaymentQr.jsx'
-import { DevoteesAPI, PoojasAPI, BookingsAPI, PoojarisAPI, FestivalsAPI, AlmanacAPI, SettingsAPI } from '../../api/client.js'
+import { DevoteesAPI, PoojasAPI, BookingsAPI, PoojarisAPI, FestivalsAPI, AlmanacAPI, SettingsAPI, getErrorMessage } from '../../api/client.js'
 import { fmtDate } from '../../components/admin/ui.jsx'
 import { TicketShell } from '../../components/admin/BookingTicket.jsx'
 import { toast, confirmDialog } from '../../components/common/Dialog.jsx'
@@ -14,7 +14,7 @@ import ParticipantsInput from '../../components/common/ParticipantsInput.jsx'
 import ResetButton from '../../components/common/ResetButton.jsx'
 import usePickList from '../../hooks/usePickList.js'
 import { T, tr, clock12, useLang, personName, teTerm } from '../../i18n/LanguageContext.jsx'
-import { sanitizePhone, sanitizeName, validatePhone, validateEmail, sanitizeVehicle } from '../../lib/validation.js'
+import { sanitizePhone, sanitizeName, validatePhone, validateEmail, sanitizeVehicle, validateName } from '../../lib/validation.js'
 import { GOTHRAMS, NAKSHATRAMS, RASHIS } from '../../lib/sankalpam.js'
 import { addDaysISO, planValidUntil, planSpan } from '../../lib/planTerms.js'
 import { festDaysLeftMsg, festTicketNote } from '../../lib/festivalPlan.js'
@@ -377,6 +377,7 @@ export default function NewBooking() {
   const [method, setMethod] = useState('')          // nothing pre-selected — ask the devotee
   const [utr, setUtr] = useState('')
   const [busy, setBusy] = useState(false)
+  const payingRef = useRef(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState(null)        // { tickets: [...], paidAt, method, utr, total }
 
@@ -410,8 +411,12 @@ export default function NewBooking() {
     setQuickAdd({ name: isMobile ? '' : q, mobile: isMobile ? q : '', email: '', country_code: '+91' })
   }
   async function saveQuickAdd() {
+    if (qaBusy) return
     setQaErr('')
     if (!quickAdd.name.trim() || !quickAdd.mobile.trim()) { setQaErr(tr('Name and mobile are required.')); return }
+    // the same name rule as Add Devotee and the server (FORM-RULES 2026-12-09)
+    const nameCheck = validateName(quickAdd.name)
+    if (!nameCheck.valid) { setQaErr(nameCheck.error); return }
     // Mobile and email are both checked, so both show together when both are wrong (client, 2026-11-26)
     let mob = ''
     if ((quickAdd.country_code || '+91') === '+91') {
@@ -425,7 +430,7 @@ export default function NewBooking() {
     try {
       const d = await DevoteesAPI.create({ name: quickAdd.name.trim(), mobile: quickAdd.mobile.trim(), email: quickAdd.email.trim() || undefined })
       setDevotee(d); setQuickAdd(null); setDevResults(null); setDevQ('')
-    } catch (ex) { setQaErr(ex.detail || tr('Could not create devotee.')) } finally { setQaBusy(false) }
+    } catch (ex) { setQaErr(getErrorMessage(ex, tr('Could not create devotee.'))) } finally { setQaBusy(false) }
   }
   async function search() {
     const q = devQ.trim()
@@ -444,11 +449,13 @@ export default function NewBooking() {
   }
 
   async function pay() {
+    if (busy || payingRef.current) return   // one click pays once (FORM-RULES 2026-12-09)
     setError('')
     if (payIssue) { setError(payIssue); return }
     const repeats = lines.filter((l) => l.sameDay)
     if (repeats.length && !(await confirmDialog({ title: tr('Already booked'), confirmLabel: tr('Book again'),
       message: repeats.map((l) => tr(l.sameDay.message)).join('\n') + '\n\n' + tr('Book this pooja again?') }))) return
+    payingRef.current = true
     setBusy(true)
     try {
       const res = await BookingsAPI.bulkQuickCreate({
@@ -484,8 +491,8 @@ export default function NewBooking() {
         total: res.success.reduce((t, s) => t + Number(s.amount || 0), 0),
       })
     } catch (err) {
-      setError(`${tr(err.detail || 'Payment failed. Please try again.')} ${tr('Nothing was booked.')}`)
-    } finally { setBusy(false) }
+      setError(`${tr(getErrorMessage(err, 'Payment failed. Please try again.'))} ${tr('Nothing was booked.')}`)
+    } finally { payingRef.current = false; setBusy(false) }
   }
 
   function startNew() {
@@ -693,7 +700,7 @@ export default function NewBooking() {
                   <button type="button" onClick={() => setQuickAdd(null)} className="text-gray-400 hover:text-red-600 rounded-lg p-1" aria-label={tr('Close')}><X size={16} aria-hidden="true" /></button>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div><label className="label"><T>Full Name *</T></label><input autoFocus className="input" aria-label={tr('Full name')} placeholder={tr('Full Name')} value={quickAdd.name} onChange={(e) => setQuickAdd((q) => ({ ...q, name: sanitizeName(e.target.value) }))} /></div>
+                  <div><label className="label"><T>Full Name *</T></label><input autoFocus maxLength={120} className="input" aria-label={tr('Full name')} placeholder={tr('Full Name')} value={quickAdd.name} onChange={(e) => setQuickAdd((q) => ({ ...q, name: sanitizeName(e.target.value) }))} /></div>
                   <div>
                     <label className="label"><T>Mobile Number *</T></label>
                     <div className="flex">
@@ -708,7 +715,7 @@ export default function NewBooking() {
                     </div>
                     {qaMobileError && <p className="text-[0.6875rem] text-red-600 mt-1 font-medium">{qaMobileError}</p>}
                   </div>
-                  <div><label className="label"><T>Email (optional)</T></label><input type="text" inputMode="email" autoComplete="email" className={`input ${qaEmailError ? 'border-red-400' : ''}`} aria-label={tr('Email')} placeholder={tr('email@example.com')} value={quickAdd.email}
+                  <div><label className="label"><T>Email (optional)</T></label><input type="text" inputMode="email" autoComplete="email" maxLength={160} className={`input ${qaEmailError ? 'border-red-400' : ''}`} aria-label={tr('Email')} placeholder={tr('email@example.com')} value={quickAdd.email}
                     onChange={(e) => { const v = e.target.value; setQuickAdd((q) => ({ ...q, email: v })); if (qaEmailError) setQaEmailError(validateEmail(v).error || '') }}
                     onBlur={(e) => setQaEmailError(validateEmail(e.target.value).error || '')} />
                     {qaEmailError && <p className="text-[0.6875rem] text-red-600 mt-1 font-medium">{qaEmailError}</p>}</div>
@@ -716,7 +723,6 @@ export default function NewBooking() {
                 {qaErr && <div className="text-[0.75rem] text-red-600 mt-2" role="alert">{qaErr}</div>}
                 <div className="flex flex-wrap items-center gap-2 mt-3">
                   <button type="button" onClick={saveQuickAdd} disabled={qaBusy} className="btn-maroon !py-2 disabled:opacity-60"><Check size={15} aria-hidden="true" /> {qaBusy ? tr('Saving…') : tr('Add & Select')}</button>
-                  <button type="button" onClick={() => setQuickAdd(null)} className="btn-outline !py-2"><T>Cancel</T></button>
                   <span className="text-[0.65rem] sm:text-[0.71875rem] text-gray-400 ml-1"><T>One devotee per mobile number. You can complete the full profile later from Devotee Management.</T></span>
                 </div>
               </div>
@@ -941,7 +947,8 @@ export default function NewBooking() {
 
           <div className="px-4 py-3 border-t border-gray-100 space-y-2">
             {error && <div className="bg-red-50 border border-red-200 text-red-700 text-[0.8125rem] rounded-lg px-3 py-2" role="alert">{error}</div>}
-            {!error && payIssue && (lines.length > 0 || picked.length > 0) && <div className="text-[0.75rem] text-amber-700">{payIssue}</div>}
+            {/* a greyed-out Confirm & Pay always says why (FORM-RULES 2026-12-09) */}
+            {!error && payIssue && <div className="text-[0.75rem] text-amber-700">{payIssue}</div>}
             <button onClick={pay} disabled={busy || !!payIssue} className="btn-maroon w-full justify-center !py-3 disabled:opacity-50">
               {busy ? <><Loader2 size={15} className="animate-spin" /> {tr('Processing…')}</> : <><CreditCard size={15} /> {tr('Confirm & Pay')} ₹{money2(total)}</>}</button>
             <div className="flex items-center gap-2">
