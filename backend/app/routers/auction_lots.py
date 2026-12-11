@@ -265,7 +265,7 @@ def collect_sale_payment(aid: int, sid: int, body: AuctionPaymentIn, request: Re
     """One buyer pays for their pieces and gets their own receipt."""
     from .misc import _au_log
     # Lock the auction and this buyer's row so a repeated request cannot record the payment twice
-    au = db.query(Auction).filter(Auction.id == aid).with_for_update().first()
+    au = db.query(Auction).filter(Auction.id == aid).with_for_update(of=Auction).first()
     if not au or not au.from_stock:
         raise HTTPException(404, "Lot auction not found")
     if au.status != "Completed":

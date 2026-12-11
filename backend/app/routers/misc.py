@@ -1244,7 +1244,7 @@ def collect_auction_payment(aid: int, body: AuctionPaymentIn, request: Request,
     """
     # Lock the row so a double-clicked / repeated request cannot record the payment twice
     # (_get_auction then refuses an already-paid auction with 409).
-    db.query(Auction).filter(Auction.id == aid).with_for_update().first()
+    db.query(Auction).filter(Auction.id == aid).with_for_update(of=Auction).first()
     au = _get_auction(db, aid)
     if au.from_stock:
         raise HTTPException(409, "This is a lot auction — collect payment from each buyer separately.")
