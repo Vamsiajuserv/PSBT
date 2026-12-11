@@ -180,7 +180,7 @@ class Lots(unittest.TestCase):
         self.assertEqual((au.status, float(au.current_amount)), ("Completed", 2000))
 
     def test_create_needs_an_active_member_and_a_date_today_or_later(self):
-        for member, words in ((None, "committee member"), (99, "Committee Member Master"), (2, "not active")):
+        for member, words in ((None, "committee member"), (99, "from the list"), (2, "not active")):
             self.assertIn(words, self.status(422, lambda: lots.create_stock_auction(stock([1], member=member), self.req,
                                                                                     self.db, self.counter)))
         self.assertIn("past", self.status(422, lambda: self.create(ids=[1], when=TODAY - timedelta(days=1))))

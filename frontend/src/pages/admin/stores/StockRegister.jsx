@@ -198,7 +198,7 @@ export default function StockRegister() {
       {/* 2026-12-08 (client): the "Track item" box went — the search below finds a piece by its ID (or a sticker
           scan), and its row opens the history. 2026-12-10: the General Stock | Consumable Stock tabs moved to
           their own centred row under the title, so they sit in the same place on both screens */}
-      <PageTitle title={tr('Stock Register')} subtitle={tr('Every tagged piece — where it is and where it went.')}
+      <PageTitle middle={<StoresTabs group="stock" />} title={tr('Stock Register')} subtitle={tr('Every tagged piece — where it is and where it went.')}
         actions={<span className="inline-flex flex-wrap items-center gap-2">
           {canPlace && pickedAwaiting.length > 0 && <button onClick={() => setPlaceFor({ items: pickedAwaiting, location_id: '', note: '' })} className="btn-outline !py-2.5 !border-orange-300 !text-orange-700"><MapPin size={15} />{' '}{tr('Place selected')} ({pickedAwaiting.length})</button>}
           {canPrint && <button disabled={!pickedRows.length} onClick={() => setStickers(pickedRows)} title={pickedRows.length ? undefined : tr('Tick pieces first')} className="btn-outline !py-2.5 disabled:opacity-50 disabled:cursor-not-allowed"><Tags size={15} />{' '}{tr('Print stickers')}{pickedRows.length > 0 && ` (${pickedRows.length})`}</button>}
@@ -207,11 +207,11 @@ export default function StockRegister() {
           {canIssue && <button onClick={() => setIssueFor(pickedInStore)} className="btn-maroon !py-2.5"><Send size={16} />{' '}
             {pickedInStore.length ? `${tr('Issue selected')} (${pickedInStore.length})` : tr('Issue items')}</button>}
         </span>} />
-      <StoresTabs group="stock" />
 
       {/* In hand / Gone out (2026-11-16); the chips are that tab's statuses — click one to list just those pieces.
-          Both small bars are the shared TabBar, centred side by side (2026-12-10) */}
-      <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-2 mb-3">
+          Both small bars are the shared TabBar: In hand / Gone out at the left, Pieces / By item at the right
+          (2026-12-11 — they floated in the middle of the page before) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
         <TabBar size="sm" align="start" label={tr('Show')} value={view === 'pieces' ? applied.held : null} onChange={showTab}
           items={[['in', tr('In hand'), IN_HAND], ['out', tr('Gone out'), GONE_OUT]].map(([k, label, list]) => ({ value: k, label, count: sum ? num(tabTotal(list)) : '—' }))} />
         <TabBar size="sm" align="start" iconOnlyOnPhone label={tr('View')} value={view} onChange={setView}

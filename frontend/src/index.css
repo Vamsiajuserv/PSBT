@@ -1214,3 +1214,8 @@ html[lang="te"] .font-script {
 html[lang="te"] main table thead th.whitespace-nowrap { white-space: normal; }
 /* letter-spacing (tracking-wide) widens Telugu headings and splits conjunct letters apart */
 html[lang="te"] main table thead :is(tr, th) { letter-spacing: 0; }
+
+/* A screen-reader-only label in a table cell (e.g. the "Actions" header) is absolutely positioned; with no
+   positioned ancestor it escaped the table's sideways-scroll box and made the whole page wider than a phone
+   (2026-12-11). Anchoring it to its own cell keeps it inside the box. */
+:where(th, td):has(> .sr-only):not(.sticky) { position: relative; }

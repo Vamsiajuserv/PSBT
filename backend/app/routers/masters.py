@@ -229,7 +229,7 @@ def hi_delete(iid: int, request: Request, db: Session = Depends(get_db), user=De
 
 # ── Committee Member Master ──────────────────────────────────────────────────
 committee_router = APIRouter(prefix="/api/committee", tags=["committee"])
-cm_read = RequireModule("Hundi")   # committee-master edits are Administrator-only (require_admin)
+cm_read = RequireModule("Hundi")   # read-only list (Hundi screen); members are added as Committee users
 
 
 def _cm(x: CommitteeMember):
@@ -264,57 +264,8 @@ def cm_list(q: str = "", status: str = "", db: Session = Depends(get_db), user=D
     return {"items": [_cm(x) for x in query.order_by(CommitteeMember.id.desc()).all()]}
 
 
-def _cm_name(body: dict) -> str:
-    """A member's name: required, letters only (the screen's rule, FORM-RULES 2026-12-09)."""
-    name = _require_field(body, "name", 120)
-    if any(ch.isdigit() for ch in name):
-        raise HTTPException(422, "Name cannot contain numbers")
-    if len(name) < 2:
-        raise HTTPException(422, "Name must be at least 2 characters")
-    return name
-
-
-@committee_router.post("")
-def cm_create(body: dict, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
-    name = _cm_name(body)
-    x = CommitteeMember(code=_next_code(db, CommitteeMember, "CM-"), name=name,
-                        name_te=_optional_field(body, "name_te", 160),   # the form's Telugu name was dropped (2026-12-09)
-                        designation=_optional_field(body, "designation", 60), phone=clean_mobile(_optional_field(body, "phone", 20)),
-                        email=clean_email(_optional_field(body, "email", 100)), active=_active(body))
-    db.add(x); db.commit(); db.refresh(x)
-    log_action(db, username=user.username, action="CREATE", entity="CommitteeMember", detail=x.name, ip=client_ip(request))
-    return _cm(x)
-
-
-@committee_router.put("/{iid}")
-def cm_update(iid: int, body: dict, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
-    x = db.get(CommitteeMember, iid)
-    if not x:
-        raise HTTPException(404, "Member not found")
-    if "name" in body:
-        x.name = _cm_name(body)
-    if "name_te" in body:
-        x.name_te = _optional_field(body, "name_te", 160)
-    if "designation" in body:
-        x.designation = _optional_field(body, "designation", 60)
-    if "phone" in body:
-        x.phone = clean_mobile(_optional_field(body, "phone", 20))
-    if "email" in body:
-        x.email = clean_email(_optional_field(body, "email", 100))
-    if "active" in body:
-        x.active = _active(body)
-    db.commit(); db.refresh(x)
-    log_action(db, username=user.username, action="UPDATE", entity="CommitteeMember", detail=x.name, ip=client_ip(request))
-    return _cm(x)
-
-
-@committee_router.delete("/{iid}", status_code=204)
-def cm_delete(iid: int, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
-    x = db.get(CommitteeMember, iid)
-    if not x:
-        raise HTTPException(404, "Member not found")
-    log_action(db, username=user.username, action="DELETE", entity="CommitteeMember", detail=x.name, ip=client_ip(request))
-    db.delete(x); db.commit()
+# (2026-12-11) No add / edit / delete here: a committee member IS a Committee login, added in User
+# Management; its record is created and kept in step automatically (app/committee.py).
 
 
 # ── Waste Material Master ────────────────────────────────────────────────────

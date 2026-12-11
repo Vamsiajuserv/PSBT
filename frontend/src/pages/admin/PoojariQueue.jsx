@@ -267,8 +267,14 @@ export default function PoojariQueue() {
   return (
     <div>
       {/* No "Welcome back" subtitle; the how-to hint moved into the ⓘ help (2026-12-08) */}
+      {/* Download / Print in the title row (2026-12-11 — they were left alone on a second line under the dates) */}
       <PageTitle title={isPoojari ? tr('My Poojas') : tr('Pooja Queue')}
-        help={isQueueMode ? tr('Poojas due on this day — not bookings made today.') : undefined} />
+        help={isQueueMode ? tr('Poojas due on this day — not bookings made today.') : undefined}
+        actions={<>
+          <PrintMobileToggle />
+          <button onClick={downloadCSV} disabled={!visible.length} className="btn-outline !py-2 disabled:opacity-50"><Download size={15} /> <T>Download</T></button>
+          <button onClick={openPrint} disabled={!visible.length} className="btn-outline !py-2 disabled:opacity-50"><Printer size={15} /> <T>Print</T></button>
+        </>} />
 
       {isPoojari && data && !linked && (
         <div className="mb-4 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-[0.8125rem] text-amber-800 flex items-start gap-2">
@@ -294,11 +300,6 @@ export default function PoojariQueue() {
           <TabBar size="sm" align="start" label={tr('Show')} value={show} onChange={setShow}
             items={[['mine', isQueueMode ? 'Mine + All poojaris' : 'Performed by me'], ['all', isQueueMode ? 'All poojas' : 'All poojaris']].map(([val, lbl]) => ({ value: val, label: tr(lbl) }))} />
         )}
-        <div className="ml-auto flex items-center gap-2">
-          <PrintMobileToggle />
-          <button onClick={downloadCSV} disabled={!visible.length} className="btn-outline !py-2 disabled:opacity-50" title={tr('Download CSV')}><Download size={15} /> <T>Download</T></button>
-          <button onClick={openPrint} disabled={!visible.length} className="btn-outline !py-2 disabled:opacity-50" title={tr('Print')}><Printer size={15} /> <T>Print</T></button>
-        </div>
       </div>
 
       {/* Summary + sort */}

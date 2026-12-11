@@ -5,11 +5,10 @@ import {
 } from 'lucide-react'
 import { useFilterableSortableTable, SortFilterPanel, SortableFilterableTh } from '../../components/common/SortableTable.jsx'
 import { PageTitle, StatTile, KpiGrid, Pill, num, fmtStamp } from '../../components/admin/ui.jsx'
-import TabBar from '../../components/common/TabBar.jsx'
 import { TableStates, LOAD_ERROR } from '../../components/common/states.jsx'
-import { UsersAPI, RolesAPI, PoojarisAPI, CommitteeAPI, getErrorMessage } from '../../api/client.js'
+import { UsersAPI, PoojarisAPI, getErrorMessage } from '../../api/client.js'
 import { useAuth } from '../../auth/AuthContext.jsx'
-import { Select, Checkbox, CountryCodeSelect, getCountryDigits } from '../../components/common/Field.jsx'
+import { Select, CountryCodeSelect, getCountryDigits, Combobox } from '../../components/common/Field.jsx'
 import { alertDialog, confirmDialog, toast } from '../../components/common/Dialog.jsx'
 import { T, tr, personName, loginId, initialsOf, useLang } from '../../i18n/LanguageContext.jsx'
 import { sanitizeName, sanitizePhone, validateName, validatePhone, validateEmail, validatePassword, getPasswordStrength } from '../../lib/validation.js'
@@ -19,7 +18,9 @@ import ResetButton from '../../components/common/ResetButton.jsx'
 const AVATAR_TONES = ['bg-maroon-700', 'bg-blue-600', 'bg-emerald-600', 'bg-violet-600', 'bg-amber-600', 'bg-rose-600']
 const initials = (n) => initialsOf(n)
 const tone = (n) => AVATAR_TONES[(n || '').length % AVATAR_TONES.length]
-const emptyUser = () => ({ name: '', email: '', mobile: '', role: '', is_active: true, password: '', confirm: '', modules: [], poojari_id: '', committee_member_id: '' })
+const emptyUser = () => ({ name: '', email: '', mobile: '', role: '', is_active: true, password: '', confirm: '', poojari_id: '', designation: '' })
+// Offered for a Committee user; any other title can be typed (2026-12-11). The server sends the same list.
+const DESIGNATIONS = ['Chairman', 'Vice Chairman', 'Secretary', 'Joint Secretary', 'Treasurer', 'Trustee', 'Member']
 
 export default function Users() {
   const { lang } = useLang()
@@ -28,9 +29,8 @@ export default function Users() {
   const [rows, setRows] = useState([])
   const [stats, setStats] = useState(null)
   const [roles, setRoles] = useState([])
-  const [catalog, setCatalog] = useState([])
+  const [designations, setDesignations] = useState(DESIGNATIONS)
   const [drawer, setDrawer] = useState(null)
-  const [tab, setTab] = useState('details')
   const [showPw, setShowPw] = useState(false)
   const [err, setErr] = useState('')
   // Save User is disabled while a save is in flight — a double click made two users
@@ -52,18 +52,14 @@ export default function Users() {
   useEffect(() => {
     PoojarisAPI.master().then((r) => setPoojariList(r.items || [])).catch(() => setPoojariList([]))
   }, [])
-  // Committee Member Master records — a Committee login is linked to one so it can
-  // approve the hundi counts that member is assigned to.
-  const [committeeList, setCommitteeList] = useState([])
-  useEffect(() => {
-    CommitteeAPI.list().then((r) => setCommitteeList(r.items || [])).catch(() => setCommitteeList([]))
-  }, [])
+  // (2026-12-11) No Committee Member Master: a Committee user IS a committee member — the approval
+  // lists on Hundi, Auction, Other Sales and Stores show the active Committee users.
 
   const load = () => {
     setLoading(true); setLoadErr('')
     return Promise.all([
-      UsersAPI.list(), UsersAPI.stats().catch(() => null), UsersAPI.meta().catch(() => null), RolesAPI.catalog().catch(() => null),
-    ]).then(([list, s, meta, cat]) => {
+      UsersAPI.list(), UsersAPI.stats().catch(() => null), UsersAPI.meta().catch(() => null),
+    ]).then(([list, s, meta]) => {
       // Deduplicate items by ID to prevent duplicate rows
       const rawItems = list || []
       const seen = new Set()
@@ -73,20 +69,21 @@ export default function Users() {
         return true
       })
       setRows(uniqueItems)
-      if (s) setStats(s); if (meta) setRoles(meta.roles); if (cat) setCatalog(cat.modules)
+      if (s) setStats(s); if (meta) setRoles(meta.roles); if (meta?.designations?.length) setDesignations(meta.designations)
     })
       .catch((ex) => { setLoadErr(getErrorMessage(ex, LOAD_ERROR)); setRows([]) })
       .finally(() => setLoading(false))
   }
   useEffect(() => { load() }, [])
 
-  // Default modules per role (from Role Management) — ticked automatically when a role is chosen.
-  const [roleModules, setRoleModules] = useState({})
-  useEffect(() => {
-    RolesAPI.list()
-      .then((r) => setRoleModules(Object.fromEntries((r.items || []).map((x) => [x.name, x.modules || []]))))
-      .catch(() => setRoleModules({}))
-  }, [])
+  // A poojari can hold one login (2026-12-11): the list offers active poojaris no other login holds,
+  // plus the one this user already holds
+  const poojariChoices = useMemo(() => {
+    const mine = drawer?.data?.id
+    const taken = new Set(rows.filter((u) => u.poojari_id && u.id !== mine).map((u) => u.poojari_id))
+    const current = Number(drawer?.original?.poojari_id || 0)
+    return poojariList.filter((p) => p.id === current || (p.active && !taken.has(p.id)))
+  }, [poojariList, rows, drawer?.data?.id, drawer?.original?.poojari_id])
 
   const filtered = useMemo(() => rows.filter((u) => {
     if (q && !`${personName(u, lang)} ${u.username} ${u.email} ${u.mobile || ''}`.toLowerCase().includes(q.toLowerCase())) return false
@@ -132,16 +129,15 @@ export default function Users() {
   }, [sorts, filters]) // eslint-disable-line react-hooks/exhaustive-deps
 
   async function openCreate() {
-    setTab('details'); setErr(''); setDrawer({ mode: 'create', data: emptyUser() })
+    setErr(''); setDrawer({ mode: 'create', data: emptyUser() })
   }
   function openEdit(u) {
-    setTab('details'); setErr('')
+    setErr('')
     // `original` lets Reset restore this user's saved details, keeping the id (2026-12-08)
-    const data = { id: u.id, name: u.name, name_te: u.name_te || '', email: u.email, mobile: u.mobile || '', role: u.role, is_active: u.is_active, password: '', confirm: '', modules: (u.modules || '').split(',').filter(Boolean), poojari_id: u.poojari_id || '', committee_member_id: u.committee_member_id || '' }
+    const data = { id: u.id, username: u.username, employee_id: u.employee_id, name: u.name, name_te: u.name_te || '', email: u.email, mobile: u.mobile || '', role: u.role, is_active: u.is_active, password: '', confirm: '', poojari_id: u.poojari_id || '', designation: u.designation || '' }
     setDrawer({ mode: 'edit', data, original: data })
   }
   const setD = (patch) => setDrawer((d) => ({ ...d, data: { ...d.data, ...patch } }))
-  const toggleMod = (k) => setDrawer((d) => { const has = d.data.modules.includes(k); return { ...d, data: { ...d.data, modules: has ? d.data.modules.filter((x) => x !== k) : [...d.data.modules, k] } } })
 
   async function save(e) {
     e.preventDefault()
@@ -180,12 +176,23 @@ export default function Users() {
     if (d.role === 'Poojari' && !d.poojari_id) { setErr(tr('Select the Poojari Master record this login belongs to (Linked Poojari).')); return }
     savingRef.current = true; setSaving(true)
     try {
-      const payload = { name: d.name, name_te: d.name_te?.trim() || null, email: d.email?.trim() || null, mobile: d.mobile?.trim() || null, role: d.role, is_active: d.is_active, modules: d.modules,
+      // Access comes from the role (Role & Access) — there are no per-user module ticks (2026-12-11)
+      const payload = { name: d.name, name_te: d.name_te?.trim() || null, email: d.email?.trim() || null, mobile: d.mobile?.trim() || null, role: d.role, is_active: d.is_active,
         poojari_id: d.role === 'Poojari' && d.poojari_id ? Number(d.poojari_id) : null,
-        committee_member_id: d.role === 'Committee' && d.committee_member_id ? Number(d.committee_member_id) : null }
-      if (drawer.mode === 'create') await UsersAPI.create({ ...payload, password: d.password })
-      else await UsersAPI.update(d.id, { ...payload, ...(d.password ? { password: d.password } : {}) })
-      setDrawer(null); load()
+        designation: d.role === 'Committee' ? (d.designation || '').trim() || null : null }
+      if (drawer.mode === 'create') {
+        const u = await UsersAPI.create({ ...payload, password: d.password })
+        setDrawer(null); load()
+        // Receipt after save (FORM-RULES): the login name is made from the full name, so show it
+        alertDialog({
+          title: tr('User created'),
+          message: tr('Give these sign-in details to the user. They must set a new password at the first sign-in.'),
+          mono: `${tr('Name:')} ${u.name}\n${tr('Role:')} ${tr(u.role)}${u.designation ? ` (${tr(u.designation)})` : ''}\n${tr('Login ID:')} ${u.username}\n${tr('Employee ID:')} ${u.employee_id}`,
+        })
+      } else {
+        await UsersAPI.update(d.id, { ...payload, ...(d.password ? { password: d.password } : {}) })
+        setDrawer(null); load(); toast(tr('User saved.'))
+      }
     } catch (ex) {
       // Handle Pydantic validation errors (array of objects) or string errors
       let errMsg = tr('Failed to save user.')
@@ -271,7 +278,7 @@ export default function Users() {
                     </div>
                   </td>
                   <td className="px-4 py-3"><div className="text-gray-700 text-[0.8125rem] break-all">{u.email}</div><div className="text-[0.6875rem] text-gray-400">{u.mobile || '—'}</div></td>
-                  <td className="px-4 py-3 text-gray-600">{tr(u.role)}</td>
+                  <td className="px-4 py-3 text-gray-600">{tr(u.role)}{u.role === 'Committee' && u.designation && <div className="text-[0.6875rem] text-gray-400">{tr(u.designation)}</div>}</td>
                   <td className="px-4 py-3"><Pill tone={u.is_active ? 'green' : 'red'}>{u.is_active ? tr('Active') : tr('Inactive')}</Pill></td>
                   <td className="px-4 py-3 text-gray-500 text-[0.8125rem]">{fmtStamp(u.last_login)}</td>
                   <td className="px-4 py-3">
@@ -322,13 +329,13 @@ export default function Users() {
               <h3 className="font-serif text-xl font-bold text-maroon-800">{drawer.mode === 'create' ? tr('Add New User') : tr('Edit User')}</h3>
               <button type="button" onClick={() => setDrawer(null)} className="text-gray-400 hover:text-maroon-700"><X size={20} /></button>
             </div>
-            <div className="px-6 pt-4">
-              <TabBar size="sm" className="!mb-0" value={tab} onChange={setTab}
-                items={[['details', 'User Details'], ['access', 'Role & Access']].map(([k, l]) => ({ value: k, label: tr(l) }))} />
-            </div>
-
             <div className="px-6 py-5 space-y-4 flex-1">
-              {tab === 'details' && (
+              {drawer.mode === 'edit' && (
+                <div className="grid grid-cols-2 gap-3 text-[0.8125rem] bg-gray-50 border border-gray-100 rounded-lg px-3 py-2">
+                  <div><div className="text-[0.6875rem] text-gray-400"><T>Login ID</T></div><div className="font-mono text-gray-800">{drawer.data.username}</div></div>
+                  <div><div className="text-[0.6875rem] text-gray-400"><T>Employee ID</T></div><div className="font-mono text-gray-800">{drawer.data.employee_id}</div></div>
+                </div>
+              )}
                 <>
                   <div>
                     <label className="label"><T>Full Name *</T></label>
@@ -361,23 +368,22 @@ export default function Users() {
                     }} /></div>
                     {fieldErrors.mobile && <div className="text-[0.7rem] text-red-500 mt-0.5">{fieldErrors.mobile}</div>}
                   </div>
-                  <div><label className="label"><T>Role *</T></label><Select required className="input" value={drawer.data.role} onChange={(e) => setD({ role: e.target.value, modules: roleModules[e.target.value] || [] })}><option value="">{tr("Select Role")}</option>{roles.map((r) => <option key={r}>{r}</option>)}</Select></div>
+                  <div><label className="label"><T>Role *</T></label><Select required className="input" value={drawer.data.role} onChange={(e) => setD({ role: e.target.value })}><option value="">{tr("Select Role")}</option>{roles.map((r) => <option key={r} value={r}>{tr(r)}</option>)}</Select>
+                    <div className="text-[0.6875rem] text-gray-400 mt-1"><T>What this user can open comes from the role (Role & Access).</T></div></div>
                   {drawer.data.role === 'Poojari' && (
                     <div><label className="label"><T>Linked Poojari *</T></label>
                       <Select required className="input" value={drawer.data.poojari_id} onChange={(e) => setD({ poojari_id: e.target.value })}>
                         <option value="">{tr('Select Poojari')}</option>
-                        {poojariList.map((p) => <option key={p.id} value={p.id}>{personName(p, lang)} ({p.code}){p.active ? '' : ` · ${tr('Inactive')}`}</option>)}
+                        {poojariChoices.map((p) => <option key={p.id} value={p.id}>{personName(p, lang)} ({p.code}){p.active ? '' : ` · ${tr('Inactive')}`}</option>)}
                       </Select>
                       <div className="text-[0.7rem] text-gray-400 mt-0.5"><T>Bookings assigned to this poojari appear in this user's "My Poojas".</T></div>
                     </div>
                   )}
                   {drawer.data.role === 'Committee' && (
-                    <div><label className="label"><T>Linked Committee Member *</T></label>
-                      <Select required className="input" value={drawer.data.committee_member_id} onChange={(e) => setD({ committee_member_id: e.target.value })}>
-                        <option value="">{tr('Select Committee Member')}</option>
-                        {committeeList.map((c) => <option key={c.id} value={c.id}>{personName(c, lang)} ({c.code}){c.active ? '' : ` · ${tr('Inactive')}`}</option>)}
-                      </Select>
-                      <div className="text-[0.7rem] text-gray-400 mt-0.5"><T>This user can approve the hundi collections this committee member is assigned to.</T></div>
+                    <div><label className="label"><T>Designation</T></label>
+                      <Combobox value={drawer.data.designation || ''} onChange={(e) => setD({ designation: e.target.value })}
+                        options={designations} placeholder={tr('Select or type designation')} className="input" />
+                      <div className="text-[0.7rem] text-gray-400 mt-0.5"><T>This person appears in the list of committee members on Hundi, Auction, Other Sales and Stores. When chosen there, the approval comes to this login.</T></div>
                     </div>
                   )}
                   <div><label className="label"><T>Status *</T></label><Select className="input" value={drawer.data.is_active ? 'Active' : 'Inactive'} onChange={(e) => setD({ is_active: e.target.value === 'Active' })}><option value="Active">{tr("Active")}</option><option value="Inactive">{tr("Inactive")}</option></Select></div>
@@ -393,20 +399,6 @@ export default function Users() {
                       <Eye size={15} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-300" /></div>
                   </div>
                 </>
-              )}
-              {tab === 'access' && (
-                <>
-                  <p className="text-[0.78125rem] text-gray-500"><T>Defaults follow the role — change as needed.</T></p>
-                  <div className="space-y-1.5">
-                    {catalog.map((m) => (
-                      <label key={m.key} className="flex items-center justify-between px-3 py-2.5 rounded-lg border border-gray-100 hover:bg-gray-50">
-                        <span><span className="text-[0.8125rem] font-medium text-gray-700">{tr(m.label)}</span><span className="block text-[0.6875rem] text-gray-400">{tr(m.description)}</span></span>
-                        <Checkbox checked={drawer.data.modules.includes(m.key)} onChange={() => toggleMod(m.key)} />
-                      </label>
-                    ))}
-                  </div>
-                </>
-              )}
               {err && <div className="text-[0.8125rem] text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">{err}</div>}
             </div>
             <div className="px-6 py-4 border-t border-gray-100 sticky bottom-0 bg-white">

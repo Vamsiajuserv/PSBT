@@ -127,7 +127,7 @@ class TwoMemberApproval(unittest.TestCase):
     def test_only_assigned_members_once_each(self):
         h = self.create([1, 2])
         self.assertIn("assigned", self.status(403, lambda: self.verify(h, login("m3", member_id=3))))
-        self.assertIn("not linked", self.status(403, lambda: self.verify(h, login("nolink"))))
+        self.assertIn("not set up as a committee member", self.status(403, lambda: self.verify(h, login("nolink"))))
         self.verify(h, login("m1", member_id=1))
         self.assertIn("already approved", self.status(409, lambda: self.verify(h, login("m1", member_id=1))))
         self.status(403, lambda: self.verify(h, self.counter))       # RequireRole guards this in the API;

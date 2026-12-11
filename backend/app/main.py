@@ -82,7 +82,7 @@ from .routers import (auth, devotees, sevas, bookings, donations, misc, users,
                       daily_closing, backup, notifications, public, refunds, analytics, panchangam,
                       prokerala, almanac, stores, consumables, auction_lots, stock_report, open_sale, stores_day, stores_issue,
                       stores_receive, alerts)
-from .migrate import run_migrations, repair_permissions, retry_on_lock
+from .migrate import run_migrations, repair_permissions, retry_on_lock, sync_role_access
 from .mock_refresh import run as refresh_mock_dates
 from .site_content import ensure_site_content
 from .routers.almanac import ensure_upcoming_years, link_festival_master_on_startup
@@ -122,6 +122,11 @@ def on_startup():
     # Retried on deadlock / lock timeout: the database is shared with other instances.
     retry_on_lock(lambda: run_migrations(engine))
     repair_permissions(engine)
+    # Six fixed roles; a login's access is its role's (2026-12-11). Committee logins are the committee
+    # members: each has its internal member record, created automatically (app/committee.py).
+    retry_on_lock(lambda: sync_role_access(engine))
+    from .committee import sync_members_on_startup
+    retry_on_lock(lambda: sync_members_on_startup(engine))
     ensure_site_content(engine)
     # Temple renamed (2026-12-10): a saved name still holding the old default gets the new one.
     settings_router.ensure_temple_name(engine)

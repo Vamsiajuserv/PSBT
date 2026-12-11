@@ -35,10 +35,10 @@ export default function TabBar({ items, value, onChange, size = 'md', align = 'c
             {it.count != null && it.count !== false && (
               <span className={`${s.badge} rounded-full font-bold tabular-nums grid place-items-center ${it.alert && Number(it.count) > 0 ? 'bg-red-500 text-white' : on ? 'bg-cream text-maroon-800' : 'bg-gray-100 text-gray-700'}`}>{it.count}</span>)}
           </>)
-          const common = { key: String(it.value), role: 'tab', 'aria-selected': on, title: it.title || (Icon && iconOnlyOnPhone ? String(it.label) : undefined), className: cls }
+          const common = { role: 'tab', 'aria-selected': on, title: it.title || (Icon && iconOnlyOnPhone ? String(it.label) : undefined), className: cls }
           return it.to
-            ? <Link {...common} to={it.to}>{inner}</Link>
-            : <button {...common} type="button" onClick={() => onChange && onChange(it.value)}>{inner}</button>
+            ? <Link key={String(it.value)} {...common} to={it.to}>{inner}</Link>
+            : <button key={String(it.value)} {...common} type="button" onClick={() => onChange && onChange(it.value)}>{inner}</button>
         })}
       </div>
     </div>

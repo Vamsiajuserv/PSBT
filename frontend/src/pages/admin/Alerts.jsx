@@ -109,16 +109,16 @@ export default function Alerts() {
 
   return (
     <div className="pb-6">
+      {/* All / Unread: the main TabBar in the title row, page centre (2026-12-11) */}
       <PageTitle title={tr('Alerts')}
+        middle={<TabBar align="start" label={tr('Show')} value={status} onChange={setStatus}
+          items={[['all', 'All', data?.all], ['unread', 'Unread', data?.all_unread]].map(([k, l, n]) => ({ value: k, label: tr(l), count: n ?? null }))} />}
         subtitle={tr('Your alerts, kept for 90 days.')}
         actions={unreadHere > 0 && (
           <button onClick={() => markRead(category ? { category } : {})} disabled={busy} className="btn-primary !py-2.5 disabled:opacity-60">
             <CheckCheck size={16} /> {category ? tr('Mark this category read') : tr('Mark all read')}
           </button>
         )} />
-      {/* All / Unread: the shared TabBar in its own centred row under the title (2026-12-10) */}
-      <TabBar label={tr('Show')} value={status} onChange={setStatus}
-        items={[['all', 'All', data?.all], ['unread', 'Unread', data?.all_unread]].map(([k, l, n]) => ({ value: k, label: tr(l), count: n ?? null }))} />
 
       {/* Filters */}
       <div className="mb-4 bg-white rounded-xl border border-gray-100 shadow-sm p-3 sm:p-4 flex flex-wrap items-center gap-3">

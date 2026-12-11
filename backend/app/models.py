@@ -32,9 +32,11 @@ class User(Base):
     # For Poojari logins: the master Poojari record this user acts as, so their
     # queue can be filtered to their own assigned poojas. Null for other roles.
     poojari_id = Column(Integer, ForeignKey("poojaris.id"), nullable=True)
-    # For Committee logins: the Committee Member Master record this user acts as, so
-    # only the members assigned to a hundi count can approve it. Null for other roles.
+    # For Committee logins: their internal committee member record, created and kept in step
+    # automatically (app/committee.sync_member_for_user, 2026-12-11). Null for other roles.
     committee_member_id = Column(Integer, ForeignKey("committee_members.id"), nullable=True)
+    # A Committee login's post — Chairman, Treasurer… or any typed title (2026-12-11)
+    designation = Column(String(60), nullable=True)
     is_active = Column(Boolean, default=True, nullable=False)
     twofa_enabled = Column(Boolean, default=False, nullable=False)
     totp_secret = Column(String(64), nullable=True)

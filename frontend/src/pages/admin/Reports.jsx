@@ -211,32 +211,29 @@ export default function Reports() {
   return (
     <div>
       {/* (2026-12-08) One way to pick a report — the grouped list on the left. The category tiles and the
-          Category / Report Name dropdowns repeated it and were removed; dates + Generate sit in the title row. */}
-      <PageTitle title={tr("Reports")} subtitle={tr("Generate, view and export reports for all temple activities.")}
-        actions={
-          <div className="flex flex-col items-stretch sm:items-end gap-2">
-            <div className="flex flex-wrap items-end gap-2">
-              <div className="w-[9.5rem]">
-                <label className="block text-[0.75rem] text-gray-500 mb-1"><T>From</T></label>
-                <DateField value={start} onChange={(e) => { setStart(e.target.value); if (end && e.target.value > end) setEnd('') }} className="input" />
-              </div>
-              <div className="w-[9.5rem]">
-                <label className="block text-[0.75rem] text-gray-500 mb-1"><T>To</T></label>
-                <DateField value={end} onChange={(e) => setEnd(e.target.value)} min={start} className="input" />
-              </div>
-              <button onClick={reset} className="btn-outline !py-2 !px-3 !text-[0.8125rem]"><RotateCcw size={14} />{' '}<T>Reset</T></button>
-              <button onClick={() => generate(report, start, end)} className="btn-maroon !py-2 !px-3 !text-[0.8125rem]"><Search size={14} />{' '}<T>Generate</T></button>
-            </div>
-            {/* Quick date presets */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button onClick={setToday} className="h-7 px-2.5 rounded-md border border-gray-200 bg-white text-[0.75rem] font-medium text-gray-600 hover:bg-maroon-50 hover:text-maroon-700 hover:border-maroon-200 transition-colors"><T>Today</T></button>
-              <button onClick={() => { setStart(thisWeekStart()); setEnd(today()) }} className="h-7 px-2.5 rounded-md border border-gray-200 bg-white text-[0.75rem] font-medium text-gray-600 hover:bg-maroon-50 hover:text-maroon-700 hover:border-maroon-200 transition-colors"><T>This Week</T></button>
-              <button onClick={() => { setStart(firstOfMonth()); setEnd(today()) }} className="h-7 px-2.5 rounded-md border border-gray-200 bg-white text-[0.75rem] font-medium text-gray-600 hover:bg-maroon-50 hover:text-maroon-700 hover:border-maroon-200 transition-colors"><T>This Month</T></button>
-              <button onClick={() => { const [a, b] = lastMonthRange(); setStart(a); setEnd(b) }} className="h-7 px-2.5 rounded-md border border-gray-200 bg-white text-[0.75rem] font-medium text-gray-600 hover:bg-maroon-50 hover:text-maroon-700 hover:border-maroon-200 transition-colors"><T>Last Month</T></button>
-              <button onClick={() => { setStart(today().slice(0, 4) + '-01-01'); setEnd(today()) }} className="h-7 px-2.5 rounded-md border border-gray-200 bg-white text-[0.75rem] font-medium text-gray-600 hover:bg-maroon-50 hover:text-maroon-700 hover:border-maroon-200 transition-colors"><T>This Year</T></button>
-            </div>
+          Category / Report Name dropdowns repeated it and were removed; dates + Generate sit in a bar under the title. */}
+      <PageTitle title={tr("Reports")} subtitle={tr("Generate, view and export reports for all temple activities.")} />
+      {/* Period bar (2026-12-11): quick presets · From – To · Reset / Generate in one tidy row under the title
+          (they sat scattered at the right of the title on two uneven lines) */}
+      <div className="mb-5 bg-white rounded-xl border border-gray-100 shadow-sm px-4 py-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button onClick={setToday} className="h-8 px-2.5 rounded-md border border-gray-200 bg-white text-[0.75rem] font-medium text-gray-600 hover:bg-maroon-50 hover:text-maroon-700 hover:border-maroon-200 transition-colors"><T>Today</T></button>
+          <button onClick={() => { setStart(thisWeekStart()); setEnd(today()) }} className="h-8 px-2.5 rounded-md border border-gray-200 bg-white text-[0.75rem] font-medium text-gray-600 hover:bg-maroon-50 hover:text-maroon-700 hover:border-maroon-200 transition-colors"><T>This Week</T></button>
+          <button onClick={() => { setStart(firstOfMonth()); setEnd(today()) }} className="h-8 px-2.5 rounded-md border border-gray-200 bg-white text-[0.75rem] font-medium text-gray-600 hover:bg-maroon-50 hover:text-maroon-700 hover:border-maroon-200 transition-colors"><T>This Month</T></button>
+          <button onClick={() => { const [a, b] = lastMonthRange(); setStart(a); setEnd(b) }} className="h-8 px-2.5 rounded-md border border-gray-200 bg-white text-[0.75rem] font-medium text-gray-600 hover:bg-maroon-50 hover:text-maroon-700 hover:border-maroon-200 transition-colors"><T>Last Month</T></button>
+          <button onClick={() => { setStart(today().slice(0, 4) + '-01-01'); setEnd(today()) }} className="h-8 px-2.5 rounded-md border border-gray-200 bg-white text-[0.75rem] font-medium text-gray-600 hover:bg-maroon-50 hover:text-maroon-700 hover:border-maroon-200 transition-colors"><T>This Year</T></button>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 xl:ml-auto">
+          <label className="inline-flex items-center gap-2 text-[0.75rem] text-gray-500"><T>From</T>
+            <span className="w-[9.5rem]"><DateField value={start} onChange={(e) => { setStart(e.target.value); if (end && e.target.value > end) setEnd('') }} className="input !py-1.5" /></span></label>
+          <label className="inline-flex items-center gap-2 text-[0.75rem] text-gray-500"><T>To</T>
+            <span className="w-[9.5rem]"><DateField value={end} onChange={(e) => setEnd(e.target.value)} min={start} className="input !py-1.5" /></span></label>
+          <div className="flex items-center gap-2 shrink-0">
+            <button onClick={reset} className="btn-outline !py-2 !px-3 !text-[0.8125rem]"><RotateCcw size={14} />{' '}<T>Reset</T></button>
+            <button onClick={() => generate(report, start, end)} className="btn-maroon !py-2 !px-3 !text-[0.8125rem]"><Search size={14} />{' '}<T>Generate</T></button>
           </div>
-        } />
+        </div>
+      </div>
 
       {/* Reports list (every report, grouped by category) + result */}
       <div className="grid grid-cols-1 lg:grid-cols-[300px_1fr] gap-5">

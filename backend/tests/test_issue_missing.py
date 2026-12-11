@@ -443,6 +443,24 @@ class ApprovalCounts(Base_):
         self.assertEqual(ls("Missing"), [("SLV-00004", "Missing")])
         self.assertEqual(len(ls("")), 3)
 
+    def test_awaiting_and_missing_lists_match_the_counts(self):
+        """2026-12-11: the "Awaiting committee" / "Missing now" chips list exactly what their counts say."""
+        ls = lambda st, **kw: [(c["tag_id"], c["status"]) for c in si.list_missing(st, self.db, self.officer, **kw)["items"]]
+        self.assertEqual(sorted(ls("awaiting")), [("SLV-00001", "Write-off requested"), ("SLV-00002", "Change requested")])
+        self.assertEqual(ls("missing"), [("SLV-00004", "Missing")])
+        s = si.missing_summary(self.db, self.officer)
+        self.assertEqual((len(ls("awaiting")), len(ls("missing"))), (s["awaiting_committee"], s["missing_now"]))
+        # the other filters still narrow them; a piece reported lost moves from Missing to Awaiting
+        self.assertEqual(ls("awaiting", kind="Damaged"), [("SLV-00001", "Write-off requested")])
+        self.assertEqual(ls("missing", q="SLV-00001"), [])
+        cid = si.list_missing("missing", self.db, self.officer)["items"][0]["id"]
+        si.report_lost(cid, si.LostIn(reason="Not found after 2 checks", committee_member_id=approver(self.db, self.committee)),
+                       self.req, self.db, self.officer)
+        self.assertEqual(ls("missing"), [])
+        self.assertIn(("SLV-00004", "Write-off requested"), ls("awaiting"))
+        self.assertEqual(len(ls("open")), 3)
+        self.assertEqual(ls("closed"), [])
+
 
 class SlipTabs(Base_):
     def test_overdue_tab_and_paging(self):

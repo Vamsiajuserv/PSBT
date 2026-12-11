@@ -5,12 +5,15 @@ import { TableStates } from '../../../components/common/states.jsx'
 import { Select } from '../../../components/common/Field.jsx'
 import ExportButtons from '../../../components/common/ExportButtons.jsx'
 import { T, tr, personName, useLang } from '../../../i18n/LanguageContext.jsx'
-import { staffName, storeDetail, sourceRef, useStoresMeta, usePeriod, PeriodBar, PeriodWarning } from './shared.jsx'
+import { staffName, storeDetail, sourceRef, useStoresMeta } from './shared.jsx'
 
 // History tab of Consumables (client picked design 1, 2026-12-08): every item's receipts, uses, moves and
 // donations still waiting at the store, newest first, with filters, totals for the view, PDF / Excel.
 // Redesign (client, 2026-12-10): the period chips (This month first), "Written off" as its own kind, the
 // totals as a small table per item, Search applies by itself, one Download with the totals on top.
+// 2026-12-11 (client): no period here — the newest entries first; the figures for a period are the Consumable
+// Stock Report's. The per-item totals are only in the Download now; Balance · History · Expiry (tabs) lead
+// the filter row.
 const SIZE = 50
 const MAX = 5000            // the whole filtered view is loaded once (pages and the Download come from it)
 const WHAT = ['Donated', 'Purchased', 'Opening & other', 'Used', 'Written off', 'Moved', 'Waiting']
@@ -29,11 +32,9 @@ function details(e, lang) {
 }
 const where = (e) => (e.kind === 'Move' ? `${place(e.from)} → ${place(e.to)}` : e.location ? tr(e.location) : '')
 
-export default function ConsumableHistory({ items }) {
+export default function ConsumableHistory({ items, tabs }) {
   const { lang } = useLang()
   const { locations } = useStoresMeta()
-  const period = usePeriod('month')
-  const { start, end } = period
   const [f, setF] = useState(NONE)
   const [find, setFind] = useState('')            // the Search box; applied after a short pause, like the other filters
   const [page, setPage] = useState(1)
@@ -45,27 +46,25 @@ export default function ConsumableHistory({ items }) {
   const set = (k, v) => { setF((x) => ({ ...x, [k]: v })); setPage(1) }
   const q = find.trim()
 
-  // The whole filtered view, reloaded by itself (300 ms pause) when the period or a filter changes
+  // The whole filtered view, reloaded by itself (300 ms pause) when a filter changes
   useEffect(() => {
-    if (!start || !end) return undefined
     const n = ++seq.current
     const t = setTimeout(() => {
       setLoading(true); setErr('')
       StoresAPI.consumableHistory({ category_id: f.category_id || undefined, what: f.what || undefined, location_id: f.location_id || undefined,
-        date_from: start, date_to: end, q: q || undefined, page: 1, size: MAX })
+        q: q || undefined, page: 1, size: MAX })
         .then((d) => { if (n === seq.current) { setData(d); setPage(1) } })
         .catch((ex) => { if (n === seq.current) { setErr(tr(getErrorMessage(ex, "Couldn't load — check your connection and retry."))); setData(null) } })
         .finally(() => { if (n === seq.current) setLoading(false) })
     }, 300)
     return () => clearTimeout(t)
-  }, [f, q, start, end, retry])
+  }, [f, q, retry])
 
   const itemName = items.find((i) => String(i.category_id) === String(f.category_id))?.name
   const locName = locations.find((l) => String(l.id) === String(f.location_id))?.name
   const filtered = Object.values(f).some((v) => v !== '') || !!q
   const all = data?.items || []
   const rows = all.slice((page - 1) * SIZE, page * SIZE)
-  const periodText = data && start ? `${fmtDate(start)} – ${fmtDate(end)}` : ''
 
   // [label, value] in English — the Download pop-up and heading translate them
   const activeFilters = [itemName && ['Item', itemName], f.what && ['What happened', whatLabel(f.what)],
@@ -86,60 +85,34 @@ export default function ConsumableHistory({ items }) {
     in: e.in != null ? q3(e.in) : e.waiting != null ? `(${q3(e.waiting)} ${tr('waiting')})` : '', out: e.out != null ? q3(e.out) : '',
     balance: q3(e.balance), where: where(e), by: staffName(e.by) }))
 
-  const label = 'text-[0.8125rem] font-semibold text-gray-600'
   const th = 'px-3 py-2.5 text-[0.875rem] font-semibold text-gray-700 whitespace-nowrap'
   return (
     <div>
-      {/* Period + filters: the list reloads by itself (as on the Stock Report) */}
-      <div className="bg-white rounded-xl border border-gray-100 shadow-sm px-4 py-3 mb-4 flex flex-wrap items-end gap-x-4 gap-y-3">
-        <PeriodBar period={period} />
-        <div className="w-full sm:w-44"><label className={label}><T>Item</T></label>
-          <Select className="input !py-2 text-[0.875rem]" value={f.category_id} onChange={(e) => set('category_id', e.target.value)}>
-            <option value="">{tr('All items')}</option>{items.map((i) => <option key={i.category_id} value={i.category_id}>{tr(i.name)}</option>)}</Select></div>
-        <div className="w-full sm:w-44"><label className={label}><T>What happened</T></label>
-          <Select className="input !py-2 text-[0.875rem]" value={f.what} onChange={(e) => set('what', e.target.value)}>
-            <option value="">{tr('All')}</option>{WHAT.map((w) => <option key={w} value={w}>{tr(whatLabel(w))}</option>)}</Select></div>
-        <div className="w-full sm:w-44"><label className={label}><T>Location</T></label>
-          <Select className="input !py-2 text-[0.875rem]" value={f.location_id} onChange={(e) => set('location_id', e.target.value)}>
-            <option value="">{tr('All')}</option>{locations.map((l) => <option key={l.id} value={l.id}>{tr(l.name)}</option>)}</Select></div>
-        <div className="w-full sm:w-56"><label className={label}><T>Search</T></label>
-          <SearchInput value={find} onChange={setFind} placeholder={tr('Receipt, donor, purpose…')} aria-label={tr('Search')} /></div>
-        {filtered && <button type="button" onClick={() => { setF(NONE); setFind(''); setPage(1) }}
-          className="text-[0.8125rem] font-semibold text-maroon-700 hover:underline pb-2.5"><T>Clear filters</T></button>}
-        <div className="sm:ml-auto pb-0.5">
-          {data && <ExportButtons label={tr('Download')} title={`${tr('Consumable Stock')} — ${tr('History')} — ${periodText}${filterText ? ` — ${filterText}` : ''}`}
-            columns={fileCols} rows={fileRows} summary={summary} screen="Consumables History" start={start} end={end}
+      <div className="bg-white rounded-xl border border-gray-100 shadow-sm">
+      {/* one tool row (2026-12-11): tabs · filters · Download; the list reloads by itself */}
+      {/* two rows (2026-12-11): tabs · Download, then the filters */}
+      <div className="px-4 py-3 border-b border-gray-100 space-y-3">
+      <div className="flex flex-wrap items-center gap-3">
+        {tabs}
+        <div className="ml-auto">
+          {data && <ExportButtons label={tr('Download')} title={`${tr('Consumable Stock')} — ${tr('History')}${filterText ? ` — ${filterText}` : ''}`}
+            columns={fileCols} rows={fileRows} summary={summary} screen="Consumables History" noDates
             filters={activeFilters} available={data.total} />}
         </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="w-full sm:w-40"><Select className="input !py-2 text-[0.875rem]" aria-label={tr('Item')} value={f.category_id} onChange={(e) => set('category_id', e.target.value)}>
+          <option value="">{tr('All items')}</option>{items.map((i) => <option key={i.category_id} value={i.category_id}>{tr(i.name)}</option>)}</Select></div>
+        <div className="w-full sm:w-40"><Select className="input !py-2 text-[0.875rem]" aria-label={tr('What happened')} value={f.what} onChange={(e) => set('what', e.target.value)}>
+          <option value="">{tr('All entries')}</option>{WHAT.map((w) => <option key={w} value={w}>{tr(whatLabel(w))}</option>)}</Select></div>
+        <div className="w-full sm:w-40"><Select className="input !py-2 text-[0.875rem]" aria-label={tr('Location')} value={f.location_id} onChange={(e) => set('location_id', e.target.value)}>
+          <option value="">{tr('All locations')}</option>{locations.map((l) => <option key={l.id} value={l.id}>{tr(l.name)}</option>)}</Select></div>
+        <div className="w-full sm:w-52"><SearchInput value={find} onChange={setFind} placeholder={tr('Receipt, donor, purpose…')} aria-label={tr('Search')} /></div>
+        {filtered && <button type="button" onClick={() => { setF(NONE); setFind(''); setPage(1) }}
+          className="text-[0.8125rem] font-semibold text-maroon-700 hover:underline"><T>Clear filters</T></button>}
       </div>
-      <PeriodWarning period={period} />
-
-      {/* Totals per item for this view (replaced a run-on sentence, 2026-12-10). A cancelled or rejected entry,
-          or a count shortage waiting for the committee, is listed below but not counted. */}
-      {totals.length > 0 && (
-        <div className={`mb-4 bg-white rounded-xl border border-gray-100 shadow-sm overflow-x-auto ${loading ? 'opacity-60' : ''}`}>
-          <div className="px-4 py-2.5 border-b border-gray-100 flex flex-wrap items-baseline justify-between gap-2">
-            <h3 className="font-serif text-lg font-bold text-maroon-800"><T>Totals</T></h3>
-            <span className="text-[0.8125rem] text-gray-500">{periodText}{filterText ? ` · ${filterText}` : ''}</span>
-          </div>
-          <table className="w-full text-[0.9375rem] tabular-nums">
-            <thead><tr className="bg-gray-50 text-left border-b border-gray-100">
-              {totalCols.map(([k, l], i) => <th key={k} scope="col" className={`${th} ${i > 1 ? 'text-right' : ''}`}>{tr(l)}</th>)}</tr></thead>
-            <tbody className="divide-y divide-gray-100">
-              {totals.map((t) => (
-                <tr key={t.category_id}>
-                  <td className="px-3 py-2 font-semibold text-gray-800">{tr(t.item)}</td>
-                  <td className="px-3 py-2 text-gray-600">{tr(t.unit || '—')}</td>
-                  <td className={`px-3 py-2 text-right ${t.in ? 'text-emerald-700' : 'text-gray-400'}`}>{t.in ? `+${q3(t.in)}` : '0'}</td>
-                  <td className={`px-3 py-2 text-right ${t.used ? 'text-red-600' : 'text-gray-400'}`}>{t.used ? `−${q3(t.used)}` : '0'}</td>
-                  <td className={`px-3 py-2 text-right ${t.written_off ? 'text-orange-700' : 'text-gray-400'}`}>{t.written_off ? `−${q3(t.written_off)}` : '0'}</td>
-                  <td className={`px-3 py-2 text-right ${t.waiting ? 'text-amber-700' : 'text-gray-400'}`}>{q3(t.waiting) || '0'}</td>
-                </tr>))}
-            </tbody>
-          </table>
-        </div>)}
-
-      <div className={`bg-white rounded-xl border border-gray-100 shadow-sm overflow-x-auto ${loading && data ? 'opacity-60' : ''}`}>
+      </div>
+      </div>
+      <div className={`overflow-x-auto ${loading && data ? 'opacity-60' : ''}`}>
         <table className="w-full text-[0.9375rem]">
           <thead><tr className="bg-gray-50 text-left border-b border-gray-100">
             <th scope="col" className={th}>{tr('Date')}</th><th scope="col" className={th}>{tr('Item')}</th>
@@ -149,7 +122,7 @@ export default function ConsumableHistory({ items }) {
           </tr></thead>
           <tbody className="divide-y divide-gray-100">
             {(err || !rows.length) && <TableStates loading={loading && !data} error={err} colSpan={8} onRetry={() => setRetry((r) => r + 1)}
-              empty={filtered ? tr('Nothing matches these filters.') : tr('Nothing was received or used in this period.')} />}
+              empty={filtered ? tr('Nothing matches these filters.') : tr('Nothing received or used yet.')} />}
             {!err && rows.map((e, k) => {
               const off = e.status === 'Cancelled' || e.status === 'Rejected'
               return (
@@ -167,15 +140,16 @@ export default function ConsumableHistory({ items }) {
                     {e.waiting != null && <span className="text-amber-700">{q3(e.waiting)} {tr('waiting')}</span>}
                     {' '}<span className="text-[0.8125rem] text-gray-500">{tr(e.unit || '')}</span></td>
                   <td className="px-3 py-2.5 text-right tabular-nums">{q3(e.balance)}</td>
-                  <td className="px-3 py-2.5 text-[0.875rem]">{where(e)}</td>
-                  <td className="px-3 py-2.5 text-[0.8125rem] text-gray-600">{staffName(e.by)}<div className="text-gray-500">{fmtStamp(e.at)}</div></td>
+                  <td className="px-3 py-2.5 text-[0.875rem] whitespace-nowrap">{where(e)}</td>
+                  <td className="px-3 py-2.5 text-[0.8125rem] text-gray-600 whitespace-nowrap">{staffName(e.by)}<div className="text-gray-500">{fmtStamp(e.at)}</div></td>
                 </tr>)
             })}
           </tbody>
         </table>
       </div>
+      </div>
       {all.length > SIZE && <Pager page={page} size={SIZE} total={all.length} onPage={setPage} unit={tr('entries')} />}
-      {data?.total > all.length && <div className="mt-2 text-[0.8125rem] text-amber-800">{tr('Showing the newest {n} entries — choose a shorter period to see the rest.').replace('{n}', all.length)}</div>}
+      {data?.total > all.length && <div className="mt-2 text-[0.8125rem] text-amber-800">{tr('Showing the newest {n} entries — choose an item or use the Consumable Stock Report for older ones.').replace('{n}', all.length)}</div>}
     </div>
   )
 }

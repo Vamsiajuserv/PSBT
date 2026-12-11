@@ -171,6 +171,7 @@ COLUMN_MIGRATIONS = {
         ("committee_member_id", "INTEGER"),
         ("must_change_password", "BOOLEAN DEFAULT FALSE"),  # DEF-012: Existing users don't need to change password
         ("password_changed_at", "TIMESTAMP"),  # Session invalidation: tokens issued before this are rejected
+        ("designation", "VARCHAR(60)"),        # a Committee login's post: Chairman, Treasurer… (2026-12-11)
     ],
     "poojaris": [
         ("name_te", "VARCHAR(160)"),("email", "VARCHAR(160)"),
@@ -631,3 +632,40 @@ def repair_permissions(engine) -> None:
                 canonical = _canon_modules(mods)
             conn.execute(text("UPDATE users SET modules = :m WHERE id = :i"),
                          {"m": canonical, "i": uid})
+
+
+# ── Fixed roles, access from the role only (2026-12-11) ──────────────────────
+_ROLES_RESET_MARK = "roles_canon_reset_2026_12_11"
+_ROLE_DESCRIPTIONS = {
+    "POOJARI": "Sees their own pooja queue and verifies tickets",
+    "COMMITTEE": "Approves hundi counts, auctions, other sales and stores requests",
+}
+
+
+def sync_role_access(engine) -> None:
+    """1. Once: put the six roles back on their built-in module sets. The live rows had drifted from
+    what their users held (Poojari role: + Donations, Audit; Accountant role: no Bookings), so saving a
+    role on Role & Access would have handed poojaris the Audit Trail and taken Bookings from accountants.
+    The Poojari / Committee descriptions are brought up to date (pooja completion is automatic now).
+    2. Every startup: a login's modules equal its role's (there are no per-user ticks any more), so the
+    two can never drift again. Logins of a role outside the six (none expected) are left alone."""
+    from .security import FIXED_ROLES
+    with engine.begin() as conn:
+        done = conn.execute(text("SELECT 1 FROM settings WHERE skey = :k"), {"k": _ROLES_RESET_MARK}).first()
+        if not done:
+            for code, mods in _ROLE_CANON.items():
+                conn.execute(text("UPDATE roles SET modules = :m WHERE code = :c"), {"m": ",".join(mods), "c": code})
+            for code, desc in _ROLE_DESCRIPTIONS.items():
+                conn.execute(text("UPDATE roles SET description = :d WHERE code = :c"), {"d": desc, "c": code})
+            conn.execute(text("INSERT INTO settings (skey, svalue) VALUES (:k, 'done')"), {"k": _ROLES_RESET_MARK})
+        roles = {name: mods for name, mods in conn.execute(text("SELECT name, modules FROM roles")).all()}
+        admin_mods = ",".join(_ROLE_CANON["ADMINISTRATOR"])
+        for uid, role, mods in conn.execute(text("SELECT id, role, modules FROM users")).all():
+            if role in ("Administrator", "Admin"):
+                want = admin_mods
+            elif role in FIXED_ROLES and role in roles:
+                want = roles[role] or ""
+            else:
+                continue
+            if (mods or "") != want:
+                conn.execute(text("UPDATE users SET modules = :m WHERE id = :i"), {"m": want, "i": uid})

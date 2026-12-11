@@ -496,16 +496,17 @@ export default function Analytics() {
 
   return (
     <div className="space-y-6">
-      {/* Shared page title; presets, dates and Apply sit in its actions instead of their own box (2026-12-08) */}
-      <PageTitle title={tr("Analytics & Trends")} subtitle={tr("Comprehensive insights across all temple operations")}
-        actions={
-            <div className="flex flex-wrap items-center justify-end gap-2">
+      {/* Page title, then the period controls in their own card under it (2026-12-11): in the title's
+          actions they squeezed the title to nothing at 1366 and covered it */}
+      <div>
+      <PageTitle title={tr("Analytics & Trends")} subtitle={tr("Comprehensive insights across all temple operations")} />
+            <div className="bg-white rounded-xl border border-gray-100 shadow-sm px-4 py-3 flex flex-wrap items-center gap-x-2.5 gap-y-2">
               <div className="flex gap-1.5">
                 {[['7d', 7], ['30d', 30], ['90d', 90], ['1Y', 365]].map(([label, days]) => (
                   <button
                     key={label}
                     onClick={() => setPreset(days)}
-                    className={`px-3 py-1.5 rounded-lg text-[0.8125rem] font-medium transition ${
+                    className={`px-2.5 py-1.5 rounded-lg text-[0.8125rem] font-medium transition ${
                       draft.start === daysAgoIST(days)
                         ? 'bg-maroon-700 text-white'
                         : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
@@ -516,11 +517,12 @@ export default function Analytics() {
                 ))}
               </div>
               <div className="flex items-center gap-2">
-                <DateField value={draft.start} onChange={(e) => { const v = e.target.value; setDraft((d) => ({ ...d, start: v, end: d.end && v > d.end ? '' : d.end })) }} className="input !py-1.5 !text-sm w-36" />
+                <DateField value={draft.start} onChange={(e) => { const v = e.target.value; setDraft((d) => ({ ...d, start: v, end: d.end && v > d.end ? '' : d.end })) }} className="input !py-1.5 !text-sm w-[8.5rem]" />
                 <span className="text-gray-400">–</span>
-                <DateField value={draft.end} onChange={(e) => setDraftField('end', e.target.value)} min={draft.start} className="input !py-1.5 !text-sm w-36" />
+                <DateField value={draft.end} onChange={(e) => setDraftField('end', e.target.value)} min={draft.start} className="input !py-1.5 !text-sm w-[8.5rem]" />
               </div>
-              <Select value={draft.granularity} onChange={(e) => setDraftField('granularity', e.target.value)} className="input !py-1.5 !text-sm w-32">
+              <div className="flex flex-wrap items-center gap-2 xl:ml-auto">
+              <Select value={draft.granularity} onChange={(e) => setDraftField('granularity', e.target.value)} className="input !py-1.5 !text-sm w-24">
                 <option value="daily">{tr('Daily')}</option>
                 <option value="weekly">{tr('Weekly')}</option>
                 <option value="monthly">{tr('Monthly')}</option>
@@ -531,15 +533,18 @@ export default function Analytics() {
                 <option value="month">{tr(COMPARE_LABEL.month)}</option>
                 <option value="year">{tr(COMPARE_LABEL.year)}</option>
               </Select>
-              <button onClick={applyFilters} disabled={loading} className="btn-maroon !py-1.5 !text-sm shrink-0">
+              <div className="flex items-center gap-2 shrink-0">
+              <button onClick={applyFilters} disabled={loading} className="btn-maroon !py-1.5 !px-3 !text-sm shrink-0">
                 <Search size={14} />{' '}<T>Apply</T>
                 {isDirty && <span className="ml-1 w-1.5 h-1.5 rounded-full bg-amber-300" aria-hidden="true" />}
               </button>
-              <button onClick={refresh} className="btn-outline !py-1.5 !text-sm" disabled={loading}>
+              <button onClick={refresh} className="btn-outline !py-1.5 !px-3 !text-sm" disabled={loading}>
                 <RotateCcw size={15} className={loading ? 'animate-spin' : ''} /> <T>Refresh</T>
               </button>
+              </div>
+              </div>
             </div>
-        } />
+      </div>
 
       {/* Summary Cards */}
       {summary && (

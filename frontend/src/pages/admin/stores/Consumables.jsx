@@ -1,6 +1,6 @@
-import React, { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { X, MinusCircle, BookOpen, Ban, Printer, Receipt as ReceiptIcon, Trash2, Pencil, RotateCcw, ClipboardCheck, ArrowRightLeft, Clock, ChevronRight, ChevronDown, FileBarChart } from 'lucide-react'
+import { X, MinusCircle, Ban, Printer, Receipt as ReceiptIcon, Trash2, Pencil, RotateCcw, ClipboardCheck, ArrowRightLeft, Clock, FileBarChart } from 'lucide-react'
 import { PageTitle, Pill, SearchInput, fmtDate, fmtStamp } from '../../../components/admin/ui.jsx'
 import ExportButtons from '../../../components/common/ExportButtons.jsx'
 import { canAccessKey } from '../../../auth/access.js'
@@ -11,8 +11,7 @@ import { TableStates } from '../../../components/common/states.jsx'
 import { NumberField, DateField, Combobox, Select } from '../../../components/common/Field.jsx'
 import { promptDialog, confirmDialog, toast } from '../../../components/common/Dialog.jsx'
 import { T, tr, personName, useLang, getLang } from '../../../i18n/LanguageContext.jsx'
-import { canWriteStores, canManageStores, isAdminUser, staffName, storeDetail, sourceRef, sourceSplit, useStoresMeta, StoresTabs,
-  usePeriod, PeriodBar, PeriodWarning } from './shared.jsx'
+import { canWriteStores, canManageStores, isAdminUser, staffName, storeDetail, sourceRef, sourceSplit, useStoresMeta, StoresTabs } from './shared.jsx'
 import { useTemple } from '../../../lib/SiteContext.jsx'
 import TempleHeading from '../../../components/common/TempleHeading.jsx'
 import ShortageApprovals from './ShortageApprovals.jsx'
@@ -77,9 +76,8 @@ export default function Consumables() {
   const canWrite = canWriteStores(user)
   const canManage = canManageStores(user)   // Administrator or Stores Officer: start date, cancel a use
   const canReport = canAccessKey(user, 'stores/report/consumables')   // not Counter Staff
-  // Balance tab = a period summary (client, 2026-12-10): the Stock Report's period chips, This month first
-  const period = usePeriod('month')
-  const { start, end } = period
+  // Balance tab = the stock in the store NOW (client, 2026-12-11): no period here — the figures for a period
+  // are the Consumable Stock Report's ("Full report")
   const [search, setSearch] = useState('')
   const [only, setOnly] = useState('')             // quick filter: '' | 'low' | 'expiring'
   const [data, setData] = useState(null)
@@ -99,14 +97,8 @@ export default function Consumables() {
   const busy = useRef(false)                     // …even on a fast double click (state is not set yet)
   const [formErr, setFormErr] = useState('')
   const { activeLocations } = useStoresMeta()
-  // ▸ Quick look (2026-11-27): an item's row opens in place — who gave it (last 5) beside what it was used for
-  const [quick, setQuick] = useState({})          // { category id: ledger | 'loading' | 'error' }
-  const fetchQuick = (cid) => StoresAPI.ledger(cid).then((d) => setQuick((q) => (cid in q ? { ...q, [cid]: d } : q)))
-    .catch(() => setQuick((q) => (cid in q ? { ...q, [cid]: 'error' } : q)))
-  const toggleQuick = (cid) => {
-    if (cid in quick) { setQuick(({ [cid]: _, ...rest }) => rest); return }
-    setQuick((q) => ({ ...q, [cid]: 'loading' })); fetchQuick(cid)
-  }
+  // An item's row opens its Item history (the ▸ quick look and the row's "More" menu went, 2026-12-11:
+  // Record use · Move · Count stock · Write off are buttons at the top of the item history)
   // Print / download the item history as it is filtered on screen; the Audit Trail records it
   const [printHeading, setPrintHeading] = useState('')
   const ledgerFilters = () => (ledger ? [['Item', ledger.name], ['Search', lf.q], ['Show', lf.kind === 'in' ? 'Received' : lf.kind === 'out' ? 'Used' : ''],
@@ -120,26 +112,22 @@ export default function Consumables() {
   }
 
   // Physical count: shortages waiting for a committee member — ShortageApprovals (also on Write-offs & Approvals)
-  // With a period chosen, each item also carries that period's figures (the Consumable Stock Report's)
   const seq = useRef(0)
   const load = useCallback(() => {
     const n = ++seq.current
     setLoading(true); setLoadErr('')
-    return StoresAPI.consumables(start && end ? { date_from: start, date_to: end } : {})
-      .then((d) => { if (n !== seq.current) return; setData(d); setQuick((q) => { Object.keys(q).forEach((cid) => fetchQuick(Number(cid))); return q }) })
+    return StoresAPI.consumables()
+      .then((d) => { if (n === seq.current) setData(d) })
       .catch((ex) => { if (n === seq.current) { setLoadErr(errText(ex, "Couldn't load — check your connection and retry.")); setData(null) } })
       .finally(() => { if (n === seq.current) setLoading(false) })
-  }, [start, end])
-  // reload by itself when the period changes (a short pause, so typing a date does not fire each key)
-  useEffect(() => {
-    if (!start || !end) return undefined
-    const t = setTimeout(load, 300)
-    return () => clearTimeout(t)
-  }, [load]) // eslint-disable-line react-hooks/exhaustive-deps
-  // init: filters to open with — from the Balance tab, its period's dates (the totals line then matches the row)
+  }, [])
+  useEffect(() => { load() }, [load])
+  // init: filters to open with (a row click opens it unfiltered)
   const openLedger = (cid, init) => StoresAPI.ledger(cid).then((d) => { if (init || ledger?.category_id !== d.category_id) setLf({ ...NO_LEDGER_FILTER, ...(init || {}) }); setLedger(d) })
     .catch((ex) => toast(errText(ex, 'Could not load the item history.'), 'error'))
-  const openHistory = (cid) => openLedger(cid, start && end ? { from: start, to: end } : {})
+  const openHistory = (cid) => openLedger(cid, {})
+  // after a change made from the item history, its figures and entries reload too
+  const refreshLedger = () => { if (ledger) openLedger(ledger.category_id) }
   // ?item=<category id>&q=DON-… (from a donation in the Donations list) opens that item's ledger on the receipt
   // — also an alert (a rejected stock count: ?item=…&q=CNT-…&focus=CNT-…, its entry highlighted), and again
   // when one is clicked while already here (2026-12-10)
@@ -189,7 +177,7 @@ export default function Consumables() {
         location_id: useFor.from && useFor.from !== NONE ? Number(useFor.from) : null,
       })
       toast(`${r.code}: ${tr('recorded')} · ${q3(r.remaining)} ${tr(r.unit || '')} ${tr('left')}`)
-      setUseFor(null); setSlip(r.slip); load(); changed()
+      setUseFor(null); setSlip(r.slip); load(); refreshLedger(); changed()
     } catch (ex) { setFormErr(errText(ex, 'Could not record the use.')) }
     finally { busy.current = false; setSaving(false) }
   }
@@ -205,7 +193,7 @@ export default function Consumables() {
         from_location_id: moveFor.from === NONE ? null : Number(moveFor.from), to_location_id: Number(moveFor.to),
         note: moveFor.note.trim() || null })
       toast(`${r.code}: ${tr('moved')} · ${whereText(r.locations, moveFor.item.unit)}`)
-      setMoveFor(null); load()
+      setMoveFor(null); load(); refreshLedger()
     } catch (ex) { setFormErr(errText(ex, 'Could not move it.')) }
     finally { busy.current = false; setSaving(false) }
   }
@@ -243,7 +231,7 @@ export default function Consumables() {
       toast(r.result === 'Matches' ? tr('The count matches the book.')
         : r.result === 'Short' ? `${r.code}: ${q3(-r.difference)} ${tr(i.unit || '')} ${tr('short — sent to the committee.')}`
           : `${r.code}: ${q3(r.difference)} ${tr(i.unit || '')} ${tr('extra — sent to the committee to verify.')}`)
-      load(); changed()
+      load(); refreshLedger(); changed()
     } catch (ex) { toast(errText(ex, 'Could not save the count.'), 'error') }
   }
   async function writeOff(i) {
@@ -255,7 +243,7 @@ export default function Consumables() {
     if (!(Number(res.quantity) > 0)) { toast(tr('Enter a quantity above zero.'), 'error'); return }
     if (Number(res.quantity) > i.expired_left + 1e-9) { toast(`${tr('Only')} ${q3(i.expired_left)} ${tr(i.unit || '')} ${tr('is past its expiry date.')}`, 'error'); return }
     if (res.reason.trim().length < 5) { toast(tr('Enter the reason (at least 5 characters).'), 'error'); return }
-    try { const r = await StoresAPI.writeOffExpired(i.category_id, { quantity: Number(res.quantity), reason: res.reason.trim() }); toast(`${r.code}: ${tr('written off')}`); load(); changed(); return true }
+    try { const r = await StoresAPI.writeOffExpired(i.category_id, { quantity: Number(res.quantity), reason: res.reason.trim() }); toast(`${r.code}: ${tr('written off')}`); load(); refreshLedger(); changed(); return true }
     catch (ex) { toast(errText(ex, 'Could not write it off.'), 'error') }
     return false
   }
@@ -290,14 +278,10 @@ export default function Consumables() {
   const ledgerPlaces = ledger ? [...new Set(ledger.entries.flatMap((e) => [e.location, e.from, e.to]).filter(Boolean))].sort() : []
   const ledgerHasNoPlace = ledger ? ledger.entries.some((e) => e.kind !== 'Move' && !e.location) : false
 
-  // ── Balance tab: the period summary ──
-  const atToday = (data?.period?.end || end) === todayISO()
+  // ── Balance tab: the stock in the store now (2026-12-11) ──
   const needle = search.trim().toLowerCase()
   const shown = items.filter((i) => (!needle || i.name.toLowerCase().includes(needle) || tr(i.name).toLowerCase().includes(needle))
     && (only !== 'low' || i.low) && (only !== 'expiring' || expiringSoon(i)))
-  const per = (i, k) => (i.period ? i.period[k] : null)
-  const showOpeningStock = shown.some((i) => per(i, 'received_other'))
-  const periodText = data?.period ? `${fmtDate(data.period.start)} – ${fmtDate(data.period.end)}` : ''
   const nLow = items.filter((i) => i.low).length
   const nExpiring = items.filter(expiringSoon).length
   const nextExpText = (i) => (i.next_expiry ? `${fmtDate(i.next_expiry.expiry_date)} · ${q3(i.next_expiry.left)} ${tr(i.unit || '')}` : '')
@@ -305,34 +289,23 @@ export default function Consumables() {
   const activeFilters = [needle && ['Search', search.trim()], only === 'low' && ['Show', 'Low stock'],
     only === 'expiring' && ['Show', 'Expiring in 30 days']].filter(Boolean)
   const filterText = activeFilters.map(([l, v]) => `${tr(l)}: ${tr(v)}`).join(' · ')
-  // Columns: the same on screen and in the Download. When the period ends today the closing IS the stock
-  // now ("Now"); otherwise the stock now is shown under it and gets its own column in the file.
-  const cols = [
-    { key: 'name', label: tr('Item') }, { key: 'unit', label: tr('Unit') },
-    { key: 'opening', label: tr('Opening'), right: 1 },
-    { key: 'received_donated', label: tr('Received: Donated'), right: 1 },
-    { key: 'received_purchased', label: tr('Received: Purchased'), right: 1 },
-    showOpeningStock && { key: 'received_other', label: tr('Opening stock'), right: 1 },
-    { key: 'used', label: tr('Used'), right: 1 },
-    { key: 'written_off', label: tr('Written off'), right: 1 },
-    { key: 'closing', label: atToday ? tr('Now') : tr('Closing'), right: 1 },
-  ].filter(Boolean)
-  const fileCols = [...cols, !atToday && { key: 'now', label: tr('Now') }, { key: 'next_expiry', label: tr('Next expiry') }].filter(Boolean)
-    .map(({ key, label }) => ({ key, label }))
-  const fileRows = shown.map((i) => ({
-    ...Object.fromEntries(cols.slice(2).map((c) => [c.key, q3(per(i, c.key))])),
-    name: tr(i.name) + (i.low ? ` (${tr('Low stock')})` : ''), unit: tr(i.unit || ''), now: q3(i.remaining), next_expiry: nextExpText(i),
-  }))
-  const colCount = cols.length + 2      // + Next expiry + actions
-  const th = 'px-3 py-2.5 text-[0.875rem] font-semibold text-gray-700 whitespace-nowrap'
+  const fileCols = [['name', 'Item'], ['left', 'In stock'], ['unit', 'Unit'], ['where', 'Where kept'], ['next_expiry', 'Next expiry'], ['waiting', 'Waiting at store']]
+    .map(([key, label]) => ({ key, label: tr(label) }))
+  const fileRows = shown.map((i) => ({ name: tr(i.name) + (i.low ? ` (${tr('Low stock')})` : ''), left: q3(i.remaining), unit: tr(i.unit || ''),
+    where: whereText(i.locations, i.unit), next_expiry: nextExpText(i), waiting: i.waiting > 0 ? q3(i.waiting) : '' }))
+  const th = 'px-4 py-2.5 text-[0.8125rem] font-semibold text-gray-600 whitespace-nowrap'
+  const ledgerItem = ledger ? items.find((i) => i.category_id === ledger.category_id) : null
+  // Balance · History · Expiry — the first thing in each tab's tool row (2026-12-11: no row of its own)
+  const subTabs = <TabBar size="sm" align="start" label={tr('Show')} value={tab} onChange={setTab}
+    items={[['balance', 'Balance'], ['history', 'History'], ['batches', 'Expiry']].map(([k, l]) => ({ value: k, label: tr(l) }))} />
 
   return (
     <div>
-      <PageTitle title={tr('Consumable Stock')} subtitle={tr('Oil, ghee, rice and more — received, used and left.')}
+      <PageTitle middle={<StoresTabs group="stock" />} title={tr('Stock Register')} subtitle={tr('Oil, ghee, rice and more — received, used and left.')}
         help={<div className="space-y-1.5">
-          <p>{tr('Pick a period — the table updates by itself. Opening + received − used − written off = closing. When the period ends today, the last figure is the stock now.')}</p>
+          <p>{tr('Click an item to see its history and to record a use, move it, count it or write off expired stock.')}</p>
           {canWrite && <p>{tr('Existing stock: add it once as an opening balance in Purchased Items.')}</p>}
-          {/* the counting start date, moved here from the tab row (2026-12-10); the Administrator can change it */}
+          {/* the counting start date; the Administrator can change it */}
           {data && (
             <div className="flex flex-wrap items-center gap-2">
               <span>{tr('Donations are counted from')} <b>{fmtDate(data.start_date)}</b>.</span>
@@ -350,87 +323,69 @@ export default function Consumables() {
           {canReport && <Link to="/admin/stores/report/consumables" className="btn-outline !py-2"><FileBarChart size={15} />{' '}{tr('Full report')}</Link>}
           {canWrite && <button type="button" onClick={() => openUse(null, true)} className="btn-maroon"><MinusCircle size={15} className="mr-1" />{tr('Record use')}</button>}
         </>} />
-      <StoresTabs group="stock" />
-
-      {/* Balance · History · Expiry (the shared TabBar, 2026-12-10) */}
-      <TabBar size="sm" label={tr('Show')} value={tab} onChange={setTab} className="!mb-3"
-        items={[['balance', 'Balance'], ['history', 'History'], ['batches', 'Expiry']].map(([k, l]) => ({ value: k, label: tr(l) }))} />
 
       <ShortageApprovals onDone={load} />
-      {tab === 'history' ? <ConsumableHistory items={items} /> : tab === 'batches' ? <Batches canEdit={canManage} items={items} onWriteOff={writeOff} /> : (<>
-      {/* Period + filters: the table reloads by itself (as on the Stock Report) */}
-      <div className="bg-white rounded-xl border border-gray-100 shadow-sm px-4 py-3 mb-4 flex flex-wrap items-end gap-x-4 gap-y-3">
-        <PeriodBar period={period} />
-        <div className="w-full sm:w-52"><label className="text-[0.8125rem] font-semibold text-gray-600"><T>Search</T></label>
-          <SearchInput value={search} onChange={setSearch} placeholder={tr('Item name')} aria-label={tr('Search')} /></div>
-        <div className="min-w-0">
-          <div className="text-[0.8125rem] font-semibold text-gray-600 mb-1"><T>Show</T></div>
+      {tab === 'history' ? <ConsumableHistory items={items} tabs={subTabs} /> : tab === 'batches' ? <Batches canEdit={canManage} items={items} onWriteOff={writeOff} tabs={subTabs} /> : (
+      <div className={`bg-white rounded-xl border border-gray-100 shadow-sm ${loading && data ? 'opacity-60' : ''}`}>
+        {/* one tool row (2026-12-11): tabs · search · show — Download at the right */}
+        <div className="px-4 py-3 border-b border-gray-100 flex flex-wrap items-center gap-3">
+          {subTabs}
+          <div className="w-full sm:w-56"><SearchInput value={search} onChange={setSearch} placeholder={tr('Search item')} aria-label={tr('Search')} /></div>
           <TabBar size="sm" align="start" label={tr('Show')} value={only} onChange={setOnly}
             items={[{ value: '', label: tr('All items') },
               { value: 'low', label: tr('Low stock'), count: nLow || undefined, alert: true },
               { value: 'expiring', label: tr('Expiring'), count: nExpiring || undefined, alert: true, title: tr('Expires within 30 days, or already expired') }]} />
+          {activeFilters.length > 0 && (
+            <button type="button" onClick={() => { setSearch(''); setOnly('') }} className="text-[0.8125rem] font-semibold text-maroon-700 hover:underline"><T>Clear filters</T></button>)}
+          <div className="sm:ml-auto">
+            {data && <ExportButtons label={tr('Download')} title={`${tr('Consumable Stock')} — ${fmtDate(todayISO())}${filterText ? ` — ${filterText}` : ''}`}
+              columns={fileCols} rows={fileRows} screen="Consumable Stock" noDates filters={activeFilters} />}
+          </div>
         </div>
-        {activeFilters.length > 0 && (
-          <button type="button" onClick={() => { setSearch(''); setOnly('') }} className="text-[0.8125rem] font-semibold text-maroon-700 hover:underline pb-2.5"><T>Clear filters</T></button>)}
-        <div className="sm:ml-auto pb-0.5">
-          {data?.period && <ExportButtons label={tr('Download')} title={`${tr('Consumable Stock')} — ${periodText}${filterText ? ` — ${filterText}` : ''}`}
-            columns={fileCols} rows={fileRows} screen="Consumable Stock" start={data.period.start} end={data.period.end} filters={activeFilters} />}
-        </div>
-      </div>
-      <PeriodWarning period={period} />
-
-      <div className={`bg-white rounded-xl border border-gray-100 shadow-sm overflow-x-auto ${loading && data ? 'opacity-60' : ''}`}>
-        {periodText && <div className="px-4 py-2.5 border-b border-gray-100 text-[0.875rem] text-gray-600">{periodText}{atToday ? ` · ${tr('“Now” is the stock in the store today.')}` : ''}</div>}
-        <table className="w-full text-[0.9375rem] tabular-nums">
+        <div className="overflow-x-auto">
+        <table className="w-full text-[0.9375rem]">
           <thead><tr className="bg-gray-50 text-left border-b border-gray-100">
-            {cols.map((c) => <th key={c.key} scope="col" className={`${th} ${c.right ? 'text-right' : ''}`}>{c.label}</th>)}
-            <th scope="col" className={th}>{tr('Next expiry')}</th><th scope="col" className={th}><span className="sr-only">{tr('Actions')}</span></th>
+            <th scope="col" className={th}>{tr('Item')}</th>
+            <th scope="col" className={`${th} text-right`}>{tr('In stock')}</th>
+            <th scope="col" className={th}>{tr('Where kept')}</th>
+            <th scope="col" className={th}>{tr('Next expiry')}</th>
+            <th scope="col" className={th}><span className="sr-only">{tr('Actions')}</span></th>
           </tr></thead>
           <tbody className="divide-y divide-gray-100">
             {shown.map((i) => (
-              <Fragment key={i.category_id}>
-              <tr className={i.category_id in quick ? 'bg-maroon-50/30' : 'hover:bg-gray-50/60'}>
-                <td className="px-3 py-2.5"><button type="button" onClick={() => toggleQuick(i.category_id)} aria-expanded={i.category_id in quick}
-                    title={tr('Details')} className="inline-flex items-center gap-1 font-semibold text-gray-800 hover:text-maroon-700 text-left">
-                    {i.category_id in quick ? <ChevronDown size={15} /> : <ChevronRight size={15} />}{tr(i.name)}</button>
+              <tr key={i.category_id} data-focus-id={`item-${i.category_id}`} onClick={() => openHistory(i.category_id)}
+                className="hover:bg-maroon-50/30 cursor-pointer align-top">
+                <td className="px-4 py-3 min-w-[12rem]">
+                  <button type="button" onClick={(e) => { e.stopPropagation(); openHistory(i.category_id) }}
+                    className="font-semibold text-gray-800 hover:text-maroon-700 hover:underline text-left">{tr(i.name)}</button>
                   {i.low && <span className="ml-2 align-middle"><Pill tone="red">{tr('Low stock')}</Pill></span>}
-                  {i.pending_manual > 0 && <div className="text-[0.8125rem] text-amber-700">{i.pending_manual} {tr('purchased item(s) waiting for committee')}</div>}
-                  {i.waiting > 0 && <div className="text-[0.8125rem] text-amber-700"><Clock size={12} className="inline mr-0.5" />{tr('Waiting')}: {q3(i.waiting)} {tr(i.unit || '')} {tr('not received at the store yet')}</div>}</td>
-                <td className="px-3 py-2.5 text-gray-600">{tr(i.unit || '—')}</td>
-                {cols.slice(2).map((c) => (
-                  <td key={c.key} className="px-3 py-2.5 text-right whitespace-nowrap">
-                    {c.key === 'closing'
-                      ? <><b className={i.low && atToday ? 'text-red-700' : ''}>{q3(per(i, 'closing'))}</b>
-                        {!atToday && <div className="text-[0.8125rem] text-gray-500">{tr('Now')}: <b className={i.low ? 'text-red-700' : 'text-gray-700'}>{q3(i.remaining)}</b></div>}</>
-                      : <span className={per(i, c.key) ? '' : 'text-gray-400'}>{q3(per(i, c.key))}</span>}
-                  </td>))}
-                <td className="px-3 py-2.5 whitespace-nowrap">{i.next_expiry ? <><ExpiryPill b={i.next_expiry} /><div className="text-[0.8125rem] text-gray-500 mt-0.5">{nextExpText(i)}</div></>
-                  : <span className="text-[0.8125rem] text-gray-400">{i.track_expiry ? tr('No date entered') : '—'}</span>}</td>
-                <td className="px-3 py-2.5"><div className="flex items-center justify-end gap-2 whitespace-nowrap">
-                  <button type="button" onClick={() => openHistory(i.category_id)} className="text-[0.875rem] font-semibold text-maroon-700 hover:underline px-1">{tr('History')}</button>
-                  <MoreMenu actions={[
-                    canWrite && i.remaining > 0 && [tr('Record use'), MinusCircle, () => openUse(i)],
-                    canWrite && i.remaining > 0 && [tr('Move'), ArrowRightLeft, () => openMove(i)],
-                    canManage && [tr('Count stock'), ClipboardCheck, () => countItem(i)],
-                    canManage && i.expired_left > 0 && [tr('Write off expired'), Trash2, () => writeOff(i), 'text-red-700'],
-                  ].filter(Boolean)} />
-                </div></td>
+                  {i.waiting > 0 && <div className="text-[0.8125rem] text-amber-700 mt-0.5"><Clock size={12} className="inline mr-1" />{q3(i.waiting)} {tr(i.unit || '')} {tr('not received at the store yet')}</div>}
+                  {i.pending_manual > 0 && <div className="text-[0.8125rem] text-amber-700 mt-0.5">{i.pending_manual} {tr('purchased item(s) waiting for committee')}</div>}
+                </td>
+                <td className="px-4 py-3 text-right whitespace-nowrap tabular-nums">
+                  <b className={`text-[1rem] ${i.low ? 'text-red-700' : i.remaining > 0 ? 'text-gray-900' : 'text-gray-400'}`}>{q3(i.remaining)}</b>
+                  {' '}<span className="text-[0.8125rem] text-gray-500">{tr(i.unit || '')}</span></td>
+                <td className="px-4 py-3 text-[0.875rem] text-gray-700">{(i.locations || []).length
+                  ? (i.locations || []).map((l) => <div key={locKey(l)} className="whitespace-nowrap">{placeName(l.location)}: <span className="text-gray-500 tabular-nums">{q3(l.left)}</span></div>)
+                  : <span className="text-gray-400">—</span>}</td>
+                <td className="px-4 py-3 whitespace-nowrap">{i.next_expiry ? <><ExpiryPill b={i.next_expiry} /><div className="text-[0.8125rem] text-gray-500 mt-0.5">{nextExpText(i)}</div></>
+                  : <span className="text-[0.8125rem] text-gray-400">{i.track_expiry && i.remaining > 0 ? tr('No date entered') : '—'}</span>}</td>
+                <td className="px-4 py-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                  {canWrite && i.remaining > 0 && <button type="button" onClick={() => openUse(i)}
+                    className="h-8 px-3 rounded-lg border border-maroon-200 text-maroon-700 hover:bg-maroon-50 text-[0.8125rem] font-semibold inline-flex items-center gap-1.5"><MinusCircle size={14} />{tr('Record use')}</button>}
+                </td>
               </tr>
-              {i.category_id in quick && (
-                <tr><td colSpan={colCount} className="px-4 pb-4 pt-0 bg-maroon-50/30">
-                  <QuickLook item={i} data={quick[i.category_id]} lang={lang} onLedger={() => openHistory(i.category_id)} onRetry={() => fetchQuick(i.category_id)} />
-                </td></tr>)}
-              </Fragment>
             ))}
             {shown.length === 0 && (items.length === 0
-              ? <TableStates colSpan={colCount} loading={loading} error={loadErr} onRetry={load} empty={isAdminUser(user) ? tr('No quantity items. Set Tracking = Quantity in Donation Master.') : tr('No quantity items yet.')} />
-              : <tr><td colSpan={colCount} className="px-4 py-8 text-center text-gray-500 text-sm">{tr('Nothing matches these filters.')}</td></tr>)}
+              ? <TableStates colSpan={5} loading={loading} error={loadErr} onRetry={load} empty={isAdminUser(user) ? tr('No quantity items. Set Tracking = Quantity in Donation Master.') : tr('No quantity items yet.')} />
+              : <tr><td colSpan={5} className="px-4 py-8 text-center text-gray-500 text-sm">{tr('Nothing matches these filters.')}</td></tr>)}
           </tbody>
         </table>
-      </div></>)}
+        </div>
+      </div>)}
 
       {useFor && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
           <div className="absolute inset-0 bg-black/40" onClick={() => !saving && setUseFor(null)} />
           <form onSubmit={saveUse} className="relative bg-white rounded-xl shadow-2xl w-full max-w-md">
             <div className="px-5 py-4 border-b border-gray-100 flex items-start justify-between">
@@ -479,7 +434,7 @@ export default function Consumables() {
       )}
 
       {moveFor && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
           <div className="absolute inset-0 bg-black/40" onClick={() => !saving && setMoveFor(null)} />
           <form onSubmit={saveMove} className="relative bg-white rounded-xl shadow-2xl w-full max-w-md">
             <div className="px-5 py-4 border-b border-gray-100 flex items-start justify-between">
@@ -522,7 +477,16 @@ export default function Consumables() {
               <div><h3 className="font-serif text-xl font-bold text-maroon-800">{tr(ledger.name)} — <T>Item history</T></h3>
                 {printHeading && <p className="hidden print:block text-[0.8125rem] text-gray-600">{printHeading}</p>}
                 {(ledger.locations || []).length > 0 && <p className="text-[0.8125rem] text-gray-600">{tr('Where kept')}: {whereText(ledger.locations, ledger.unit)}</p>}
-                <p className="text-[0.8125rem] text-gray-500 mt-0.5">{tr('In stock now')}: <b className="text-gray-800">{q3(ledger.remaining)} {tr(ledger.unit || '')}</b> · {tr('counted from')} {fmtDate(ledger.start_date)}</p></div>
+                <p className="text-[0.8125rem] text-gray-500 mt-0.5">{tr('In stock now')}: <b className="text-gray-800">{q3(ledger.remaining)} {tr(ledger.unit || '')}</b> · {tr('counted from')} {fmtDate(ledger.start_date)}</p>
+                {ledgerItem && ledgerItem.received > 0 && <p className="text-[0.8125rem] text-gray-500">{tr('Received in all')}: {sourceSplit(ledgerItem.received_donations, ledgerItem.received_purchased, ledgerItem.received_other, ledgerItem.purchased_amount)}</p>}
+                {/* the item's actions (were the row's "More" menu, 2026-12-11) */}
+                {ledgerItem && (canWrite || canManage) && (
+                  <div className="flex flex-wrap gap-2 mt-3 no-print">
+                    {canWrite && ledgerItem.remaining > 0 && <button type="button" onClick={() => openUse(ledgerItem)} className="btn-maroon !py-1.5 !px-3 text-[0.8125rem]"><MinusCircle size={14} className="mr-1" />{tr('Record use')}</button>}
+                    {canWrite && ledgerItem.remaining > 0 && <button type="button" onClick={() => openMove(ledgerItem)} className="btn-outline !py-1.5 !px-3 text-[0.8125rem]"><ArrowRightLeft size={14} className="mr-1" />{tr('Move')}</button>}
+                    {canManage && <button type="button" onClick={() => countItem(ledgerItem)} className="btn-outline !py-1.5 !px-3 text-[0.8125rem]"><ClipboardCheck size={14} className="mr-1" />{tr('Count stock')}</button>}
+                    {canManage && ledgerItem.expired_left > 0 && <button type="button" onClick={() => writeOff(ledgerItem)} className="btn-outline !py-1.5 !px-3 text-[0.8125rem] !border-red-200 !text-red-700"><Trash2 size={14} className="mr-1" />{tr('Write off expired')}</button>}
+                  </div>)}</div>
               <div className="flex items-center gap-2 no-print">
                 <ExportButtons title={`${tr(ledger.name)} — ${tr('Item history')}${lf.from || lf.to ? ` — ${lf.from ? fmtDate(lf.from) : '…'} – ${lf.to ? fmtDate(lf.to) : '…'}` : ''}`}
                   columns={LEDGER_FILE_COLS.map(([key, label]) => ({ key, label: tr(label) }))} rows={ledgerFileRows(ledgerView.rows, ledger.unit, lang)}
@@ -596,92 +560,6 @@ export default function Consumables() {
   )
 }
 
-// A row's "More" menu (2026-12-10, replaced the icon-only buttons): text labels; fixed position so the
-// table's scroll box does not clip it. actions: [[label, Icon, run, toneClass?], …]
-function MoreMenu({ actions }) {
-  const [at, setAt] = useState(null)
-  const btn = useRef(null)
-  useEffect(() => {
-    if (!at) return undefined
-    const close = () => setAt(null)
-    const esc = (e) => { if (e.key === 'Escape') setAt(null) }
-    window.addEventListener('scroll', close, true); window.addEventListener('resize', close); window.addEventListener('keydown', esc)
-    return () => { window.removeEventListener('scroll', close, true); window.removeEventListener('resize', close); window.removeEventListener('keydown', esc) }
-  }, [at])
-  if (!actions.length) return null
-  return (
-    <>
-      <button ref={btn} type="button" aria-haspopup="menu" aria-expanded={!!at}
-        onClick={() => { const b = btn.current.getBoundingClientRect(); setAt({ top: b.bottom + 4, right: window.innerWidth - b.right }) }}
-        className="h-8 px-2.5 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50 text-[0.875rem] font-semibold inline-flex items-center gap-1">{tr('More')}<ChevronDown size={14} /></button>
-      {at && <>
-        <div className="fixed inset-0 z-40" onClick={() => setAt(null)} />
-        <div role="menu" style={{ top: at.top, right: at.right }} className="fixed z-50 w-max min-w-[11rem] bg-white rounded-lg border border-gray-200 shadow-lg py-1">
-          {actions.map(([label, Icon, run, tone]) => (
-            <button key={label} type="button" role="menuitem" onClick={() => { setAt(null); run() }}
-              className={`w-full text-left px-3 py-2 text-[0.875rem] inline-flex items-center gap-2 hover:bg-gray-50 ${tone || 'text-gray-800'}`}><Icon size={15} />{label}</button>))}
-        </div></>}
-    </>
-  )
-}
-
-// ▸ Quick look under an item's row: the last 5 receipts (who gave it, how much, where it is kept — and
-// donations still waiting at the store) beside the last 5 uses. The full record is the Item history.
-function QuickLook({ item, data, lang, onLedger, onRetry }) {
-  if (data === 'loading') return <div className="py-4 text-[0.8125rem] text-gray-500"><T>Loading...</T></div>
-  if (data === 'error' || !data) return <div className="py-4 text-[0.8125rem] text-red-600">{tr("Couldn't load — check your connection and retry.")} <button onClick={onRetry} className="underline font-semibold"><T>Retry</T></button></div>
-  const newest = (a, b) => (b.date || '').localeCompare(a.date || '') || (b.at || '').localeCompare(a.at || '')
-  const got = data.entries.filter((e) => e.in != null && e.status === 'Active').sort(newest).slice(0, 5)
-  const waiting = data.entries.filter((e) => e.status === 'Waiting')
-  const used = data.entries.filter((e) => e.kind === 'Use' && e.status === 'Active').sort(newest).slice(0, 5)
-  const unit = tr(item.unit || '')
-  const who = (e) => (e.kind === 'Donation' ? personName({ name: e.detail }, lang) : tr(e.source === 'Purchased' ? 'Purchase' : 'Opening stock'))
-  const usedFor = (e) => tr((e.detail || '').split(' — ')[0].split(' · ')[0])
-  const issuedTo = (e) => { const m = /— issued to ([^·]+)/.exec(e.detail || ''); return m ? staffName(m[1].trim()) : '' }
-  const cell = 'py-1.5 pr-3 text-[0.875rem]'
-  return (
-    <div className="rounded-lg border border-gray-200 bg-white">
-      {/* where it is kept now (was a column of the Balance table before 2026-12-10) */}
-      <div className="px-4 py-2 border-b border-gray-100 text-[0.875rem] text-gray-700">
-        <b>{tr('Where kept')}:</b> {(item.locations || []).length ? whereText(item.locations, item.unit) : '—'}
-        {item.received > 0 && <span className="text-gray-500"> · {tr('Received in all')}: {sourceSplit(item.received_donations, item.received_purchased, item.received_other, item.purchased_amount)}</span>}
-      </div>
-      <div className="grid md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-gray-100">
-        <div className="px-4 py-3">
-          <div className="text-[0.875rem] font-bold text-emerald-700 mb-1">{tr('Received from')} <span className="text-gray-500 font-normal">({tr('last 5')})</span></div>
-          <table className="w-full"><tbody>
-            {got.map((e, k) => (
-              <tr key={k}><td className={`${cell} whitespace-nowrap text-gray-500`}>{fmtDate(e.date)}</td>
-                <td className={`${cell} font-semibold text-gray-800`}>{who(e)}<div className="font-mono text-[0.8125rem] font-normal text-gray-500">{sourceRef(e, e.ref)}</div></td>
-                <td className={`${cell} text-right tabular-nums whitespace-nowrap text-emerald-700`}>+{q3(e.in)} {unit}</td>
-                <td className={`${cell} text-gray-600`}>{placeName(e.location)}</td></tr>))}
-            {waiting.map((e, k) => (
-              <tr key={`w${k}`} className="text-amber-700"><td className={`${cell} whitespace-nowrap`}>{fmtDate(e.date)}</td>
-                <td className={`${cell} font-semibold`}><Clock size={11} className="inline mr-0.5" />{personName({ name: e.detail }, lang)}<div className="font-mono text-[0.8125rem] font-normal">{sourceRef(e, e.ref)}</div></td>
-                <td className={`${cell} text-right tabular-nums whitespace-nowrap`}>{q3(e.waiting)} {unit}</td>
-                <td className={cell}>{tr('Waiting at store')}</td></tr>))}
-            {!got.length && !waiting.length && <tr><td className={`${cell} text-gray-400`}>{tr('Nothing received yet.')}</td></tr>}
-          </tbody></table>
-        </div>
-        <div className="px-4 py-3">
-          <div className="text-[0.875rem] font-bold text-red-600 mb-1">{tr('Used for')} <span className="text-gray-500 font-normal">({tr('last 5')})</span></div>
-          <table className="w-full"><tbody>
-            {used.map((e, k) => (
-              <tr key={k}><td className={`${cell} whitespace-nowrap text-gray-500`}>{fmtDate(e.date)}</td>
-                <td className={`${cell} font-semibold text-gray-800`}>{usedFor(e)}{issuedTo(e) && <div className="text-[0.8125rem] font-normal text-gray-500">{issuedTo(e)}</div>}</td>
-                <td className={`${cell} text-right tabular-nums whitespace-nowrap text-red-600`}>−{q3(e.out)} {unit}</td>
-                <td className={`${cell} text-gray-600`}>{e.location ? tr(e.location) : ''}</td></tr>))}
-            {!used.length && <tr><td className={`${cell} text-gray-400`}>{tr('Nothing used yet.')}</td></tr>}
-          </tbody></table>
-        </div>
-      </div>
-      <div className="px-4 py-2 border-t border-gray-100 text-right">
-        <button onClick={onLedger} className="inline-flex items-center gap-1.5 text-[0.8125rem] font-semibold text-maroon-700 hover:underline"><BookOpen size={14} />{tr('Open item history')}</button>
-      </div>
-    </div>
-  )
-}
-
 // Printed when stock leaves the store: the issuer and the person who took it both sign
 function IssueSlip({ slip, onClose }) {
   const temple = useTemple()
@@ -728,7 +606,7 @@ function IssueSlip({ slip, onClose }) {
 // soonest first, for the next 7 / 30 / 90 days or all. The Stores Officer can add or correct a date
 // (receipts made without one) and write off an expired lot's item right from its row.
 const WINDOWS = [['7', 'Next 7 days'], ['30', 'Next 30 days'], ['90', 'Next 90 days'], ['all', 'All with stock']]
-function Batches({ canEdit, items = [], onWriteOff }) {
+function Batches({ canEdit, items = [], onWriteOff, tabs }) {
   const [win, setWin] = useState('30')
   const [cat, setCat] = useState('')
   const [rows, setRows] = useState([])
@@ -768,23 +646,26 @@ function Batches({ canEdit, items = [], onWriteOff }) {
   }
   return (
     <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
-      <div className="px-4 py-3 flex flex-wrap items-end gap-x-4 gap-y-3 border-b border-gray-100">
-        <div className="min-w-0">
-          <div className="text-[0.8125rem] font-semibold text-gray-600 mb-1"><T>Expiring</T></div>
-          <TabBar size="sm" align="start" label={tr('Expiring')} value={win} onChange={setWin}
-            items={WINDOWS.map(([value, label]) => ({ value, label: tr(label), title: value === 'all' ? undefined : tr('Expired lots are always listed') }))} />
-        </div>
-        <div className="w-full sm:w-48"><label className="text-[0.8125rem] font-semibold text-gray-600"><T>Item</T></label>
-          <Select className="input !py-2 text-[0.875rem]" value={cat} onChange={(e) => setCat(e.target.value)} aria-label={tr('Item')}>
-            <option value="">{tr('All items')}</option>
-            {items.map((i) => <option key={i.category_id} value={String(i.category_id)}>{tr(i.name)}</option>)}
-          </Select></div>
-        <div className="sm:ml-auto pb-0.5">
+      {/* two rows (2026-12-11): tabs · Download, then the window and item */}
+      <div className="px-4 py-3 border-b border-gray-100 space-y-3">
+      <div className="flex flex-wrap items-center gap-3">
+        {tabs}
+        <div className="ml-auto">
           <ExportButtons label={tr('Download')} title={`${tr('Consumable Stock')} — ${tr('Expiry')} — ${winLabel}${catName ? ` — ${tr(catName)}` : ''}`}
             columns={fileCols} rows={fileRows} screen="Consumable Stock — Expiry" noDates
             filters={[['Expiring', winLabel], catName && ['Item', catName]].filter(Boolean)} />
         </div>
-        <div className="w-full text-[0.8125rem] text-gray-500">{tr('Uses take from the lot that expires first. Expired lots are always listed.')}</div>
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <TabBar size="sm" align="start" label={tr('Expiring')} value={win} onChange={setWin}
+          items={WINDOWS.map(([value, label]) => ({ value, label: tr(label), title: value === 'all' ? undefined : tr('Expired lots are always listed') }))} />
+        <div className="w-full sm:w-44">
+          <Select className="input !py-2 text-[0.875rem]" value={cat} onChange={(e) => setCat(e.target.value)} aria-label={tr('Item')}>
+            <option value="">{tr('All items')}</option>
+            {items.map((i) => <option key={i.category_id} value={String(i.category_id)}>{tr(i.name)}</option>)}
+          </Select></div>
+      </div>
+        <div className="text-[0.8125rem] text-gray-500">{tr('Uses take from the lot that expires first. Expired lots are always listed.')}</div>
       </div>
       <div className="overflow-x-auto"><table className="w-full text-[0.9375rem]">
         <thead><tr className="bg-gray-50 text-left border-b border-gray-100">

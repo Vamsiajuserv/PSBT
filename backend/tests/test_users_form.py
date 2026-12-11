@@ -65,27 +65,19 @@ class UsersForm(unittest.TestCase):
             self.add(password="abcdefg")                 # letters only
         self.assertIn("Linked Poojari", self.refused(lambda: self.add(role="Poojari")))
 
-    def test_a_committee_login_must_be_linked_to_a_member(self):
-        """2026-12-10: approvals go to one member's login, so a Committee login names its member."""
+    def test_a_committee_login_is_its_own_committee_member(self):
+        """2026-12-11: no hand-made link — a Committee login gets its member record automatically
+        (a committee_member_id sent by the form is ignored)."""
         from app.models import CommitteeMember
-        self.db.add_all([CommitteeMember(id=1, code="CM-0001", name="Rao Garu", active=True),
-                         CommitteeMember(id=2, code="CM-0002", name="Sastry Garu", active=True)])
-        self.db.commit()
-        committee = dict(role="Committee", modules=["Hundi"])
-        self.assertIn("Linked Committee Member", self.refused(lambda: self.add(**committee)))
-        self.assertEqual(self.refused(lambda: self.add(committee_member_id=99, **committee), code=404), "Linked committee member not found")
-        u = self.add(committee_member_id=1, **committee)
-        self.assertEqual(u.committee_member_id, 1)
-        self.assertIn("already linked", self.refused(lambda: self.add(committee_member_id=1, mobile="9000000102", **committee), code=409))
-        # editing: the link cannot be cleared, and a login moved to Committee must name its member
-        self.assertIn("Linked Committee Member", self.refused(
-            lambda: r.update_user(u.id, UserUpdate(committee_member_id=None), REQ, db=self.db, admin=ADMIN)))
-        clerk = self.add(mobile="9000000103")
-        self.assertIsNone(clerk.committee_member_id)                         # other roles: no link
-        self.assertIn("Linked Committee Member", self.refused(
-            lambda: r.update_user(clerk.id, UserUpdate(role="Committee"), REQ, db=self.db, admin=ADMIN)))
-        moved = r.update_user(clerk.id, UserUpdate(role="Committee", committee_member_id=2), REQ, db=self.db, admin=ADMIN)
-        self.assertEqual(moved.committee_member_id, 2)
+        self.db.add(CommitteeMember(id=1, code="CM-0001", name="Old Member", active=True)); self.db.commit()
+        u = self.add(role="Committee", committee_member_id=1, designation="Treasurer")
+        m = self.db.get(CommitteeMember, u.committee_member_id)
+        self.assertNotEqual(m.id, 1)
+        self.assertEqual((m.name, m.phone, m.designation, m.active), ("Ravi Kumar", "9000000101", "Treasurer", True))
+        clerk = self.add(name="Sita Devi", mobile="9000000103")
+        self.assertIsNone(clerk.committee_member_id)                         # other roles: no member record
+        moved = r.update_user(clerk.id, UserUpdate(role="Committee"), REQ, db=self.db, admin=ADMIN)
+        self.assertIsNotNone(moved.committee_member_id)
 
     def test_only_the_administrator_manages_users(self):
         self.assertEqual(self.refused(lambda: require_admin(COUNTER), code=403) is not None, True)

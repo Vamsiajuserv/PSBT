@@ -83,7 +83,12 @@ export function PageTitle({ title, subtitle, actions, help, middle }) {
   subtitle = typeof subtitle === 'string' ? t(subtitle) : subtitle
   help = typeof help === 'string' ? t(help) : help
   return (
-    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-4 mb-4">
+    // With `middle` (a section's tab bar, 2026-12-11): three columns from xl up — title · tabs · buttons —
+    // with equal side columns, so the tabs sit at the page's centre whatever the title / buttons' width
+    // and never move between the section's screens. Narrower: title + buttons, then the tabs centred below.
+    <div className={middle
+      ? 'grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto] xl:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start xl:items-center gap-3 sm:gap-x-4 mb-4'
+      : 'flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-4 mb-4'}>
       <div className="min-w-0">
         <div className="flex items-center gap-2">
           <h1 className="font-serif text-2xl font-bold text-maroon-700">{title}</h1>
@@ -101,8 +106,9 @@ export function PageTitle({ title, subtitle, actions, help, middle }) {
           </div>)}
       </div>
       {/* middle (2026-12-08): e.g. a screen's tab bar, centred between the title and the buttons */}
-      {middle && <div className="min-w-0 sm:flex-1 flex sm:justify-center sm:self-center">{middle}</div>}
+      {middle && <div className="min-w-0 flex justify-center sm:col-span-2 xl:col-span-1 order-last xl:order-none">{middle}</div>}
       {/* Buttons: one line you can swipe on a phone; wrap on wider screens */}
+      {middle && !actions && <div className="hidden xl:block" />}
       {actions && <div className="page-actions flex flex-nowrap sm:flex-wrap items-center gap-2 sm:justify-end overflow-x-auto sm:overflow-visible -mx-1 px-1 pb-0.5 sm:p-0 sm:m-0 [&>*]:flex-nowrap sm:[&>*]:flex-wrap [&>*]:shrink-0">{actions}</div>}
     </div>
   )

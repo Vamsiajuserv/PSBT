@@ -247,14 +247,19 @@ export default function PoojaHistory() {
             <span className="text-gray-400 text-sm">–</span>
             <div className="w-[9.25rem]"><DateField value={end} onChange={handleEndChange} min={start} className="input !py-1.5" aria-label={tr('To')} placeholder={tr('To')} /></div>
           </div>
-          <div className="relative w-full sm:w-[13rem]"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" aria-hidden="true" />
+          {/* 2026-12-11: two even rows below 1680px (dates + search; then pooja, plan, status with Apply / Clear)
+              so Apply / Clear are never left alone on a line; one row on a wider screen */}
+          <div className="relative w-full sm:w-auto sm:flex-1 sm:min-w-[12rem]"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" aria-hidden="true" />
             <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') apply({ page: 1 }) }}
-              placeholder={tr("Devotee / Booking ID / Ticket No.")} aria-label={tr('Search')} className="input !py-1.5 !pl-9" /></div>
+              placeholder={tr("Devotee / Booking ID / Ticket No.")} title={tr("Devotee / Booking ID / Ticket No.")} aria-label={tr('Search')} className="input !py-1.5 !pl-9" /></div>
+          <div className="basis-full h-0 min-[1680px]:hidden" aria-hidden="true" />
           <div className="w-[10rem]"><Select value={pooja} onChange={(e) => setPooja(e.target.value)} className="input !py-1.5" aria-label={tr('Pooja')}><option value="">{tr("All Poojas")}</option>{poojas.map((p) => <option key={p.id} value={p.name}>{tr(p.name)}</option>)}</Select></div>
           <div className="w-[8.5rem]"><Select value={plan} onChange={(e) => setPlan(e.target.value)} className="input !py-1.5" aria-label={tr('Plan')}><option value="">{tr("All Plans")}</option>{planNames.map((p) => <option key={p} value={p}>{tr(p)}</option>)}</Select></div>
           <div className="w-[8.5rem]"><Select value={status} onChange={(e) => setStatus(e.target.value)} className="input !py-1.5" aria-label={tr('Status')}><option value="">{tr("All Status")}</option><option value="Completed">{tr("Completed")}</option><option value="Ongoing">{tr("Ongoing")}</option><option value="Cancelled">{tr("Cancelled")}</option></Select></div>
-          <button onClick={() => apply({ page: 1 })} className="btn-maroon !py-1.5 shrink-0"><Search size={14} />{' '}<T>Apply</T></button>
-          <button onClick={() => { setFilters({ q: '', pooja: '', plan: '', status: '', start: '', end: '', page: 1 }); clearSorts(); clearAllFilters() }} className="btn-outline !py-1.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>
+          <div className="flex gap-2 shrink-0">
+            <button onClick={() => apply({ page: 1 })} className="btn-maroon !py-1.5"><Search size={14} />{' '}<T>Apply</T></button>
+            <button onClick={() => { setFilters({ q: '', pooja: '', plan: '', status: '', start: '', end: '', page: 1 }); clearSorts(); clearAllFilters() }} className="btn-outline !py-1.5"><RotateCcw size={14} />{' '}<T>Clear</T></button>
+          </div>
         </div>
         </FilterPanel>
 

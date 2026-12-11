@@ -1,7 +1,13 @@
 """The committee member who approves a request (client rule, 2026-12-10).
 
+2026-12-11: a committee member IS a Committee login. The Committee Member Master screen was removed;
+the Administrator adds committee people in User Management (role Committee, with a designation). The
+committee_members table is kept as an internal record that `sync_member_for_user` keeps in step with
+each Committee login (one row per login, created and updated automatically — nobody links anything by
+hand), so the approval code and old records keep working unchanged.
+
 Wherever something waits for the Committee, the person recording it picks ONE active member from the
-Committee Member Master (mandatory, never typed). Only that member's own login can approve or reject
+list of Committee users (mandatory, never typed). Only that member's own login can approve or reject
 it — never the person who recorded it. The Administrator may always act "on behalf of" the member
 (the only way when the member has no login); the record and the audit log say so.
 
@@ -31,7 +37,7 @@ def pick_member(db: Session, member_id, missing: str = PICK_MSG) -> CommitteeMem
         raise HTTPException(422, missing)
     m = db.get(CommitteeMember, member_id)
     if not m:
-        raise HTTPException(422, "Choose the committee member from the Committee Member Master.")
+        raise HTTPException(422, "Choose the committee member from the list.")
     if not m.active:
         raise HTTPException(422, "This committee member is not active — choose another member.")
     return m
@@ -93,3 +99,77 @@ def by_label(user, on_behalf: str | None, *, use_username: bool = False) -> str:
     """Who decided, for the record: "Admin (EO) on behalf of R. Rao" when the Administrator acted for the member."""
     who = user.username if use_username else (getattr(user, "name", None) or user.username)
     return f"{who} on behalf of {on_behalf}" if on_behalf else who
+
+
+# ── Committee logins are the members (2026-12-11) ────────────────────────────
+
+def _next_member_code(db: Session) -> str:
+    from sqlalchemy import func
+    seq = (db.query(func.count(CommitteeMember.id)).scalar() or 0) + 1
+    while db.query(CommitteeMember.id).filter(CommitteeMember.code == f"CM-{seq:04d}").first():
+        seq += 1
+    return f"CM-{seq:04d}"
+
+
+def sync_member_for_user(db: Session, u: User) -> None:
+    """Keep the internal member record in step with this login (no commit).
+
+    A Committee login gets its own member row (created the first time) carrying the login's name,
+    Telugu name, mobile, e-mail and designation; the row is active exactly while the login is.
+    A login that leaves the Committee role keeps nothing: its old row is switched off (kept, so old
+    records still show the name) and the login no longer points to it."""
+    m = db.get(CommitteeMember, u.committee_member_id) if u.committee_member_id else None
+    if u.role != "Committee":
+        if m is not None:
+            m.active = False
+        u.committee_member_id = None
+        return
+    if m is None:
+        m = CommitteeMember(code=_next_member_code(db), name=u.name)
+        db.add(m)
+        db.flush()
+        u.committee_member_id = m.id
+    m.name = u.name
+    m.name_te = u.name_te
+    m.phone = u.mobile
+    m.email = u.email
+    m.designation = getattr(u, "designation", None)
+    m.active = bool(u.is_active)
+
+
+def retire_member_of_deleted_user(db: Session, u: User) -> None:
+    """A deleted Committee login: its member row is switched off, never deleted (old records name it)."""
+    m = db.get(CommitteeMember, u.committee_member_id) if u.committee_member_id else None
+    if m is not None:
+        m.active = False
+
+
+def sync_all_members(db: Session) -> None:
+    """Startup, idempotent: every Committee login has its member row, and a member row is active only
+    while an active Committee login holds it. Rows with no login (from the old master screen) are
+    switched off — they stay only so old records keep their names."""
+    users = db.query(User).filter(User.role == "Committee").all()
+    held = set()
+    for u in users:
+        if not u.committee_member_id or db.get(CommitteeMember, u.committee_member_id) is None:
+            u.committee_member_id = None
+        else:
+            # a login linked by hand before 2026-12-11 takes over its member's designation once
+            m = db.get(CommitteeMember, u.committee_member_id)
+            if not u.designation and m.designation:
+                u.designation = m.designation
+        # the login is the source: its name, mobile, e-mail, designation and status
+        sync_member_for_user(db, u)
+        m = db.get(CommitteeMember, u.committee_member_id)
+        if u.is_active:
+            held.add(m.id)
+    for m in db.query(CommitteeMember).filter(CommitteeMember.active.is_(True)).all():
+        if m.id not in held:
+            m.active = False
+    db.commit()
+
+
+def sync_members_on_startup(engine) -> None:
+    from sqlalchemy.orm import Session as _S
+    with _S(bind=engine) as db:
+        sync_all_members(db)

@@ -157,6 +157,11 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
 # (updated management-role model). Both are treated as full-access superusers.
 ADMIN_ROLES = frozenset({"Admin", "Administrator"})
 
+# The six roles of the application (2026-12-11: no custom roles). What each role may CHANGE is fixed
+# in code (WRITE_MATRIX, RequireRole, the screens' role rules), so a role added on screen could only
+# ever look, never work — Role & Access no longer adds roles and a login must hold one of these.
+FIXED_ROLES = ("Administrator", "Counter Staff", "Poojari", "Accountant", "Committee", "Stores Officer")
+
 # Per-role WRITE permissions. Reading a module is governed by module membership
 # (user.modules); MODIFYING it additionally requires the module to be listed
 # here for the user's role. Administrator bypasses this entirely, and a role

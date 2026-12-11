@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useFocusRow, usePushKey } from '../../../hooks/useFocusRow.js'
-import { SearchX, Hourglass, CheckCircle2, XCircle, Info, Search, RotateCcw, X } from 'lucide-react'
-import { PageTitle, StatTile, KpiGrid, Pill, Pager, inr, fmtDate, fmtStamp, num, FilterPanel, parseAsUTC } from '../../../components/admin/ui.jsx'
+import { SearchX, Hourglass, CheckCircle2, XCircle, Search, RotateCcw, X } from 'lucide-react'
+import { PageTitle, Pill, Pager, inr, fmtDate, fmtStamp, num, FilterPanel, parseAsUTC } from '../../../components/admin/ui.jsx'
 import TabBar from '../../../components/common/TabBar.jsx'
 import { StoresAPI, getErrorMessage } from '../../../api/client.js'
 import { useAuth } from '../../../auth/AuthContext.jsx'
@@ -45,12 +45,13 @@ export default function MissingItems() {
   const [params] = useSearchParams()
   const fromUrl = () => ({ ...NO_FILTER, q: params.get('q') || '' })
   const [tab, setTab] = useState('open')
+  const [part, setPart] = useState('')            // Open only: '' all | awaiting | missing (the chips, 2026-12-11)
   const [f, setF] = useState(fromUrl)
   const [applied, setApplied] = useState(fromUrl)
   const [page, setPage] = useState(1)
   useEffect(() => {
     if (!pushKey) return
-    const z = fromUrl(); setTab('open'); setF(z); setPage(1); setApplied(z)
+    const z = fromUrl(); setTab('open'); setPart(''); setF(z); setPage(1); setApplied(z)
   }, [pushKey]) // eslint-disable-line react-hooks/exhaustive-deps
   const [total, setTotal] = useState(0)
   const [rows, setRows] = useState([])
@@ -64,14 +65,20 @@ export default function MissingItems() {
   const load = useCallback(() => {
     setLoading(true); setLoadErr('')
     const params = Object.fromEntries(Object.entries(applied).filter(([, v]) => v !== ''))
-    Promise.all([StoresAPI.missing({ ...params, status: tab, page, size: SIZE }), StoresAPI.missingSummary()])
-      .then(([d, s]) => { setRows(d.items || []); setTotal(d.total ?? (d.items || []).length); setSum(s) })
+    const status = tab === 'open' ? (part || 'open') : 'closed'
+    Promise.all([StoresAPI.missing({ ...params, status, page, size: SIZE }), StoresAPI.missingSummary()])
+      .then(([d, s]) => {
+        setRows(d.items || []); setTotal(d.total ?? (d.items || []).length); setSum(s)
+        // an alert opened after the piece was already decided: its row is in Closed, not Open (2026-12-11)
+        if (!(d.items || []).length && status === 'open' && applied.q && new URLSearchParams(window.location.search).get('focus')) setTab('closed')
+      })
       .catch((ex) => { setRows([]); setTotal(0); setLoadErr(errText(ex, 'Could not load the write-offs and approvals.')) })
       .finally(() => setLoading(false))
-  }, [tab, applied, page])
+  }, [tab, part, applied, page])
   useEffect(() => { load() }, [load])
   const apply = (z) => { setF(z); setPage(1); setApplied(z) }
-  const openList = (t, z) => { setTab(t); apply(z) }     // a tile opens its list (2026-12-08)
+  // Open / Closed, a chip, or Clear (z): the filters typed but not applied are kept unless cleared
+  const showList = (t, p, z) => { setTab(t); setPart(t === 'open' ? p : ''); setPage(1); if (z) apply(z) }
   const filtered = Object.values(applied).some((v) => v !== '')
   const done = (msg) => { toast(msg); changed(); load() }
 
@@ -119,42 +126,63 @@ export default function MissingItems() {
     <div>
       <PageTitle title={tr('Write-offs & Approvals')} subtitle={tr('Write-offs and gold / silver changes for approval.')}
         help={tr('The Committee approves or rejects each one.')} />
-      <KpiGrid>
-        <StatTile icon={Hourglass} color="#b45309" bg="bg-amber-50" title={tr('Awaiting committee')} value={sum ? num(sum.awaiting_committee + (sum.shortages_waiting || 0)) : '—'}
-          sub={tr('Write-offs, gold / silver changes, count shortages')} onClick={() => openList('open', NO_FILTER)} />
-        <StatTile icon={SearchX} color="#dc2626" bg="bg-red-50" title={tr('Missing now')} value={sum ? num(sum.missing_now) : '—'} sub={tr('Not found yet — keep looking')} onClick={() => openList('open', { ...NO_FILTER, kind: 'Missing' })} />
-        <StatTile icon={CheckCircle2} color="#059669" bg="bg-emerald-50" title={tr('Found this month')} value={sum ? num(sum.found_month) : '—'} sub={tr('Back in store')} onClick={() => openList('closed', NO_FILTER)} />
-        <StatTile icon={XCircle} color="#6b7280" bg="bg-gray-100" title={tr('Written off this month')} value={sum ? num(sum.lost_month + (sum.damaged_month || 0)) : '—'}
-          sub={sum ? `${num(sum.lost_month)} ${tr('lost')} · ${num(sum.damaged_month || 0)} ${tr('damaged')}` : ''} onClick={() => openList('closed', NO_FILTER)} />
-      </KpiGrid>
-
       {tab === 'open' && <ShortageApprovals />}
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
-        {/* Open / Closed sit in the filter row (2026-12-08); on a phone the filters fold away beside them */}
-        <div className="px-5 py-4 flex flex-wrap items-end gap-3 border-b border-gray-100">
-        <TabBar size="sm" align="start" className="shrink-0" label={tr('Show')} value={tab} onChange={(k) => { setTab(k); setPage(1) }}
-          items={[{ value: 'open', label: tr('Open') }, { value: 'closed', label: tr('Closed') }]} />
-        <FilterPanel className="w-full md:w-auto md:flex-1 min-w-0">
-        <form onSubmit={(e) => { e.preventDefault(); apply(f) }} className="flex flex-wrap items-end gap-3">
-          <div className="flex-1 min-w-[12rem]"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Search ID, item or donor</T></label>
-            <div className="relative"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-              <input className="input !pl-9" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} placeholder={tr('SLV-00003, item, donor…')} /></div></div>
-          <div className="w-[11rem]"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Kind</T></label>
-            <Select className="input" value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}><option value="">{tr('All')}</option>
+        {/* 2026-12-11 (client: "filters are bad"): the four number cards went. Row 1 = Open | Closed at the
+            left, then the Open list's two parts as chips that filter it (Awaiting committee / Missing now — the
+            same counts as before) or the month's closed figures, and the search. Row 2 = the other filters,
+            the two dates together, Apply / Clear at its end. On a phone row 2 folds behind "Filters". */}
+        <form onSubmit={(e) => { e.preventDefault(); apply(f) }} className="border-b border-gray-100">
+          <div className="px-5 pt-4 pb-3 flex flex-wrap items-center gap-2">
+            <TabBar size="sm" align="start" className="shrink-0" label={tr('Show')} value={tab} onChange={(k) => showList(k, '')}
+              items={[{ value: 'open', label: tr('Open'), count: sum ? num(sum.awaiting_committee + sum.missing_now) : null }, { value: 'closed', label: tr('Closed') }]} />
+            {tab === 'open' ? (
+              <div role="group" aria-label={tr('Show')} className="flex flex-wrap items-center gap-2">
+                {[['awaiting', Hourglass, '#b45309', 'Awaiting committee', sum?.awaiting_committee, 'Write-offs and gold / silver changes to approve'],
+                  ['missing', SearchX, '#dc2626', 'Missing now', sum?.missing_now, 'Not found yet — keep looking']].map(([k, Icon, color, label, n, hint]) => {
+                  const on = part === k
+                  return (
+                    <button key={k} type="button" aria-pressed={on} title={tr(hint)} onClick={() => showList('open', on ? '' : k)}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[0.8125rem] font-semibold whitespace-nowrap transition ${on
+                        ? 'bg-maroon-700 border-maroon-700 text-cream' : 'bg-white border-gray-200 text-gray-700 hover:border-maroon-300 hover:text-maroon-700'}`}>
+                      <Icon size={14} aria-hidden="true" style={on ? undefined : { color }} />{tr(label)}
+                      <span className={`min-w-[1.5rem] px-1.5 rounded-full text-[0.75rem] tabular-nums ${on ? 'bg-cream/20' : 'bg-gray-100 text-gray-800'}`}>{n == null ? '—' : num(n)}</span>
+                    </button>)
+                })}
+              </div>
+            ) : sum && (
+              <span className="text-[0.8125rem] text-gray-600">{tr('This month')}: <b className="text-gray-800 tabular-nums">{num(sum.found_month)}</b> {tr('found')}
+                {' · '}<b className="text-gray-800 tabular-nums">{num(sum.lost_month + (sum.damaged_month || 0))}</b> {tr('written off')}
+                {' '}({num(sum.lost_month)} {tr('lost')} · {num(sum.damaged_month || 0)} {tr('damaged')})</span>
+            )}
+            <div className="relative w-full sm:w-auto sm:flex-1 sm:min-w-[14rem] sm:max-w-[22rem] sm:ml-auto">
+              <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" aria-hidden="true" />
+              <input className="input !pl-9" aria-label={tr('Search ID, item or donor')} value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })}
+                placeholder={tr('Search ID, item or donor')} /></div>
+          </div>
+          <FilterPanel active={[applied.kind, applied.category_id, applied.location_id, applied.date_from, applied.date_to].filter(Boolean).length}>
+          <div className="px-5 pb-4 flex flex-wrap items-center gap-2">
+            <div className="w-full sm:w-[8.75rem]"><Select className="input" aria-label={tr('Kind')} title={tr('Kind')} value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}>
+              <option value="">{tr('All kinds')}</option>
               <option value="Damaged">{tr('Damaged')}</option><option value="Missing">{tr('Missing')}</option><option value="Change">{tr('Gold / silver change')}</option></Select></div>
-          <div className="w-[10rem]"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Item type</T></label>
-            <Select className="input" value={f.category_id} onChange={(e) => setF({ ...f, category_id: e.target.value })}><option value="">{tr('All')}</option>{tagged.map((x) => <option key={x.id} value={x.id}>{tr(x.name)}</option>)}</Select></div>
-          <div className="w-[10rem]"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Last place</T></label>
-            <Select className="input" value={f.location_id} onChange={(e) => setF({ ...f, location_id: e.target.value })}><option value="">{tr('All')}</option>{locations.map((l) => <option key={l.id} value={l.id}>{tr(l.name)}</option>)}</Select></div>
-          <div className="w-[9.5rem]"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Asked from</T></label>
-            <DateField value={f.date_from} max={f.date_to || undefined} onChange={(e) => setF({ ...f, date_from: e.target.value })} className="input" /></div>
-          <div className="w-[9.5rem]"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>To</T></label>
-            <DateField value={f.date_to} min={f.date_from || undefined} onChange={(e) => setF({ ...f, date_to: e.target.value })} className="input" /></div>
-          <button className="btn-maroon !py-2.5 shrink-0"><Search size={14} />{' '}<T>Apply</T></button>
-          <button type="button" onClick={() => apply(NO_FILTER)} className="btn-outline !py-2.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>
+            <div className="w-full sm:w-[9.5rem]"><Select className="input" aria-label={tr('Item type')} title={tr('Item type')} value={f.category_id} onChange={(e) => setF({ ...f, category_id: e.target.value })}>
+              <option value="">{tr('All item types')}</option>{tagged.map((x) => <option key={x.id} value={x.id}>{tr(x.name)}</option>)}</Select></div>
+            <div className="w-full sm:w-[8.75rem]"><Select className="input" aria-label={tr('Last place')} title={tr('Last place')} value={f.location_id} onChange={(e) => setF({ ...f, location_id: e.target.value })}>
+              <option value="">{tr('All places')}</option>{locations.map((l) => <option key={l.id} value={l.id}>{tr(l.name)}</option>)}</Select></div>
+            {/* the date the write-off / change was asked for, or the piece found missing */}
+            <div className="w-full sm:w-auto flex items-center gap-1.5">
+              <span className="text-[0.8125rem] text-gray-500 whitespace-nowrap"><T>Asked</T></span>
+              <div className="flex-1 sm:flex-none sm:w-[8rem]"><DateField value={f.date_from} max={f.date_to || undefined} placeholder={tr('From')} title={tr('Asked from')} onChange={(e) => setF({ ...f, date_from: e.target.value })} className="input" /></div>
+              <span className="text-gray-400" aria-hidden="true">–</span>
+              <div className="flex-1 sm:flex-none sm:w-[8rem]"><DateField value={f.date_to} min={f.date_from || undefined} placeholder={tr('To')} title={tr('To')} onChange={(e) => setF({ ...f, date_to: e.target.value })} className="input" /></div>
+            </div>
+            <div className="flex gap-2 shrink-0">
+              <button className="btn-maroon !py-2.5"><Search size={14} />{' '}<T>Apply</T></button>
+              <button type="button" onClick={() => showList(tab, '', NO_FILTER)} className="btn-outline !py-2.5"><RotateCcw size={14} />{' '}<T>Clear</T></button>
+            </div>
+          </div>
+          </FilterPanel>
         </form>
-        </FilterPanel>
-        </div>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead><tr className="bg-gray-50/70 text-left text-[0.6875rem] uppercase tracking-wide text-gray-700">

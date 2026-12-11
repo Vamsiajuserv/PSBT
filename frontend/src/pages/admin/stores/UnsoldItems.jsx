@@ -75,14 +75,13 @@ export default function UnsoldItems() {
 
   return (
     <div>
-      <PageTitle title={tr('Unsold Items')} subtitle={tr('Unsold auction pieces, back in store.')}
+      <PageTitle middle={<StoresTabs group="sales" />} title={tr('Unsold Items')} subtitle={tr('Unsold auction pieces, back in store.')}
         actions={<span className="inline-flex flex-wrap gap-2">
           {isCommitteeUser(user) && <button disabled={!chosen.length} onClick={toOpenSale} className="btn-outline !py-2.5 disabled:opacity-50">
             <ShoppingBag size={16} />{' '}{tr('Move to Open Sale')} ({chosen.length})</button>}
           {canAuction(user) && <button disabled={!chosen.length || !oneType} onClick={reauction} className="btn-maroon !py-2.5 disabled:opacity-50">
             <Gavel size={16} />{' '}{tr('Re-auction selected')} ({chosen.length})</button>}
         </span>} />
-      <StoresTabs group="sales" />
       {!oneType && <div className="mb-3 text-[0.8125rem] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-4 py-2"><T>An auction holds one item type — pick pieces of the same type.</T></div>}
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
         <div className="px-5 py-4 flex flex-wrap items-end justify-between gap-3">

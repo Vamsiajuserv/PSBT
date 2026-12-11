@@ -114,7 +114,7 @@ class OtherSaleAlerts(unittest.TestCase):
     def test_the_member_is_required_active_and_from_the_master(self):
         self.db.add(CommitteeMember(id=4, code="CM-0004", name="Retired", active=False)); self.db.commit()
         self.assertIn("committee member who will verify", self.refused(422, lambda: self.sell(member=None)))
-        self.assertIn("Committee Member Master", self.refused(422, lambda: self.sell(member=99)))
+        self.assertIn("from the list", self.refused(422, lambda: self.sell(member=99)))
         self.assertIn("not active", self.refused(422, lambda: self.sell(member=4)))
         from app.models import WasteSale
         self.assertEqual(self.db.query(WasteSale).count(), 0)

@@ -34,9 +34,15 @@ export async function exportReportToPdf(result) {
   const cols = result.columns
   const doc = new jsPDF({ orientation: cols.length > 6 ? 'landscape' : 'portrait', unit: 'pt', format: 'a4' })
 
+  // a numeric money / number cell is grouped Indian-style (₹4,15,458) — it printed as a bare 415458 (2026-12-11)
   const cell = (row, c) => {
     const v = row?.[c.key]
-    return v == null ? '' : rupee(v)
+    if (v == null) return ''
+    if (typeof v === 'number' && (c.type === 'money' || c.type === 'num')) {
+      const n = v.toLocaleString('en-IN', { maximumFractionDigits: c.type === 'money' ? 2 : 3 })
+      return rupee(c.type === 'money' ? `₹${n}` : n)
+    }
+    return rupee(v)
   }
   const head = [cols.map((c) => rupee(c.label ?? c.key))]
   const body = (result.rows || []).map((r) => cols.map((c) => cell(r, c)))

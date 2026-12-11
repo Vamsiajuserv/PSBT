@@ -64,7 +64,6 @@ const VendorMaster = lazy(() => import('./pages/admin/VendorMaster.jsx'))
 const WasteMaterialMaster = lazy(() => import('./pages/admin/WasteMaterialMaster.jsx'))
 const AuctionItemMaster = lazy(() => import('./pages/admin/AuctionItemMaster.jsx'))
 const HundiItemMaster = lazy(() => import('./pages/admin/HundiItemMaster.jsx'))
-const CommitteeMaster = lazy(() => import('./pages/admin/CommitteeMaster.jsx'))
 const Reports = lazy(() => import('./pages/admin/Reports.jsx'))
 const Analytics = lazy(() => import('./pages/admin/Analytics.jsx'))
 const AuditTrail = lazy(() => import('./pages/admin/AuditTrail.jsx'))
@@ -166,7 +165,8 @@ export default function App() {
         <Route path="waste-materials" element={<Guard k="waste-materials"><WasteMaterialMaster /></Guard>} />
         <Route path="auction-items" element={<Guard k="auction-items"><AuctionItemMaster /></Guard>} />
         <Route path="hundi-items" element={<Guard k="hundi-items"><HundiItemMaster /></Guard>} />
-        <Route path="committee" element={<Guard k="committee"><CommitteeMaster /></Guard>} />
+        {/* Committee Member Master removed (2026-12-11): committee members are Committee users */}
+        <Route path="committee" element={<Navigate to="/admin/users?role=Committee" replace />} />
         {/* Festival Master and Pournami & Festivals were removed (2026-12-10): a festival pooja's season is set in Pooja Master */}
         <Route path="festivals" element={<Navigate to="/admin/pooja-master" replace />} />
         <Route path="almanac" element={<Navigate to="/admin/pooja-master" replace />} />

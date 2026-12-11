@@ -147,25 +147,29 @@ export default function ManualEntries() {
         actions={canWrite && <button onClick={() => { setErr(''); setDrawer(empty()) }} className="btn-maroon !py-2.5"><Plus size={16} />{' '}<T>Add Purchased Item</T></button>} />
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
         <FilterPanel>
-        <form onSubmit={(e) => { e.preventDefault(); apply(f) }} className="px-5 py-4 flex flex-wrap items-end gap-3 border-b border-gray-100">
-          <div className="flex-1 min-w-[12rem]"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Search entry, item, donor or reason</T></label>
-            <div className="relative"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-              <input className="input !pl-9" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} placeholder={tr('MSE-0004, pancha, shop…')} /></div></div>
-          <div className="w-[11rem]"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Status</T></label>
-            <Select className="input" value={f.status} onChange={(e) => apply({ ...f, status: e.target.value })}>
-              <option value="">{tr('All')}</option>{Object.keys(STATUS_TONE).map((x) => <option key={x} value={x}>{tr(x)}</option>)}</Select></div>
-          <div className="w-[10rem]"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Item</T></label>
-            <Select className="input" value={f.category_id} onChange={(e) => setF({ ...f, category_id: e.target.value })}><option value="">{tr('All')}</option>
-              {material.map((c) => <option key={c.id} value={c.id}>{tr(c.name)}</option>)}</Select></div>
-          <div className="w-[12rem]"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Source</T></label>
-            <Select className="input" value={f.source} onChange={(e) => setF({ ...f, source: e.target.value })}><option value="">{tr('All')}</option>
-              {SOURCES.map((x) => <option key={x} value={x}>{tr(sourceLabel(x))}</option>)}</Select></div>
-          <div className="w-[9.5rem]"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Entered from</T></label>
-            <DateField value={f.date_from} max={f.date_to || undefined} onChange={(e) => setF({ ...f, date_from: e.target.value })} className="input" /></div>
-          <div className="w-[9.5rem]"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>To</T></label>
-            <DateField value={f.date_to} min={f.date_from || undefined} onChange={(e) => setF({ ...f, date_to: e.target.value })} className="input" /></div>
-          <button className="btn-maroon !py-2.5 shrink-0"><Search size={14} />{' '}<T>Apply</T></button>
-          <button type="button" onClick={() => apply(NO_FILTER)} className="btn-outline !py-2.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>
+        {/* 2026-12-11: no field labels (each box says "All statuses", "From"…); row 1 = search + status, item,
+            source; row 2 = the two dates together with Apply / Clear — nothing left alone on a line */}
+        <form onSubmit={(e) => { e.preventDefault(); apply(f) }} className="px-5 py-3 flex flex-wrap items-center gap-2 border-b border-gray-100">
+          <div className="relative w-full sm:w-auto sm:flex-1 sm:min-w-[14rem]"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" aria-hidden="true" />
+            <input className="input !pl-9" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} aria-label={tr('Search entry, item, donor or reason')}
+              title={tr('Search entry, item, donor or reason')} placeholder={tr('MSE-0004, pancha, shop…')} /></div>
+          <div className="w-full sm:w-[11rem]"><Select className="input" aria-label={tr('Status')} title={tr('Status')} value={f.status} onChange={(e) => apply({ ...f, status: e.target.value })}>
+            <option value="">{tr('All Status')}</option>{Object.keys(STATUS_TONE).map((x) => <option key={x} value={x}>{tr(x)}</option>)}</Select></div>
+          <div className="w-full sm:w-[10rem]"><Select className="input" aria-label={tr('Item')} title={tr('Item')} value={f.category_id} onChange={(e) => setF({ ...f, category_id: e.target.value })}><option value="">{tr('All items')}</option>
+            {material.map((c) => <option key={c.id} value={c.id}>{tr(c.name)}</option>)}</Select></div>
+          <div className="w-full sm:w-[11rem]"><Select className="input" aria-label={tr('Source')} title={tr('Source')} value={f.source} onChange={(e) => setF({ ...f, source: e.target.value })}><option value="">{tr('All sources')}</option>
+            {SOURCES.map((x) => <option key={x} value={x}>{tr(sourceLabel(x))}</option>)}</Select></div>
+          <div className="basis-full h-0" aria-hidden="true" />
+          <div className="w-full sm:w-auto flex items-center gap-1.5" role="group" aria-label={tr('Entered from')}>
+            <span className="text-[0.8125rem] text-gray-500 whitespace-nowrap"><T>Entered</T></span>
+            <div className="flex-1 sm:flex-none sm:w-[8.5rem]"><DateField value={f.date_from} max={f.date_to || undefined} placeholder={tr('From')} title={tr('Entered from')} onChange={(e) => setF({ ...f, date_from: e.target.value })} className="input" /></div>
+            <span className="text-gray-400" aria-hidden="true">–</span>
+            <div className="flex-1 sm:flex-none sm:w-[8.5rem]"><DateField value={f.date_to} min={f.date_from || undefined} placeholder={tr('To')} title={tr('To')} onChange={(e) => setF({ ...f, date_to: e.target.value })} className="input" /></div>
+          </div>
+          <div className="flex gap-2 shrink-0">
+            <button className="btn-maroon !py-2.5"><Search size={14} />{' '}<T>Apply</T></button>
+            <button type="button" onClick={() => apply(NO_FILTER)} className="btn-outline !py-2.5"><RotateCcw size={14} />{' '}<T>Clear</T></button>
+          </div>
         </form>
         </FilterPanel>
         <div className="overflow-x-auto">

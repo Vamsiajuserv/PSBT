@@ -128,7 +128,6 @@ const NAV = [
     label: tr('Settings'), icon: SettingsIcon,
     children: [
       { to: '/admin/settings', label: tr('System Settings') },
-      { to: '/admin/committee', label: tr('Committee Member Master') },
       { to: '/admin/notifications', label: tr('SMS / Email Settings') },
       { to: '/admin/audit', label: tr('Audit Trail') },
       { to: '/admin/backup', label: tr('Backup & Restore') },

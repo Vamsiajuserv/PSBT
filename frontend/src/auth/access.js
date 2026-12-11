@@ -89,9 +89,7 @@ export const ACCESS = {
   'auction-items': { adminOnly: true },
   vendors: { adminOnly: true },
   'waste-materials': { adminOnly: true },
-  // Committee Member Master (members + festival pricing): Administrator only (client, 2026-11-26) —
-  // the committee gives the festival price to the Administrator, who enters it here
-  committee: { adminOnly: true },
+  // (Committee Member Master removed 2026-12-11 — committee members are Committee users in User Management)
   settings: { adminOnly: true },
   users: { adminOnly: true },
   roles: { adminOnly: true },

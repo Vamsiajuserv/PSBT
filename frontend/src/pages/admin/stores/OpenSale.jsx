@@ -117,10 +117,9 @@ export default function OpenSale({ view = 'on' }) {
   const sellCount = (f) => (f?.item?.pieces > 1 ? Number(f.pieces) || 0 : 1)   // not rounded: 2.5 is refused, not sold as 3
   return (
     <div>
-      {sold ? <PageTitle title={tr('Sold in Open Sale')} subtitle={tr('Pieces sold from Open Sale — reprint receipts.')} />
-      : <PageTitle title={tr('On Sale')} subtitle={tr("Unsold auction pieces, sold at the committee's price.")}
+      {sold ? <PageTitle middle={<StoresTabs group="sales" />} title={tr('Sold in Open Sale')} subtitle={tr('Pieces sold from Open Sale — reprint receipts.')} />
+      : <PageTitle middle={<StoresTabs group="sales" />} title={tr('On Sale')} subtitle={tr("Unsold auction pieces, sold at the committee's price.")}
         help={tr('Committee sets the price; Counter Staff sell. A damaged piece: Committee takes it back, then write it off.')} />}
-      <StoresTabs group="sales" />
       {!sold && <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
         {/* no "On sale now" heading — the page title says it; the count sits in the filter row (2026-12-08) */}
         <FilterPanel>

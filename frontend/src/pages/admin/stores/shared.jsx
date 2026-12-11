@@ -627,9 +627,9 @@ export function DonationItemsDialog({ donation, onClose }) {
   )
 }
 
-// Tab bar for the Stores screens shown as one menu entry (lib/storesMenu.js → STORES_TABS), in its own
-// centred row right under the page title: <PageTitle … /><StoresTabs group="…" /> (2026-12-10 — it sat in
-// the title row before and moved with the title / buttons' width).
+// Tab bar for the Stores screens shown as one menu entry (lib/storesMenu.js → STORES_TABS). It goes in the
+// title row, at the page's centre: <PageTitle middle={<StoresTabs group="…" />} … /> (2026-12-11 — it sat in
+// its own row under the title, pushing the screen down; PageTitle's equal side columns keep it from moving).
 // e.g. Sales from Stock (Unsold Items · On Sale · Sold). Each tab is its own route, so links and
 // access rules stay as they were; only the tabs this user may open are shown, and no bar when
 // there is just one.
@@ -642,7 +642,7 @@ export function StoresTabs({ group }) {
   // the closest match wins: /admin/stores/report/consumables lights "Consumable Stock", not also "General Stock"
   const current = tabs.map(([to]) => to).filter((to) => pathname === to || pathname.startsWith(to + '/'))
     .sort((a, b) => b.length - a.length)[0]
-  return <TabBar label={tr('Screens in this section')} value={current} items={tabs.map(([to, label]) => ({ value: to, to, label: tr(label) }))} />
+  return <TabBar align="start" label={tr('Screens in this section')} value={current} items={tabs.map(([to, label]) => ({ value: to, to, label: tr(label) }))} />
 }
 
 // ── Period chips (This month · Last month · This year · Custom), shared by the Stock Report and
@@ -677,20 +677,20 @@ export function usePeriod(initial = 'month') {
 /** The chips and, for Custom, the From / To dates — flex children for a filters bar. */
 export function PeriodBar({ period }) {
   const { preset, choose, custom, setCustom } = period
+  // No field labels (2026-12-11): the chips and the date boxes sit in one compact filter row
   return (<>
-    <div className="min-w-0">
-      <div className="text-[0.8125rem] font-semibold text-gray-600 mb-1"><T>Period</T></div>
+    <div className="min-w-0 max-w-full">
       <TabBar size="sm" align="start" label={tr('Period')} value={preset} onChange={choose}
         items={PERIOD_PRESETS.map(([value, label]) => ({ value, label: tr(label) }))} />
     </div>
     {preset === 'custom' && (
-      <div className="flex items-end gap-2">
-        <div className="w-[9.5rem]"><label className="text-[0.8125rem] font-semibold text-gray-600"><T>From</T></label>
-          <DateField value={custom.start} max={custom.end || istToday()} title={tr('From')}
+      <div className="flex items-center gap-1.5">
+        <div className="w-[9.5rem]">
+          <DateField value={custom.start} max={custom.end || istToday()} title={tr('From')} placeholder={tr('From')}
             onChange={(e) => setCustom({ ...custom, start: e.target.value })} className="input !py-2 text-[0.875rem]" /></div>
-        <span className="pb-2.5 text-gray-400">–</span>
-        <div className="w-[9.5rem]"><label className="text-[0.8125rem] font-semibold text-gray-600"><T>To</T></label>
-          <DateField value={custom.end} min={custom.start} title={tr('To')}
+        <span className="text-gray-400">–</span>
+        <div className="w-[9.5rem]">
+          <DateField value={custom.end} min={custom.start} title={tr('To')} placeholder={tr('To')}
             onChange={(e) => setCustom({ ...custom, end: e.target.value })} className="input !py-2 text-[0.875rem]" /></div>
       </div>)}
   </>)

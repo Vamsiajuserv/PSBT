@@ -67,16 +67,6 @@ class WithDb(unittest.TestCase):
         self.assertIsNotNone(dv.link_devotee_by_mobile(self.db, "Ravi", "9876543210"))
         self.assertEqual(self.db.query(Devotee).count(), 1)
 
-    def test_committee_member_phone_and_email(self):
-        self.assertEqual(status(lambda: ms.cm_create({"name": "Rao", "phone": "12345"}, REQ, db=self.db, user=ADMIN)), 422)
-        self.assertEqual(status(lambda: ms.cm_create({"name": "Rao", "email": "rao.com"}, REQ, db=self.db, user=ADMIN)), 422)
-        self.assertEqual(self.db.query(CommitteeMember).count(), 0)
-        x = ms.cm_create({"name": "Rao", "phone": "9876543210", "email": "rao@gmail.com"}, REQ, db=self.db, user=ADMIN)
-        self.assertEqual((x["phone"], x["email"]), ("9876543210", "rao@gmail.com"))
-        self.assertEqual(status(lambda: ms.cm_update(x["id"], {"phone": "0000000000"}, REQ, db=self.db, user=ADMIN)), 422)
-        ms.cm_update(x["id"], {"phone": "", "email": ""}, REQ, db=self.db, user=ADMIN)   # cleared — optional
-        self.assertEqual((self.db.get(CommitteeMember, x["id"]).phone, self.db.get(CommitteeMember, x["id"]).email), (None, None))
-
 
 class TempleSettings(unittest.TestCase):
     def check(self, **kw):

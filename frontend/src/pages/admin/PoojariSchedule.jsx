@@ -267,25 +267,27 @@ export default function PoojariSchedule() {
       )}
 
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
-        {/* Filters — one row from 1536px (fields size to their text, search takes the rest), wraps below */}
-        <div className="px-5 py-4 border-b border-gray-100 flex flex-wrap 2xl:flex-nowrap items-end gap-3 2xl:gap-2">
-          <div className="flex-1 min-w-[12rem] 2xl:min-w-0 2xl:flex-[1_1_8rem]"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Search</T></label>
-            <div className="relative"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" /><input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && search()} placeholder={tr('Poojari, pooja or ID')} className="input !pl-9" /></div></div>
-          <div className="w-[8rem] 2xl:w-auto 2xl:flex-[0_1_auto] 2xl:max-w-[10rem] 2xl:min-w-0"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Type</T></label>
-            <Select value={type} onChange={(e) => { setType(e.target.value); setStatus('') }} className="input 2xl:!px-2.5 2xl:!text-[0.8125rem]"><option value="">{tr('All Types')}</option><option value={RECURRING}>{tr('Recurring')}</option><option value={ONE_TIME}>{tr('One-Time')}</option></Select></div>
-          <div className="w-[8rem] 2xl:w-auto 2xl:flex-[0_1_auto] 2xl:max-w-[10rem] 2xl:min-w-0"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>From</T></label>
-            <DateField value={start} onChange={(e) => { setStart(e.target.value); if (end && e.target.value > end) setEnd('') }} className="input 2xl:!px-2.5 2xl:!text-[0.8125rem]" /></div>
-          <div className="w-[8rem] 2xl:w-auto 2xl:flex-[0_1_auto] 2xl:max-w-[10rem] 2xl:min-w-0"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>To</T></label>
-            <DateField value={end} onChange={(e) => setEnd(e.target.value)} min={start} className="input 2xl:!px-2.5 2xl:!text-[0.8125rem]" /></div>
-          <div className="w-[8rem] 2xl:w-auto 2xl:flex-[0_1_auto] 2xl:max-w-[10rem] 2xl:min-w-0"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Pooja</T></label>
-            <Select value={pooja} onChange={(e) => setPooja(e.target.value)} className="input 2xl:!px-2.5 2xl:!text-[0.8125rem]"><option value="">{tr('All Poojas')}</option>{uniquePoojaNames.map((n) => <option key={n} value={n}>{tr(n)}</option>)}</Select></div>
-          <div className="w-[8rem] 2xl:w-auto 2xl:flex-[0_1_auto] 2xl:max-w-[10rem] 2xl:min-w-0"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Poojari</T></label>
-            <Select value={poojari} onChange={(e) => setPoojari(e.target.value)} className="input 2xl:!px-2.5 2xl:!text-[0.8125rem]"><option value="">{tr('All Poojaris')}</option>{poojaris.map((p) => <option key={p.id} value={p.name}>{personName(p, lang)}</option>)}</Select></div>
-          <div className="w-[8rem] 2xl:w-auto 2xl:flex-[0_1_auto] 2xl:max-w-[10rem] 2xl:min-w-0"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Status</T></label>
-            <Select value={status} onChange={(e) => setStatus(e.target.value)} className="input 2xl:!px-2.5 2xl:!text-[0.8125rem]"><option value="">{tr('All Status')}</option>
+        {/* Filters (2026-12-11): no field labels — each box says what it holds ("All Poojas", "From"). Two even
+            rows below 1900px — search, type and the dates; then pooja, poojari, status with Apply / Clear — one row above */}
+        <div className="px-5 py-3 border-b border-gray-100 flex flex-wrap items-center gap-2">
+          <div className="relative w-full sm:w-auto sm:flex-1 sm:min-w-[12rem]"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" aria-hidden="true" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && search()} placeholder={tr('Poojari, pooja or ID')} aria-label={tr('Search')} className="input !py-2 !pl-9" /></div>
+          <div className="w-[calc(50%-0.25rem)] sm:w-[8.5rem]"><Select value={type} onChange={(e) => { setType(e.target.value); setStatus('') }} className="input !py-2" aria-label={tr('Type')} title={tr('Type')}>
+            <option value="">{tr('All Types')}</option><option value={RECURRING}>{tr('Recurring')}</option><option value={ONE_TIME}>{tr('One-Time')}</option></Select></div>
+          <div className="w-full sm:w-auto flex items-center gap-1.5" role="group" aria-label={tr('Date')}>
+            <div className="flex-1 sm:flex-none sm:w-[8.5rem]"><DateField value={start} onChange={(e) => { setStart(e.target.value); if (end && e.target.value > end) setEnd('') }} placeholder={tr('From')} title={tr('From')} className="input !py-2" /></div>
+            <span className="text-gray-400 text-sm" aria-hidden="true">–</span>
+            <div className="flex-1 sm:flex-none sm:w-[8.5rem]"><DateField value={end} onChange={(e) => setEnd(e.target.value)} min={start} placeholder={tr('To')} title={tr('To')} className="input !py-2" /></div>
+          </div>
+          <div className="basis-full h-0 min-[1900px]:hidden" aria-hidden="true" />
+          <div className="w-[calc(50%-0.25rem)] sm:w-[10rem]"><Select value={pooja} onChange={(e) => setPooja(e.target.value)} className="input !py-2" aria-label={tr('Pooja')} title={tr('Pooja')}><option value="">{tr('All Poojas')}</option>{uniquePoojaNames.map((n) => <option key={n} value={n}>{tr(n)}</option>)}</Select></div>
+          <div className="w-[calc(50%-0.25rem)] sm:w-[10rem]"><Select value={poojari} onChange={(e) => setPoojari(e.target.value)} className="input !py-2" aria-label={tr('Poojari')} title={tr('Poojari')}><option value="">{tr('All Poojaris')}</option>{poojaris.map((p) => <option key={p.id} value={p.name}>{personName(p, lang)}</option>)}</Select></div>
+          <div className="w-[calc(50%-0.25rem)] sm:w-[9rem]"><Select value={status} onChange={(e) => setStatus(e.target.value)} className="input !py-2" aria-label={tr('Status')} title={tr('Status')}><option value="">{tr('All Status')}</option>
               {(type ? STATUSES[type] : [...STATUSES[RECURRING], ...STATUSES[ONE_TIME]]).map((st) => <option key={st} value={st}>{tr(st)}</option>)}</Select></div>
-          <button onClick={search} title={tr('Apply')} className="btn-maroon !py-2.5 2xl:!px-3.5 shrink-0"><Search size={14} />{' '}<span className="2xl:max-[1679px]:sr-only"><T>Apply</T></span></button>
-          <button onClick={clear} title={tr('Clear')} className="btn-outline !py-2.5 2xl:!px-3.5 shrink-0"><RotateCcw size={14} />{' '}<span className="2xl:max-[1679px]:sr-only"><T>Clear</T></span></button>
+          <div className="flex gap-2 shrink-0">
+            <button onClick={search} className="btn-maroon !py-2"><Search size={14} />{' '}<T>Apply</T></button>
+            <button onClick={clear} className="btn-outline !py-2"><RotateCcw size={14} />{' '}<T>Clear</T></button>
+          </div>
         </div>
 
         <SortPanel sorts={sorts} columns={SORT_COLUMNS} onToggle={handleColumnClick} onRemove={removeSort} onClear={clearSorts} />

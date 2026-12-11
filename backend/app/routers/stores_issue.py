@@ -34,6 +34,7 @@ committee = RequireRole("Committee")                       # approve / reject a 
 
 PURPOSES = ("Nithya pooja", "Abhishekam", "Alankaram", "Festival", "Procession", "Repair / Polish", "Other")
 OPEN_CASE = ("Missing", "Write-off requested", "Change requested")
+AWAITING_CASE = ("Write-off requested", "Change requested")      # the Committee has to decide these
 IST = timedelta(hours=5, minutes=30)
 
 
@@ -375,11 +376,14 @@ def list_missing(status: str = "open", db: Session = Depends(get_db), user=Depen
                  date_from: date | None = None, date_to: date | None = None, page: int = 1, size: int = 50,
                  kind: str = ""):
     """open: Missing + Write-off requested + Change requested (oldest first). closed: Found + Lost + … (newest first).
+    Part of open (2026-12-11, the "Awaiting committee" / "Missing now" chips): awaiting = only what the
+    Committee has to decide; missing = only pieces still not found — the same as the summary's counts.
     q matches the piece ID, the item, or the donor; dates are when the case was opened (IST).
     kind (2026-12-07): Damaged | Missing | Change (a gold / silver correction or weight change)."""
     page, size = validate_pagination(page, size)
     query = db.query(MissingCase)
-    query = (query.filter(MissingCase.status.in_(OPEN_CASE)).order_by(MissingCase.missing_since, MissingCase.id) if status == "open"
+    shown = {"open": OPEN_CASE, "awaiting": AWAITING_CASE, "missing": ("Missing",)}.get(status)
+    query = (query.filter(MissingCase.status.in_(shown)).order_by(MissingCase.missing_since, MissingCase.id) if shown
              else query.filter(MissingCase.status.in_(("Found", "Lost", "Rejected", "Approved"))).order_by(MissingCase.id.desc()))
     if q.strip():
         like = f"%{q.strip()}%"

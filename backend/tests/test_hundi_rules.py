@@ -88,8 +88,8 @@ class HundiRules(unittest.TestCase):
     # ── the officer present: required, from the Committee Member Master (2026-12-10) ──
     def test_officer_is_required_and_an_active_committee_member(self):
         self.assertIn("officer present", self.refused(422, lambda: self.create(officer_id=None)))
-        self.assertIn("Committee Member Master", self.refused(422, lambda: self.create(officer_id=None, officer="Somebody Typed")))
-        self.assertIn("Committee Member Master", self.refused(422, lambda: self.create(officer_id=99)))
+        self.assertIn("committee members list", self.refused(422, lambda: self.create(officer_id=None, officer="Somebody Typed")))
+        self.assertIn("committee members list", self.refused(422, lambda: self.create(officer_id=99)))
         self.assertIn("not active", self.refused(422, lambda: self.create(officer_id=3)))
         self.assertIn("not active", self.refused(422, lambda: self.create(officer_id=None, officer="retired")))
         self.assertEqual(self.create(officer_id=2).officer, "Member 2")                 # stored by name, as before

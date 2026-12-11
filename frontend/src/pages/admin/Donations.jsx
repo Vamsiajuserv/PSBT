@@ -421,12 +421,12 @@ export default function Donations() {
   const exportTotal = canSeeAmounts ? { receipt_no: 'Total', amount: dataForExport.reduce((s, d) => s + Number(d.amount || 0), 0) } : null
   return (
     <div>
-      {/* Donations | Annadanam: the shared TabBar in its own centred row under the title (2026-12-10) */}
+      {/* Donations | Annadanam: the main TabBar in the title row, page centre (2026-12-11) */}
       <PageTitle title={tr("Donation Management")} subtitle={tr("Record, manage and view all donations.")}
+        middle={showAnnadanam ? <TabBar align="start" label={tr('Donation views')} value={view} onChange={(v) => view !== v && switchView(v)}
+          items={[['donations', 'Donations'], ['annadanam', 'Annadanam']].map(([v, l]) => ({ value: v, label: tr(l) }))} /> : undefined}
         actions={<span className="inline-flex items-center gap-2">{view === 'donations' && <ExportButtons title={tr("Donation Register")} columns={EXPORT_COLS} rows={exportRows} total={exportTotal}
           screen="Donation Register" start={A.start} end={A.end} available={total} filters={[['Search', A.q], ['Type', A.type], ['Category', A.category], ['Payment mode', A.mode], ...colFilters(filters, sortColumns)]} />}{canWrite ? <button onClick={() => { setDrawer({ ...newDonation(), donation_type: view === 'annadanam' && annadanamTab ? 'Annadanam' : 'Cash' }); setDq(''); setDevResults([]); setFormErr(null); setMobileError('') }} className="btn-maroon !py-2.5"><Plus size={16} />{' '}<T>Record Donation</T></button> : <span className="px-2.5 py-1 rounded-full text-[0.6875rem] font-semibold bg-blue-50 text-blue-700"><T>View only</T></span>}</span>} />
-      {showAnnadanam && <TabBar label={tr('Donation views')} value={view} onChange={(v) => view !== v && switchView(v)}
-        items={[['donations', 'Donations'], ['annadanam', 'Annadanam']].map(([v, l]) => ({ value: v, label: tr(l) }))} />}
 
 
       {view === 'annadanam' ? <AnnadanamRegister key={annadanamKey} /> : <>
@@ -445,34 +445,37 @@ export default function Donations() {
 
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
         <FilterPanel>
-        <div className="px-5 py-5 flex flex-wrap items-end gap-3">
-          <div className="flex-1 min-w-[10rem]">
-            <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Search by Devotee Name / Mobile</T></label>
+        <div className="px-5 py-5 flex flex-wrap items-end gap-2.5">
+          <div className="flex-1 min-w-[9rem]">
+            <label className="block text-[0.75rem] text-gray-500 mb-1.5 truncate"><T>Search by Devotee Name / Mobile</T></label>
             <div className="relative"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
               <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("Search name or mobile number…")} className="input !pl-9" /></div>
           </div>
-          <div className="w-[8rem]">
+          <div className="w-[8.75rem]">
             <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>From</T></label>
             <DateField value={start} onChange={(e) => { setStart(e.target.value); if (end && e.target.value > end) setEnd('') }} className="input" />
           </div>
-          <div className="w-[8rem]">
+          <div className="w-[8.75rem]">
             <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>To</T></label>
             <DateField value={end} onChange={(e) => setEnd(e.target.value)} min={start} className="input" />
           </div>
-          <div className="w-[9rem]">
-            <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Donation Type</T></label>
+          <div className="w-[8rem]">
+            <label className="block text-[0.75rem] text-gray-500 mb-1.5 truncate"><T>Donation Type</T></label>
             <Select value={type} onChange={(e) => setType(e.target.value)} className="input"><option value="">{tr("All")}</option><option value="Cash">{tr("Cash Donation")}</option><option value="Material">{tr("Material Donation")}</option><option value="Sponsorship">{tr("Sponsorship")}</option></Select>
           </div>
-          <div className="w-[8rem]">
-            <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Category</T></label>
+          <div className="w-[7.5rem]">
+            <label className="block text-[0.75rem] text-gray-500 mb-1.5 truncate"><T>Category</T></label>
             <Select value={category} onChange={(e) => setCategory(e.target.value)} className="input"><option value="">{tr("All")}</option>{[...new Map(cats.map((c) => [c.name, c])).values()].map((c) => <option key={c.id} value={c.name}>{teTerm(c.name)}</option>)}</Select>
           </div>
-          <div className="w-[8rem]">
-            <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Payment Mode</T></label>
+          <div className="w-[7.5rem]">
+            <label className="block text-[0.75rem] text-gray-500 mb-1.5 truncate"><T>Payment Mode</T></label>
             <Select value={mode} onChange={(e) => setMode(e.target.value)} className="input"><option value="">{tr("All")}</option>{MODES.map((m) => <option key={m}>{m}</option>)}</Select>
           </div>
-          <button onClick={() => apply({ page: 1 })} className="btn-maroon !py-2.5 shrink-0"><Search size={14} />{' '}<T>Apply</T></button>
-          <button onClick={() => setFilters({ q: '', type: '', category: '', mode: '', start: '', end: '', page: 1 })} className="btn-outline !py-2.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>
+          {/* Apply + Clear kept together, so Clear is never left alone on a second line (2026-12-11) */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button onClick={() => apply({ page: 1 })} className="btn-maroon !py-2.5 !px-3.5 shrink-0"><Search size={14} />{' '}<T>Apply</T></button>
+            <button onClick={() => setFilters({ q: '', type: '', category: '', mode: '', start: '', end: '', page: 1 })} className="btn-outline !py-2.5 !px-3.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>
+          </div>
         </div>
         </FilterPanel>
 

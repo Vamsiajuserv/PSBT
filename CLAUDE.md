@@ -25,6 +25,21 @@ Do NOT implement any of them until the user explicitly confirms. When they reply
    removed from Poojari Queue, Bookings, Booking Details and Verify Ticket (QR scan only checks the ticket).
    The old complete / undo / complete-due API endpoints still exist but no screen calls them.
 
+6. **Users / roles / committee — DONE 2026-12-11** (user decision):
+   - **Six fixed roles** (`security.FIXED_ROLES`): no "Add role", no rename / switch-off; the Administrator's
+     modules are locked on. What a role may CHANGE is fixed in code; Role & Access only sets what it SEES.
+   - **Access comes from the role only**: no per-user module ticks; `migrate.sync_role_access` keeps every
+     login's modules = its role's on each startup (one-time reset of the drifted role rows, marker in settings).
+   - **Committee Member Master removed**: a committee member IS a Committee user (User Management, with a
+     Designation — listed or typed). `committee.sync_member_for_user` keeps an internal `committee_members`
+     row per Committee login automatically, so the approval code and old records are unchanged; the
+     approver lists show exactly the active Committee users. `/admin/committee` redirects to Users.
+     Festival Pricing tab removed with it (festival fees live in Pooja Master).
+   - Written into `docs/PSBT-FLOWS-AND-RULES` (.html + .pdf, 2026-12-11): sections 1 (six fixed roles, access
+     from the role, who approves), 3.8 (festival fees), 5 (hundi members) and 13 (users and masters).
+     That doc still has OLDER stale parts not touched here: Print and Send, Poojari "mark performed",
+     Festival Master, two-member hundi wording in 12 — fix when asked.
+
 ## Tests — keep them current (MANDATORY on every change)
 `backend/tests/` is the backend unit suite (stdlib `unittest`, in-memory SQLite, never the real DB).
 CI runs it before every deploy (`.github/workflows/deploy-app.yml`, "Backend tests"): any failure stops the deploy.

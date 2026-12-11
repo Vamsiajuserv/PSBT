@@ -134,6 +134,7 @@ class UserOut(ORM):
     modules: str
     poojari_id: Optional[int] = None
     committee_member_id: Optional[int] = None
+    designation: Optional[str] = None
     is_active: bool
     twofa_enabled: bool
     last_login: Optional[datetime] = None
@@ -153,7 +154,8 @@ class UserCreate(BaseModel):
     is_active: bool = True
     twofa_enabled: bool = False
     poojari_id: Optional[int] = None   # Poojari role: link to the Poojari Master ("My Poojas")
-    committee_member_id: Optional[int] = None   # Committee role: link to the Committee Member Master (hundi approval)
+    committee_member_id: Optional[int] = None   # ignored (2026-12-11): a Committee login's member record is automatic
+    designation: Optional[str] = Field(default=None, max_length=60)   # Committee role: Chairman, Treasurer… or typed
 
     @field_validator('password')
     @classmethod
@@ -171,7 +173,8 @@ class UserCreate(BaseModel):
 
 class UserUpdate(BaseModel):
     poojari_id: Optional[int] = None
-    committee_member_id: Optional[int] = None
+    committee_member_id: Optional[int] = None   # ignored (2026-12-11): the member record is automatic
+    designation: Optional[str] = Field(default=None, max_length=60)
     name: Optional[str] = None
     name_te: Optional[str] = None
     email: Optional[EmailStr] = None

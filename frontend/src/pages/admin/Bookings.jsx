@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react'
-import { FilterPanel } from '../../components/admin/ui.jsx'
+import { FilterPanel, PageTitle } from '../../components/admin/ui.jsx'
 import TabBar from '../../components/common/TabBar.jsx'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import {
@@ -293,14 +293,11 @@ export default function Bookings() {
 
   return (
     <div>
-      {/* Header: title · Advance Booking; the view tabs in their own centred row below (shared TabBar, 2026-12-10) */}
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-3 mb-4">
-        {/* Same name as the sidebar; the one-line subtitle dropped (2026-12-08) */}
-        <h1 className="mr-auto font-serif text-2xl font-bold text-maroon-700"><T>Bookings</T></h1>
-        {canBook && <Link to="/admin/bookings/new" className="btn-maroon !py-2.5"><CalendarPlus size={16} />{' '}<T>Advance Booking</T></Link>}
-      </div>
-      <TabBar label={tr('View')} value={hourly ? 'hourly' : 'list'} onChange={setView}
-        items={[['list', 'All bookings'], ['hourly', 'Slot-wise']].map(([k, l]) => ({ value: k, label: tr(l) }))} />
+      {/* Header: title · view tabs (page centre, 2026-12-11) · Advance Booking. Same name as the sidebar. */}
+      <PageTitle title="Bookings"
+        middle={<TabBar align="start" label={tr('View')} value={hourly ? 'hourly' : 'list'} onChange={setView}
+          items={[['list', 'All bookings'], ['hourly', 'Slot-wise']].map(([k, l]) => ({ value: k, label: tr(l) }))} />}
+        actions={canBook && <Link to="/admin/bookings/new" className="btn-maroon !py-2.5"><CalendarPlus size={16} />{' '}<T>Advance Booking</T></Link>} />
 
       {hourly ? <SlotWiseView poojas={poojas} /> : <>
 

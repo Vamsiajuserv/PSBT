@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { X, Package, PackagePlus, PackageMinus, ShoppingBag, Trash2, IndianRupee, Wallet, Boxes, AlertTriangle } from 'lucide-react'
-import { PageTitle, Pill, KpiGrid, StatTile, SearchInput, inr, fmtDate } from '../../../components/admin/ui.jsx'
+import { X } from 'lucide-react'
+import { PageTitle, Pill, SearchInput, inr, fmtDate } from '../../../components/admin/ui.jsx'
 import { StoresAPI, getErrorMessage } from '../../../api/client.js'
 import { Select } from '../../../components/common/Field.jsx'
 import ExportButtons from '../../../components/common/ExportButtons.jsx'
@@ -96,7 +96,7 @@ function SidePanel({ title, sub, onClose, children }) {
 
 // Two tabs (client, 2026-12-08): General Stock (/admin/stores/report) and Consumable Stock (/report/consumables).
 // Both routes render this screen, so the period chosen stays when switching tabs.
-// Redesign (client, 2026-12-10): period chips + filters that reload by themselves, summary cards, a 6-column
+// Redesign (client, 2026-12-10; stat cards removed 2026-12-11): period chips + filters that reload by themselves, a 6-column
 // table with a Total row, "where the pieces are" on the To date, one Download, details in a side panel.
 export default function StockReport({ view = 'tagged' }) {
   const consumables = view === 'consumables'
@@ -194,6 +194,12 @@ export default function StockReport({ view = 'tagged' }) {
     rows: tagged.map((r) => ({ ...r, name: tr(r.name) })),
     total: { ...tTotal, name: tr('Total') },
   }
+  const moneyTotals = data ? [['Value in store', data.totals.value_in_store], ['Amount realised', data.totals.realised]] : []
+  const generalSummary = moneyTotals.length ? {
+    title: tr('Totals'),
+    columns: moneyTotals.map(([l], i) => ({ key: `m${i}`, label: tr(l), type: 'money' })),
+    rows: [Object.fromEntries(moneyTotals.map(([, v], i) => [`m${i}`, v]))],
+  } : undefined
 
   // ── Consumable Stock ──
   const qAll = data?.quantity || []
@@ -215,18 +221,18 @@ export default function StockReport({ view = 'tagged' }) {
     opening: q3(r.opening), received_donated: q3(r.received_donated), received_purchased: q3(r.received_purchased),
     received_other: q3(r.received_other), used: q3(r.used), written_off: q3(r.written_off), closing: q3(r.closing),
   }))
-  const qCount = (f) => qRows.filter(f).length
+  const nLow = qRows.filter((r) => r.low).length
 
   const download = data && (consumables
     ? <ExportButtons title={`${tr('Stock Report')} — ${reportName} — ${period}${filterText ? ` — ${filterText}` : ''}`}
         columns={exportCols(qCols)} rows={qView} screen="Stock Report (Consumable Stock)" start={data.start} end={data.end} filters={activeFilters} />
     : <ExportButtons title={`${tr('Stock Report')} — ${reportName} — ${period}${filterText ? ` — ${filterText}` : ''}`}
-        columns={generalExport.cols} rows={generalExport.rows} total={generalExport.total} screen="Stock Report (General Stock)"
+        columns={generalExport.cols} rows={generalExport.rows} total={generalExport.total} summary={generalSummary} screen="Stock Report (General Stock)"
         start={data.start} end={data.end} filters={activeFilters} />)
 
   return (
     <div>
-      <PageTitle title={tr('Stock Report')} subtitle={tr('Stock in, out and left for any period.')}
+      <PageTitle middle={<StoresTabs group="reports" />} title={tr('Stock Report')} subtitle={tr('Stock in, out and left for any period.')}
         help={<ul className="list-disc pl-4 space-y-0.5">
           <li>{tr('Pick a period and filters — the report updates by itself. Click an item for its details.')}</li>
           <li>{tr('Written off includes pieces kept by the poojari.')}</li>
@@ -234,34 +240,34 @@ export default function StockReport({ view = 'tagged' }) {
           <li>{tr('Source on Consumable Stock lists the items that received stock from that source; their figures are for the whole item.')}</li>
           {data?.consumables_from && <li>{tr('Consumable donations are counted from {date}.').replace('{date}', fmtDate(data.consumables_from))}</li>}
         </ul>} />
-      <StoresTabs group="reports" />
 
       {/* Period + filters: the report reloads by itself */}
-      <div className="bg-white rounded-xl border border-gray-100 shadow-sm px-4 py-3 mb-4 flex flex-wrap items-end gap-x-4 gap-y-3">
+      {/* One compact row (2026-12-11): no field labels — each box says what it holds ("All item types" …) */}
+      <div className="bg-white rounded-xl border border-gray-100 shadow-sm px-3 sm:px-4 py-3 mb-4 flex flex-wrap items-center gap-2">
         <PeriodBar period={period_} />
-        <div className="w-full sm:w-48"><label className="text-[0.8125rem] font-semibold text-gray-600"><T>Item type</T></label>
+        <div className="w-full sm:w-auto sm:flex-1 sm:min-w-[8.5rem] sm:max-w-[11rem]">
           <Select className="input !py-2 text-[0.875rem]" value={String(cat)} onChange={(e) => setCat(e.target.value)} aria-label={tr('Item type')}>
             <option value="">{tr('All item types')}</option>
             {kindCats.map((c) => <option key={c.id} value={String(c.id)}>{tr(c.name)}</option>)}
           </Select></div>
         {!consumables && (
-          <div className="w-full sm:w-48"><label className="text-[0.8125rem] font-semibold text-gray-600"><T>Location</T></label>
+          <div className="w-full sm:w-auto sm:flex-1 sm:min-w-[8.5rem] sm:max-w-[11rem]">
             <Select className="input !py-2 text-[0.875rem]" value={String(loc)} onChange={(e) => setLoc(e.target.value)} aria-label={tr('Location')}>
               <option value="">{tr('All locations')}</option>
               {locations.map((l) => <option key={l.id} value={String(l.id)}>{tr(l.name)}</option>)}
             </Select></div>)}
-        <div className="w-full sm:w-44"><label className="text-[0.8125rem] font-semibold text-gray-600"><T>Source</T></label>
+        <div className="w-full sm:w-auto sm:flex-1 sm:min-w-[8.5rem] sm:max-w-[11rem]">
           <Select className="input !py-2 text-[0.875rem]" value={src} onChange={(e) => setSrc(e.target.value)} aria-label={tr('Source')}>
             <option value="">{tr('All sources')}</option>
             {SOURCES.map((s) => <option key={s} value={s}>{tr(srcLabel(s))}</option>)}
           </Select></div>
         {consumables && (
-          <div className="w-full sm:w-52"><label className="text-[0.8125rem] font-semibold text-gray-600"><T>Search</T></label>
+          <div className="w-full sm:w-auto sm:flex-1 sm:min-w-[8.5rem] sm:max-w-[11rem]">
             <SearchInput value={search} onChange={setSearch} placeholder={tr('Item name')} aria-label={tr('Search')} /></div>)}
         {nFilters > 0 && (
           <button type="button" onClick={() => { setCat(''); setLoc(''); setSrc(''); setSearch('') }}
-            className="text-[0.8125rem] font-semibold text-maroon-700 hover:underline pb-2.5"><T>Clear filters</T></button>)}
-        <div className="sm:ml-auto pb-0.5">{download}</div>
+            className="text-[0.8125rem] font-semibold text-maroon-700 hover:underline px-1"><T>Clear filters</T></button>)}
+        {download && <div className="ml-auto">{download}</div>}
       </div>
       <PeriodWarning period={period_} />
       {err && <div className="mb-4 text-sm text-red-700 bg-red-50 border border-red-100 rounded-lg px-4 py-3">{err}</div>}
@@ -269,17 +275,12 @@ export default function StockReport({ view = 'tagged' }) {
 
       {data && !consumables && (
         <div className={`space-y-4 ${loading ? 'opacity-60' : ''}`}>
-          <KpiGrid variant="cards">
-            <StatTile icon={Package} title={tr('Opening')} value={tTotal.opening} />
-            <StatTile icon={PackagePlus} color="#047857" bg="bg-emerald-50" title={tr('Received')} value={tTotal.received} />
-            <StatTile icon={ShoppingBag} color="#6d28d9" bg="bg-violet-50" title={tr('Sold')} value={tTotal.sold}
-              sub={tTotal.sold_open_sale ? `${tr('of which Open Sale')} ${tTotal.sold_open_sale}` : undefined} />
-            <StatTile icon={Trash2} color="#b91c1c" bg="bg-red-50" title={tr('Written off')} value={tTotal.out} />
-            <StatTile icon={Boxes} title={tr('Closing')} value={tTotal.closing} />
-            <StatTile icon={IndianRupee} color="#b45309" bg="bg-amber-50" title={tr('Value in store')} value={inr(data.totals.value_in_store)} />
-            <StatTile icon={Wallet} color="#047857" bg="bg-emerald-50" title={tr('Amount realised')} value={inr(data.totals.realised)} />
-          </KpiGrid>
-          <Card title={tr('Tagged pieces')} sub={`${period} · ${tr('Click an item type for details.')}`}>
+          {/* No stat cards (client, 2026-12-11): the piece totals are the table's Total row; the two rupee
+              totals are one short line in the card heading (and a small table at the top of the Download) */}
+          <Card title={tr('Tagged pieces')} sub={`${period} · ${tr('Click an item type for details.')}`}
+            actions={<div className="text-[0.875rem] text-gray-600 flex flex-wrap gap-x-4 gap-y-0.5">
+              {moneyTotals.map(([l, v]) => <span key={l} className="whitespace-nowrap">{tr(l)}: <b className="text-gray-900 tabular-nums">{inr(v)}</b></span>)}
+            </div>}>
             <ReportTable cols={mainCols} rows={tagged} total={tTotal} rowKey={(r) => r.category_id} onRow={(r) => openPanel(r)}
               empty={nFilters ? tr('Nothing matches these filters.') : tr('No tagged pieces yet.')} />
           </Card>
@@ -292,17 +293,14 @@ export default function StockReport({ view = 'tagged' }) {
 
       {data && consumables && (
         <div className={`space-y-4 ${loading ? 'opacity-60' : ''}`}>
-          <KpiGrid variant="cards">
-            <StatTile icon={Package} title={tr('Items')} value={qRows.length} />
-            <StatTile icon={PackagePlus} color="#047857" bg="bg-emerald-50" title={tr('Received')} value={qCount((r) => r.received > 0)} sub={tr('items')} />
-            <StatTile icon={PackageMinus} color="#6d28d9" bg="bg-violet-50" title={tr('Used')} value={qCount((r) => r.used > 0)} sub={tr('items')} />
-            <StatTile icon={Trash2} color="#b45309" bg="bg-amber-50" title={tr('Expired / written off')} value={qCount((r) => r.written_off > 0)} sub={tr('items')} />
-            <StatTile icon={AlertTriangle} color="#b91c1c" bg="bg-red-50" title={tr('Low stock')}
-              value={<span className={qCount((r) => r.low) ? 'text-red-700' : ''}>{qCount((r) => r.low)}</span>} sub={tr('items')} />
-          </KpiGrid>
+          {/* No stat cards (client, 2026-12-11): the item count and low-stock count are one short line */}
           <Card title={tr('Consumables')}
             sub={`${period} · ${src ? tr('Items that received {source} stock; figures are for the whole item.').replace('{source}', tr(srcLabel(src))) : tr('Click an item for its movements.')}`}
-            actions={<Link to="/admin/stores/consumables" className="text-[0.875rem] font-semibold text-maroon-700 hover:underline">{tr('Open Consumable Stock')} →</Link>}>
+            actions={<div className="flex flex-wrap items-center gap-x-4 gap-y-0.5 text-[0.875rem]">
+              <span className="text-gray-600">{tr('{n} items').replace('{n}', qRows.length)}
+                {nLow > 0 && <> · <b className="text-red-700">{tr('{n} low stock').replace('{n}', nLow)}</b></>}</span>
+              <Link to="/admin/stores/consumables" className="font-semibold text-maroon-700 hover:underline whitespace-nowrap">{tr('Open Consumable Stock')} →</Link>
+            </div>}>
             <ReportTable cols={qCols} rows={qView} rowKey={(r) => r.category_id} onRow={(r) => openPanel(r)}
               rowClass={(r) => (r.low ? 'bg-red-50/40' : '')}
               empty={needle || nFilters ? tr('Nothing matches these filters.') : tr('No consumables received or used yet.')} />

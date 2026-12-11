@@ -44,7 +44,7 @@ class CommitteeApprovals(unittest.TestCase):
     def bad_members(self, make):
         """make(member_id) records the request: missing, unknown and inactive members are refused."""
         self.assertIn("committee member", self.refused(422, lambda: make(None)))
-        self.assertIn("Committee Member Master", self.refused(422, lambda: make(99)))
+        self.assertIn("from the list", self.refused(422, lambda: make(99)))
         self.assertIn("not active", self.refused(422, lambda: make(4)))
 
     def audit(self, text):

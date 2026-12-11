@@ -87,8 +87,8 @@ def _assert_assigned_member(db: Session, h: HundiCollection, user) -> int:
     """A Committee login may act on a count only if it is linked to one of the
     members assigned to that count. Returns the linked member id."""
     if not user.committee_member_id:
-        raise HTTPException(403, "Your login is not linked to a committee member. "
-                                 "Ask the administrator to link it in User Management.")
+        raise HTTPException(403, "Your login is not set up as a committee member. "
+                                 "Ask the Administrator to check it in User Management.")
     if user.committee_member_id not in _assigned_ids(db, h):
         raise HTTPException(403, "Only the committee members assigned to this count can approve or reject it.")
     return user.committee_member_id
@@ -355,7 +355,7 @@ def _hundi_officer(db: Session, officer_id: int | None, name: str | None) -> str
     else:
         raise HTTPException(422, "Choose the officer present at the count.")
     if not m:
-        raise HTTPException(422, "Choose the officer from the Committee Member Master.")
+        raise HTTPException(422, "Choose the officer from the committee members list.")
     if not m.active:
         raise HTTPException(422, "This committee member is not active — choose another member.")
     return m.name
@@ -379,8 +379,8 @@ def create_hundi(body: HundiCreate, request: Request,
     if any(not m.active for m in assigned):
         raise HTTPException(422, "An inactive committee member cannot be assigned to a count.")
     if len(assigned) < REQUIRED_APPROVALS:
-        raise HTTPException(422, f"Select at least {REQUIRED_APPROVALS} committee members from the "
-                                 "Committee Member Master — they must approve this count.")
+        raise HTTPException(422, f"Select at least {REQUIRED_APPROVALS} committee members — "
+                                 "they must approve this count.")
     joined = ", ".join(m.name for m in assigned)
     data["officer"] = _hundi_officer(db, data.pop("officer_id", None), data.get("officer"))
     data["collected_on"] = _check_collected_on(db, data.get("collected_on"), user)

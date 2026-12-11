@@ -129,14 +129,6 @@ class MasterEdits(DB):
         self.assertEqual(upd({"name": "Currency Notes", "active": False})["active"], False)
         self.assertEqual(self.db.get(HundiItem, x["id"]).name, "Currency Notes")
 
-    def test_committee_member_name_required_on_edit(self):
-        x = ms.cm_create({"name": "Rao"}, REQ, db=self.db, user=ADMIN)
-        upd = lambda body: ms.cm_update(x["id"], body, REQ, db=self.db, user=ADMIN)
-        self.assertEqual(status(lambda: upd({"name": " "})), 422)
-        self.assertEqual(status(lambda: upd({"name": "x" * 121})), 422)
-        self.assertEqual(upd({"name": "Rao Garu", "designation": "Treasurer"})["name"], "Rao Garu")
-        self.assertEqual(self.db.get(CommitteeMember, x["id"]).designation, "Treasurer")
-
     def test_waste_rate_text_is_422(self):
         self.assertEqual(status(lambda: ms.wm_create({"name": "Coconut shells", "default_rate": "abc"},
                                                      REQ, db=self.db, user=ADMIN)), 422)
