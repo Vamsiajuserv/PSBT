@@ -293,6 +293,7 @@ export const DonationCategoriesAPI = {
 export const HundiAPI = {
   list: (params = {}) => api.get('/hundi' + qs(params)),
   stats: () => api.get('/hundi/stats'),
+  officers: () => api.get('/hundi/officers'),                         // "Officer" picker (2026-12-11)
   create: (b) => api.post('/hundi', b),
   verify: (id) => api.put(`/hundi/${id}/verify`),
   reject: (id, b) => api.put(`/hundi/${id}/reject`, b),
@@ -312,7 +313,8 @@ export const AuctionAPI = {
   // the committee member present (or the Administrator) approves / rejects the RESULT (2026-12-10)
   verify: (id) => api.post(`/auctions/${id}/verify`),
   reject: (id, reason) => api.post(`/auctions/${id}/reject`, { reason }),
-  members: () => api.get('/auctions/members'),                       // "member present" picker
+  members: () => api.get('/auctions/members'),
+  officers: () => api.get('/auctions/officers'),                     // "Officer" picker (2026-12-11)                       // "member present" picker
   payment: (id, b) => api.post(`/auctions/${id}/payment`, b),
   edit: (id, b) => api.put(`/auctions/${id}/edit`, b),
   reauction: (id, b) => api.post(`/auctions/${id}/reauction`, b),
@@ -389,6 +391,9 @@ export const StoresAPI = {
   consumables: (params = {}) => api.get('/stores/consumables' + qs(params)),   // date_from + date_to: period figures
   report: (params) => api.get('/stores/report' + qs(params)),
   reportDetail: (params) => api.get('/stores/report/detail' + qs(params)),
+  // Stock Reports in the Reports style (2026-12-12)
+  stockReportsCatalog: () => api.get('/stores/reports/catalog'),
+  stockReportsGenerate: (params) => api.get('/stores/reports/generate' + qs(params)),
   expectedAt: (location_id) => api.get('/stores/checks/expected' + qs({ location_id })),
   recordCheck: (b) => api.post('/stores/checks', b),
   checks: (params = {}) => api.get('/stores/checks' + qs(params)),
@@ -430,6 +435,14 @@ export const UsersAPI = {
   update: (id, b) => api.put(`/users/${id}`, b),
   totp: (id) => api.get(`/users/${id}/totp`),
   remove: (id) => api.del(`/users/${id}`),
+}
+
+// User Management → Officers (2026-12-11): not logins — named on hundi counts and auctions
+export const OfficersAPI = {
+  list: () => api.get('/officers'),
+  create: (b) => api.post('/officers', b),
+  update: (id, b) => api.put(`/officers/${id}`, b),
+  remove: (id) => api.del(`/officers/${id}`),
 }
 
 export const RolesAPI = {

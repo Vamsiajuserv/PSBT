@@ -539,8 +539,8 @@ class HundiCreate(BaseModel):
     items: list[HundiItemLine] = []                        # item-wise counting register
     counting_completed_on: Optional[datetime] = None
     denomination: str = "Mixed"
-    officer: Optional[str] = None                          # required: an active Committee Member (2026-12-10)
-    officer_id: Optional[int] = None                       # the officer's Committee Member Master id (preferred)
+    officer: Optional[str] = None                          # older screens: the name (2026-12-11: from the Officers list)
+    officer_id: Optional[int] = None                       # required: the active officer present (Officers list, 2026-12-11)
     committee_members: list[str] = []                      # names present at counting
     committee_member_ids: list[int] = []                   # Committee Member Master ids (≥2) who must approve
     notes: Optional[str] = None
@@ -668,6 +668,7 @@ class AuctionStockCreate(BaseModel):
     items: list[LotItemIn] = Field(..., min_length=1, max_length=500)
     pieces: dict[int, int] = Field(default_factory=dict)      # bundles: how many of each (by id); left out = all
     committee_member_id: Optional[int] = None                # required — checked in the router (plain 422)
+    officer_id: Optional[int] = None                         # required (2026-12-11): the Officer conducting it
     auction_date: date
     start_time: str = Field(..., min_length=1, max_length=20)
     description: Optional[str] = Field(default=None, max_length=500)
@@ -733,6 +734,9 @@ class AuctionOut(ORM):
     committee_member_name: Optional[str] = None
     committee_member_name_te: Optional[str] = None
     member_has_login: bool = False
+    # The officer who receives the items and conducts the auction (2026-12-11). Old rows: None.
+    officer_id: Optional[int] = None
+    officer: Optional[str] = None
     # Payment fields
     payment_status: str = "Pending"
     payment_mode: Optional[str] = None
@@ -1068,6 +1072,7 @@ class AuctionReauctionIn(BaseModel):
     start_time: str = Field(..., min_length=1, max_length=20)
     base_amount: Optional[Decimal] = Field(default=None, gt=0, le=100000000)
     committee_member_id: Optional[int] = None                # required — checked in the router (plain 422)
+    officer_id: Optional[int] = None                         # required (2026-12-11): the Officer conducting it
     notes: Optional[str] = Field(default=None, max_length=500)
 
 

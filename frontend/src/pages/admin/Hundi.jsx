@@ -23,7 +23,7 @@ import { useFilterParams } from '../../hooks/useUrlState.js'
 import { useFocusRow } from '../../hooks/useFocusRow.js'
 import { metalOf, isGrams } from '../../lib/metal.js'
 import ResetButton from '../../components/common/ResetButton.jsx'
-import CommitteeMemberSelect from '../../components/admin/CommitteeMemberSelect.jsx'
+import OfficerSelect from '../../components/admin/OfficerSelect.jsx'
 
 const DENOMINATIONS = ['Mixed', 'Notes', 'Coins', 'Foreign Currency', 'Jewellery']
 // Stored values stay as above; 'Notes' is shown as 'Currency Notes' because plain
@@ -390,7 +390,7 @@ export default function Hundi() {
       return
     }
 
-    // The officer present: picked from the Committee Member Master, required (2026-12-10) — only recorded
+    // The officer present: picked from the Officers list, required (2026-12-11) — only recorded
     if (!m.resubmit && !m.officer_id) {
       document.getElementById('hundi-officer')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
       fail(tr('Choose the officer present at the count.'))
@@ -747,13 +747,12 @@ export default function Hundi() {
                 </div>
                 <div><label className="label"><T>Denomination *</T></label>
                   <Select className="input" value={drawer.denomination} onChange={(e) => setM({ denomination: e.target.value })}>{DENOMINATIONS.map((d) => <option key={d} value={d}>{tr(DENOM_LABEL[d] || d)}</option>)}</Select></div>
-                {/* picked from the Committee Member Master, never typed (2026-12-10); a resubmit keeps it */}
+                {/* picked from the Officers list, never typed (2026-12-11); a resubmit keeps it */}
                 {drawer.resubmit
                   ? <div className="col-span-2"><label className="label"><T>Officer</T></label>
                       <input disabled className="input" value={drawer.officer || '—'} /></div>
                   : <div id="hundi-officer" className="col-span-2">
-                      <CommitteeMemberSelect label="Officer *" showLogin={false} hint={false} placeholder="— Choose the officer —"
-                        value={drawer.officer_id || ''} onChange={(v) => setM({ officer_id: v })} /></div>}
+                      <OfficerSelect from="hundi" value={drawer.officer_id || ''} onChange={(v) => setM({ officer_id: v })} /></div>}
                 {drawer.resubmit && (
                   <div id="hundi-reason" className="col-span-2"><label className="label"><T>Reason for Correction *</T></label>
                     <textarea required minLength={5} maxLength={500} rows={2} className="input" value={drawer.note || ''} onChange={(e) => setM({ note: e.target.value })} placeholder={tr('e.g. Recounted notes — short by ₹500')} />

@@ -7,6 +7,7 @@ import { Select, NumberField, DateField, TimeField, Checkbox } from '../../../co
 import { toast, confirmDialog, promptDialog } from '../../../components/common/Dialog.jsx'
 import { T, tr, personName, useLang, gramUnit, teTerm } from '../../../i18n/LanguageContext.jsx'
 import { DeityBadge, BundleBadge, HowMany } from '../stores/shared.jsx'
+import OfficerSelect from '../../../components/admin/OfficerSelect.jsx'
 // a lot line from a bundle carries several pieces: "PAN-00041/2 ×5" (2026-11-27)
 const lineTag = (p) => (p.pieces > 1 ? `${p.tag_id} ×${p.pieces}` : p.tag_id)
 const piecesOf = (list) => list.reduce((n, p) => n + (p.pieces || 1), 0)
@@ -48,7 +49,7 @@ export function StockAuctionDrawer({ onClose, onCreated, preset }) {
   const [cats, setCats] = useState([])
   // starting values (also used by Reset)
   const startCat = preset ? String(preset.category_id) : ''
-  const startF = () => ({ committee_member_id: '', auction_date: todayISO(), start_time: '', description: '',
+  const startF = () => ({ committee_member_id: '', officer_id: '', auction_date: todayISO(), start_time: '', description: '',
     notes: preset ? (preset.notes ?? tr('Re-auction of unsold items')) : '' })
   const presetPicks = (list) => Object.fromEntries(preset.piece_ids.filter((id) => list.some((p) => p.id === id)).map((id) => [id, true]))
   const [catId, setCatId] = useState(startCat)
@@ -131,6 +132,7 @@ export function StockAuctionDrawer({ onClose, onCreated, preset }) {
       : badN ? `${badN.tag_id}: ${tr('enter how many pieces — 1 to')} ${badN.pieces}.`
       : badPrice ? `${badPrice.tag_id}: ${tr('Enter a base price above ₹0 for every item.')}`
       : !f.committee_member_id ? tr('Choose the committee member who will be present at the auction.')
+      : !f.officer_id ? tr('Choose the officer who will conduct the auction.')
       : !f.auction_date ? tr('Select the auction date.')
       : f.auction_date < todayISO() ? tr('The auction date cannot be in the past.')
       : maxDate && f.auction_date > maxDate ? tr('The auction date is too far ahead.')
@@ -143,7 +145,7 @@ export function StockAuctionDrawer({ onClose, onCreated, preset }) {
     try {
       const au = await AuctionAPI.createStock({
         category_id: Number(catId), items: chosen.map((p) => ({ piece_id: p.id, base_price: Number(priceOf(p)) })),
-        committee_member_id: Number(f.committee_member_id),
+        committee_member_id: Number(f.committee_member_id), officer_id: Number(f.officer_id),
         pieces: Object.fromEntries(chosen.filter((p) => p.bundle).map((p) => [p.id, nOf(p)])),
         auction_date: f.auction_date, start_time: to12h(f.start_time), description: f.description || null, notes: f.notes || null,
       })
@@ -239,6 +241,8 @@ export function StockAuctionDrawer({ onClose, onCreated, preset }) {
               </Select>
               <div className={`text-[0.6875rem] mt-1 ${member && !member.has_login ? 'text-amber-700' : 'text-gray-500'}`}>
                 {member && !member.has_login ? tr('This member has no login — the Administrator approves the result.') : tr('This member approves the result (Sold / Unsold).')}</div></div>
+            {/* The officer who receives the items and conducts the auction (2026-12-11) — only recorded */}
+            <OfficerSelect from="auction" className="col-span-2" value={f.officer_id} onChange={(v) => setF({ ...f, officer_id: v })} />
             <div><label className="label"><T>Auction Date *</T></label>
               <DateField required min={todayISO()} max={maxDate} value={f.auction_date} onChange={(e) => setF({ ...f, auction_date: e.target.value })} /></div>
             <div><label className="label"><T>Start Time *</T></label>

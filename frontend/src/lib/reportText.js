@@ -5,13 +5,13 @@ import { tr, trLocal, personName, stamp, getLang } from '../i18n/LanguageContext
 // Columns holding a person's or firm's name: transliterated, never machine-translated.
 const NAME_COLS = new Set([
   'devotee', 'donor', 'poojari', 'sponsor', 'bidder', 'party', 'vendor', 'by', 'verified_by', 'cancelled_by',
-  'donor_name', 'devotee_name', 'buyer_name', 'vendor_name', 'winner',
+  'donor_name', 'devotee_name', 'buyer_name', 'vendor_name', 'winner', 'issued_to',
 ])
 // Columns holding identifiers (payment refs, receipt/ticket numbers, phone, PAN)
 // — shown exactly as stored and never sent for translation.
 const CODE_COLS = new Set([
   'code', 'receipt', 'ticket', 'ref', 'txn_ref', 'utr', 'mobile', 'pan',
-  'receipt_no', 'payment_ref', 'booking_code', 'ticket_no',
+  'receipt_no', 'payment_ref', 'booking_code', 'ticket_no', 'tag',   // tag: a stock piece's Tag ID (2026-12-12)
 ])
 // Server-formatted dates: '01 Jul 2026', '01 Jul 2026 05:12 PM', 'Jul 2026'.
 const DATE_TEXT = /^(\d{1,2} )?[A-Za-z]{3,9} \d{4}\b/

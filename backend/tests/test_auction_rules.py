@@ -23,6 +23,7 @@ from app.schemas import (AuctionCreate, AuctionEditIn, AuctionPaymentIn, Auction
 from app.security import RequireRole
 
 from app.helpers import ist_today
+from tests.officer_fixture import OFFICER_ID, add_officer
 
 TODAY = ist_today()
 
@@ -42,6 +43,7 @@ class AuctionRules(unittest.TestCase):
         with engine.begin() as conn:
             conn.execute(text("CREATE TABLE counters (name VARCHAR(40) PRIMARY KEY, value BIGINT NOT NULL)"))
         self.db = sessionmaker(bind=engine)()
+        add_officer(self.db)
         self.req = SimpleNamespace(headers={}, client=SimpleNamespace(host="127.0.0.1"))
         self.db.add_all([DonationCategory(id=1, code="C1", name="Cloth / Vastram", type="Material", unit="Nos",
                                           tracking="Tagged", id_prefix="PAN"),
@@ -64,7 +66,7 @@ class AuctionRules(unittest.TestCase):
         return cm.exception.detail
 
     def lot(self, ids=(1, 2, 3, 4), when=TODAY):
-        return lots.create_stock_auction(AuctionStockCreate(category_id=1, items=[{"piece_id": i, "base_price": 500} for i in ids],
+        return lots.create_stock_auction(AuctionStockCreate(officer_id=OFFICER_ID, category_id=1, items=[{"piece_id": i, "base_price": 500} for i in ids],
                                                             committee_member_id=1, auction_date=when, start_time="11:59 PM"),
                                          self.req, self.db, COUNTER)
 
@@ -82,7 +84,7 @@ class AuctionRules(unittest.TestCase):
         p.start(); self.addCleanup(p.stop)
 
     def lot_at(self, when, at):
-        return lots.create_stock_auction(AuctionStockCreate(category_id=1, items=[{"piece_id": 1, "base_price": 500}],
+        return lots.create_stock_auction(AuctionStockCreate(officer_id=OFFICER_ID, category_id=1, items=[{"piece_id": 1, "base_price": 500}],
                                                             committee_member_id=1, auction_date=when, start_time=at),
                                          self.req, self.db, COUNTER)
 
@@ -103,9 +105,9 @@ class AuctionRules(unittest.TestCase):
         au = self.sell(self.single())
         au = r.winner_did_not_pay(au.id, DonationVoidIn(reason="did not come back"), self.req, self.db, ADMIN)
         self.at_2pm()
-        self.assertIn("already passed", self.refused(422, lambda: r.reauction(au.id, AuctionReauctionIn(
+        self.assertIn("already passed", self.refused(422, lambda: r.reauction(au.id, AuctionReauctionIn(officer_id=OFFICER_ID, 
             auction_date=TODAY, start_time="09:00 AM", committee_member_id=1), self.req, self.db, COUNTER)))
-        new = r.reauction(au.id, AuctionReauctionIn(auction_date=TODAY, start_time="06:00 PM", committee_member_id=1),
+        new = r.reauction(au.id, AuctionReauctionIn(officer_id=OFFICER_ID, auction_date=TODAY, start_time="06:00 PM", committee_member_id=1),
                           self.req, self.db, COUNTER)
         self.assertEqual(new.start_time, "06:00 PM")
 
@@ -190,7 +192,7 @@ class AuctionRules(unittest.TestCase):
         self.assertEqual((au.status, au.winner, au.current_amount), ("Unsold", None, 0))
         self.assertIn("Ravi (9000000101) did not pay ₹2,500", au.notes)
         self.assertEqual(au.verification_status, "Verified")                                # the Administrator's own act
-        new = r.reauction(au.id, AuctionReauctionIn(auction_date=TODAY + timedelta(days=7), start_time="11:59 PM",
+        new = r.reauction(au.id, AuctionReauctionIn(officer_id=OFFICER_ID, auction_date=TODAY + timedelta(days=7), start_time="11:59 PM",
                                                     committee_member_id=1), self.req, self.db, COUNTER)
         self.assertEqual((new.status, new.approval_status), ("Scheduled", "Approved"))
 

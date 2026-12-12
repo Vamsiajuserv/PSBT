@@ -39,6 +39,18 @@ Do NOT implement any of them until the user explicitly confirms. When they reply
      from the role, who approves), 3.8 (festival fees), 5 (hundi members) and 13 (users and masters).
      That doc still has OLDER stale parts not touched here: Print and Send, Poojari "mark performed",
      Festival Master, two-member hundi wording in 12 — fix when asked.
+   - **Officers (2026-12-12, user decision): NOT a role, NOT a login.** User Management → "Officers" tab
+     (Admin only, `app/officers.py`, `/api/officers`): name, Telugu name, mobile, active. The Hundi count's
+     and the auction's (stock auction + re-auction) "Officer *" is picked from the active officers —
+     required, only recorded for audit (auctions keep `officer_id` + name; hundi keeps the name). An officer
+     named on records can't be deleted or renamed — switch off. Admin must add officers before new hundi
+     counts / auctions can be saved. Custom roles stay off: the user agreed (2026-12-12) after the reasons.
+7. **Stock Reports in the Reports style — DONE 2026-12-12** (user: "Reports is way better"). Stores → Stock Reports
+   is the Reports screen (`ReportsView` in `pages/admin/Reports.jsx`) with 12 reports from `app/stock_reports.py`
+   (Tagged items: Stock Summary, Where the Pieces Are, Received / Sold / Write-off / Lent Out registers, Value by
+   Location; Consumables: Summary, Use / Received / Expiry & Write-off registers, Low Stock), filters per report
+   (item type, location, source). Same 12 are a "Stores Reports" group on Reports. Figures reuse
+   `routers/stock_report.py`'s replay. The old two-tab page and its side panels are gone (`/report/detail` kept, unused).
 
 ## Tests — keep them current (MANDATORY on every change)
 `backend/tests/` is the backend unit suite (stdlib `unittest`, in-memory SQLite, never the real DB).

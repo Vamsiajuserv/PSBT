@@ -64,7 +64,7 @@ def _lot(db: Session, aid: int) -> Auction:
 
 def create_lot(db: Session, user, category_id: int, piece_ids: list[int], prices: dict | None, auction_date: date,
                start_time: str, description: str | None, notes: str | None, reauction_of: str | None = None,
-               pieces: dict | None = None, *, member=None, per_piece: dict | None = None) -> Auction:
+               pieces: dict | None = None, *, member=None, per_piece: dict | None = None, officer=None) -> Auction:
     """Shared by create and re-auction: pieces must be In Store and of one tagged category, each with
     its own base price — `prices[id]` for the line as picked (a bundle line: for all its pieces), or
     `per_piece[id]` × the pieces on the line (re-auction). A bundle sends only `pieces[id]` of its
@@ -106,9 +106,11 @@ def create_lot(db: Session, user, category_id: int, piece_ids: list[int], prices
                  description=description, base_amount=total, current_amount=total, bids=0, status="Scheduled",
                  auction_date=auction_date, start_time=start_time, notes=notes, from_stock=True,
                  stock_category_id=cat.id, reauction_of=reauction_of, created_by=user.username,
-                 approval_status="Approved", committee_member_id=member.id)
+                 approval_status="Approved", committee_member_id=member.id,
+                 officer_id=officer.id if officer else None, officer=officer.name if officer else None)
     _au_log(au, user, "Created", (f"Re-auction of {reauction_of} — " if reauction_of else "")
-            + f"lot of {count}: {_range(tags)} — base {_inr(total)} in all; member present: {member.name}")
+            + f"lot of {count}: {_range(tags)} — base {_inr(total)} in all; member present: {member.name}"
+            + (f"; officer: {officer.name}" if officer else ""))
     db.add(au); db.flush()
     for m, base in lines:
         au.pieces.append(AuctionPiece(stock_item_id=m.id, tag_id=m.tag_id, base_price=base, pieces=m.pieces or 1))
@@ -119,11 +121,12 @@ def create_lot(db: Session, user, category_id: int, piece_ids: list[int], prices
 
 @router.post("/stock", response_model=AuctionOut, status_code=201)
 def create_stock_auction(body: AuctionStockCreate, request: Request, db: Session = Depends(get_db), user=Depends(a_create)):
-    from .misc import present_member
+    from .misc import present_member, auction_officer
     member = present_member(db, body.committee_member_id)
+    officer = auction_officer(db, body.officer_id)
     au = create_lot(db, user, body.category_id, body.piece_ids, {i.piece_id: i.base_price for i in body.items},
                     body.auction_date, body.start_time, (body.description or "").strip() or None,
-                    (body.notes or "").strip() or None, pieces=body.pieces, member=member)
+                    (body.notes or "").strip() or None, pieces=body.pieces, member=member, officer=officer)
     db.commit(); db.refresh(au)
     log_action(db, username=user.username, action="CREATE", entity="Auction",
                detail=f"{au.code} lot {au.item}", ip=client_ip(request))

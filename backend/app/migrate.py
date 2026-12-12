@@ -43,7 +43,9 @@ COLUMN_MIGRATIONS = {
                              ("bill_amount", "NUMERIC(12,2)"),
                              ("committee_member_id", "INTEGER REFERENCES committee_members(id)")],
     "consumable_uses": [("batch_note", "TEXT"), ("location_id", "INTEGER REFERENCES store_locations(id)"),
-                        ("committee_member_id", "INTEGER REFERENCES committee_members(id)")],
+                        ("committee_member_id", "INTEGER REFERENCES committee_members(id)"),
+                        ("fresh_only", "BOOLEAN DEFAULT FALSE NOT NULL")],   # skip expired batches (2026-12-11)
+    "consumable_moves": [("fresh_only", "BOOLEAN DEFAULT FALSE NOT NULL")],
     # Damaged pieces: a write-off request the Committee approves (2026-11-15)
     "missing_cases": [("kind", "VARCHAR(12) DEFAULT 'Missing'"), ("changes", "TEXT"),
                       ("committee_member_id", "INTEGER REFERENCES committee_members(id)")],
@@ -142,6 +144,8 @@ COLUMN_MIGRATIONS = {
         ("from_stock", "BOOLEAN DEFAULT FALSE NOT NULL"), ("stock_category_id", "INTEGER"),
         # The committee member present, who approves the result (2026-12-10); older auctions: NULL
         ("committee_member_id", "INTEGER REFERENCES committee_members(id)"),
+        ("officer_id", "INTEGER REFERENCES officers(id)"),   # the officer conducting it (2026-12-11)
+        ("officer", "VARCHAR(120)"),
     ],
     "devotees": [
         ("name_te", "VARCHAR(160)"),

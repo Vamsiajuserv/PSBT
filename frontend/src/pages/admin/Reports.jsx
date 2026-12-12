@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react'
 import {
   Search, RotateCcw, FileText, FileSpreadsheet, Flame, HandCoins,
   Wallet, FileBarChart, CalendarCheck, CalendarDays,
-  ArrowUp, ArrowDown,
+  ArrowUp, ArrowDown, Boxes, Droplets, Warehouse,
 } from 'lucide-react'
 import { toast } from '../../components/common/Dialog.jsx'
 import { PageTitle, num } from '../../components/admin/ui.jsx'
@@ -10,7 +10,7 @@ import { LOAD_ERROR } from '../../components/common/states.jsx'
 import { ReportsAPI, getErrorMessage } from '../../api/client.js'
 import { exportReportToExcel } from '../../lib/excel.js'
 import { exportReportToPdf } from '../../lib/pdf.js'
-import { DateField } from '../../components/common/Field.jsx'
+import { DateField, Select } from '../../components/common/Field.jsx'
 import { T, tr } from '../../i18n/LanguageContext.jsx'
 import { reportText } from '../../lib/reportText.js'
 import { useFilterParams } from '../../hooks/useUrlState.js'
@@ -37,6 +37,8 @@ const lastMonthRange = () => {
   const mm = String(pm).padStart(2, '0')
   return [`${py}-${mm}-01`, `${py}-${mm}-${String(lastDay).padStart(2, '0')}`]
 }
+// Dates, IDs and receipt numbers stay on one line — wide registers wrapped "15 Oct 2026" over three (2026-12-12)
+const NOWRAP = new Set(['date', 'tag', 'code', 'receipt_no', 'receipt', 'ref', 'return_by', 'returned_on', 'best_before', 'ticket', 'booking_code'])
 const money2 = (n) => Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
 // 4 consolidated categories — icons for the list's group headings
@@ -45,19 +47,38 @@ const CAT_ICON = {
   donation: { icon: HandCoins, color: '#059669', bg: 'bg-emerald-50', desc: tr('Donations, annadanam, 80G certificates') },
   collection: { icon: Wallet, color: '#d97706', bg: 'bg-amber-50', desc: tr('Hundi, auction, other sales') },
   general: { icon: FileBarChart, color: '#2563eb', bg: 'bg-blue-50', desc: tr('Consolidated summaries, trends') },
+  // Stock reports (2026-12-12): a group on this screen, and the two groups of Stores → Stock Reports
+  stores: { icon: Warehouse, color: '#7c3aed', bg: 'bg-violet-50', desc: tr('Stock in, out and left') },
+  tagged: { icon: Boxes, color: '#8a1c1c', bg: 'bg-maroon-50', desc: tr('Tagged items') },
+  consumables: { icon: Droplets, color: '#059669', bg: 'bg-emerald-50', desc: tr('Consumables') },
 }
 
 export default function Reports() {
+  return <ReportsView api={ReportsAPI} title={tr('Reports')} subtitle={tr('Generate, view and export reports for all temple activities.')} />
+}
+
+// The Reports screen, reusable (2026-12-12): Stores → Stock Reports is the same screen with its own
+// catalog / generate API, the Stores tabs in the title row and optional filters (item type, location,
+// source) — `filters`: [{ key, param, all, options: [{ value, label }] }]; the catalog's `filters`
+// map says which of them each report uses (the others are hidden for it).
+// amountRoles: who sees the ₹ columns (the Stock Report has always shown values to the Stores Officer).
+export function ReportsView({ api, title, subtitle, middle, help, filters = [], amountRoles = ['Admin', 'Administrator', 'Committee', 'Accountant'] }) {
   const { user } = useAuth()
-  // Only Admin, Committee, Accountant can see amounts in reports
-  const canSeeAmounts = ['Admin', 'Administrator', 'Committee', 'Accountant'].includes(user?.role)
+  const canSeeAmounts = amountRoles.includes(user?.role)
   const [cats, setCats] = useState([])
+  const [appliesTo, setAppliesTo] = useState({})
   // filters - persisted in URL for state preservation across navigation
   const {
-    start, setStart, end, setEnd, category, setCategory, report, setReport, rq, setRq,
+    start, setStart, end, setEnd, category, setCategory, report, setReport, rq, setRq, f1, setF1, f2, setF2, f3, setF3, f4, setF4,
   } = useFilterParams({
     start: firstOfMonth(), end: today(), category: '', report: '', rq: '',   // opens on this month (2026-11-26)
+    f1: '', f2: '', f3: '', f4: '',                                          // the optional filters, in order
   }, { blankable: ['start', 'end'] })
+  const fVals = [f1, f2, f3, f4], fSet = [setF1, setF2, setF3, setF4]
+  // the filters the chosen report uses, with their values
+  const shownFilters = filters.map((f, i) => ({ ...f, value: fVals[i], set: fSet[i] }))
+    .filter((f) => (appliesTo[report] || []).includes(f.key))
+  const filterParams = () => Object.fromEntries(shownFilters.filter((f) => f.value).map((f) => [f.param, f.value]))
   const [result, setResult] = useState(null)
   // What the report on screen was generated for — Download describes THIS, not dates typed since (2026-12-10)
   const [gen, setGen] = useState(null)
@@ -134,8 +155,8 @@ export default function Reports() {
   }, [result?.rows, result?.columns, sorts])
 
   useEffect(() => {
-    ReportsAPI.catalog().then((r) => {
-      setCats(r.categories)
+    api.catalog().then((r) => {
+      setCats(r.categories); setAppliesTo(r.filters || {})
       // Keep a category/report already in the URL (refresh, back navigation);
       // fall back to the first category only when it is missing or unknown.
       const cat = r.categories.find((c) => c.key === category) || r.categories[0]
@@ -155,7 +176,7 @@ export default function Reports() {
     if (!rep) { setLoadErr(tr('Please select a report.')); return }
     setLoading(true); setLoadErr(''); setResult(null)
     try {
-      const out = await ReportsAPI.generate({ report: rep, start: s, end: e })
+      const out = await api.generate({ report: rep, start: s, end: e, ...filterParams() })
       if (!out || !out.columns) {
         setLoadErr(tr('Invalid response from server.'))
       } else {
@@ -169,10 +190,10 @@ export default function Reports() {
   }
 
   function setToday() { const t = today(); setStart(t); setEnd(t) }
-  useEffect(() => { if (report) generate(report, start, end) }, [report]) // eslint-disable-line
+  useEffect(() => { if (report) generate(report, start, end) }, [report, f1, f2, f3, f4]) // eslint-disable-line
 
   function pickReport(name, cat) { setCategory(cat); setReport(name); setSorts([]) }
-  function reset() { setStart(firstOfMonth()); setEnd(today()); setRq(''); setSorts([]); if (cats[0]) { setCategory(cats[0].key); setReport(cats[0].reports[0]) } }
+  function reset() { setStart(firstOfMonth()); setEnd(today()); setRq(''); setSorts([]); fSet.forEach((f) => f('')); if (cats[0]) { setCategory(cats[0].key); setReport(cats[0].reports[0]) } }
 
   const [exporting, setExporting] = useState(false)
   // Download first says what is taken (report, period, records); the file heading repeats it with who
@@ -183,7 +204,8 @@ export default function Reports() {
       start: g.start ? (result?.range?.start ?? g.start) : '', end: g.end ? (result?.range?.end ?? g.end) : '', count: result?.rows?.length || 0, user })
     if (heading == null) return null
     const columns = includeMobile(user) ? result.columns : (result.columns || []).filter((c) => c.key !== 'mobile')
-    return { ...result, columns, subtitle: [result.subtitle, heading].filter(Boolean).join(' · ') }
+    const fText = shownFilters.filter((f) => f.value).map((f) => f.options.find((o) => String(o.value) === f.value)?.label).filter(Boolean).join(' · ')
+    return { ...result, columns, subtitle: [result.subtitle, fText, heading].filter(Boolean).join(' · ') }
   }
   async function exportExcel() {
     if (!result || exporting) return
@@ -212,7 +234,7 @@ export default function Reports() {
     <div>
       {/* (2026-12-08) One way to pick a report — the grouped list on the left. The category tiles and the
           Category / Report Name dropdowns repeated it and were removed; dates + Generate sit in a bar under the title. */}
-      <PageTitle title={tr("Reports")} subtitle={tr("Generate, view and export reports for all temple activities.")} />
+      <PageTitle title={title} subtitle={subtitle} middle={middle} help={help} />
       {/* Period bar (2026-12-11): quick presets · From – To · Reset / Generate in one tidy row under the title
           (they sat scattered at the right of the title on two uneven lines) */}
       <div className="mb-5 bg-white rounded-xl border border-gray-100 shadow-sm px-4 py-3 flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -233,6 +255,19 @@ export default function Reports() {
             <button onClick={() => generate(report, start, end)} className="btn-maroon !py-2 !px-3 !text-[0.8125rem]"><Search size={14} />{' '}<T>Generate</T></button>
           </div>
         </div>
+        {/* The filters this report uses (Stock Reports): a change regenerates at once */}
+        {shownFilters.length > 0 && (
+          <div className="w-full flex flex-wrap items-center gap-2 pt-2 border-t border-gray-100">
+            {shownFilters.map((f) => (
+              <div key={f.key} className="w-full sm:w-auto sm:min-w-[10rem] sm:max-w-[13rem]">
+                <Select className="input !py-1.5 text-[0.8125rem]" value={f.value} onChange={(e) => f.set(e.target.value)} aria-label={f.all}>
+                  <option value="">{f.all}</option>
+                  {f.options.map((o) => <option key={o.value} value={String(o.value)}>{o.label}</option>)}
+                </Select>
+              </div>))}
+            {shownFilters.some((f) => f.value) && (
+              <button type="button" onClick={() => shownFilters.forEach((f) => f.set(''))} className="text-[0.8125rem] font-semibold text-maroon-700 hover:underline px-1"><T>Clear filters</T></button>)}
+          </div>)}
       </div>
 
       {/* Reports list (every report, grouped by category) + result */}
@@ -330,7 +365,7 @@ export default function Reports() {
                 )}
                 {!loading && !loadErr && result?.columns?.length > 0 && sortedRows.map((row, i) => (
                   <tr key={i} className="hover:bg-gray-50/60">
-                    {result.columns.map((c) => <td key={c.key} className={`px-5 py-3 ${c.type !== 'text' ? 'text-right tabular-nums text-gray-700' : 'text-gray-700'} ${c.key === result.columns[0].key ? 'font-medium text-gray-800' : ''}${noPrint(c)}`}>{cell(c, row)}</td>)}
+                    {result.columns.map((c) => <td key={c.key} className={`px-5 py-3 ${NOWRAP.has(c.key) ? 'whitespace-nowrap ' : ''}${c.type !== 'text' ? 'text-right tabular-nums text-gray-700' : 'text-gray-700'} ${c.key === result.columns[0].key ? 'font-medium text-gray-800' : ''}${noPrint(c)}`}>{cell(c, row)}</td>)}
                   </tr>
                 ))}
                 {!loading && !loadErr && result?.columns?.length > 0 && result?.total && (

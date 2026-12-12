@@ -390,10 +390,21 @@ def _order(b: dict):
     return (b["expiry"] or date.max, b["received"] or date.min, b["at"] or datetime.min, b["ref"])
 
 
-def _take(batches: list[dict], qty: Decimal) -> list[tuple[dict, Decimal]]:
-    """Take qty from the given batches, earliest expiry first; returns [(batch, taken)]."""
+# A use (and a move) takes only stock still within its best-before date (client, 2026-12-11): expired
+# batches leave the store only through "Write off expired". Applied to entries made from then on (their
+# fresh_only flag), so the batches of older entries replay exactly as before and past balances do not shift.
+
+
+def expired_on(b: dict, on: date) -> bool:
+    return bool(b["expiry"]) and b["expiry"] < on
+
+
+def _take(batches: list[dict], qty: Decimal, fresh_on: date | None = None) -> list[tuple[dict, Decimal]]:
+    """Take qty from the given batches, earliest expiry first; returns [(batch, taken)]. With
+    `fresh_on`, batches already expired on that day are used only after every unexpired one."""
     out = []
-    for b in sorted(batches, key=_order):
+    key = _order if fresh_on is None else (lambda b: (expired_on(b, fresh_on), _order(b)))
+    for b in sorted(batches, key=key):
         if qty <= 0:
             break
         t = min(b["left"], qty)
@@ -424,10 +435,11 @@ def all_batches(db: Session, cats: list[DonationCategory], start: date | None = 
         need = Decimal(str(ev.quantity))
         loc = ev.from_location_id if is_move else ev.location_id
         pool = bs if (loc is None and not is_move) else [b for b in bs if b["location_id"] == loc]
-        taken = _take([b for b in pool if (b["received"] or date.min) <= on], need)
+        fresh = on if getattr(ev, "fresh_only", False) else None
+        taken = _take([b for b in pool if (b["received"] or date.min) <= on], need, fresh)
         need -= sum(t for _, t in taken)
         if need > 0:
-            more = _take(pool, need)
+            more = _take(pool, need, fresh)
             taken += more; need -= sum(t for _, t in more)
         if need > 0 and not is_move:
             _take(bs, need)
@@ -614,12 +626,23 @@ def make_use(db: Session, user, cat: DonationCategory, quantity: Decimal, purpos
         if quantity > have:
             raise HTTPException(422, f"Only {_qty(have)} {cat.unit or ''} of {cat.name} is at {loc.name}.".replace("  ", " "))
         pool = [b for b in pool if b["location_id"] == location_id]
-    taken = _take(pool, quantity)
+    if not is_write_off(purpose):
+        # only stock still within its best-before date on the day of use (2026-12-11)
+        fresh = sum((b["left"] for b in pool if not expired_on(b, used_on)), Decimal("0"))
+        if quantity > fresh:
+            if fresh <= 0:
+                raise HTTPException(422, f"Only expired {cat.name} is left — write it off first.")
+            if cat.unit:
+                raise HTTPException(422, f"Only {_qty(fresh)} {cat.unit} of {cat.name} is within its best-before "
+                                         "date — the rest is expired. Write it off first.")
+            raise HTTPException(422, f"Only {_qty(fresh)} of {cat.name} is within its best-before date "
+                                     "— the rest is expired. Write it off first.")
+    taken = _take(pool, quantity, None if is_write_off(purpose) else used_on)
     seq = next_code_seq(db, "consumable_use", db.query(func.max(ConsumableUse.id)).scalar() or 0)
     u = ConsumableUse(code=f"USE-{seq:04d}", category_id=cat.id, quantity=quantity, purpose=purpose,
                       issued_to=(issued_to or "").strip() or None, used_on=used_on,
                       notes=(notes or "").strip() or None, batch_note=_taken_note(taken, cat.unit),
-                      location_id=location_id, created_by=user.username,
+                      location_id=location_id, created_by=user.username, fresh_only=not is_write_off(purpose),
                       created_at=_now())       # exact time: uses and moves of one day replay in the order made
     db.add(u); db.flush()
     return u
@@ -714,7 +737,8 @@ def move_stock(body: MoveIn, request: Request, db: Session = Depends(get_db), us
     seq = next_code_seq(db, "consumable_move", db.query(func.max(ConsumableMove.id)).scalar() or 0)
     mv = ConsumableMove(code=f"MOV-{seq:04d}", category_id=cat.id, quantity=body.quantity,
                         from_location_id=body.from_location_id, to_location_id=to.id, moved_on=ist_today(),
-                        note=(body.note or "").strip() or None, created_by=user.username, created_at=_now())
+                        note=(body.note or "").strip() or None, created_by=user.username, created_at=_now(),
+                        fresh_only=True)
     db.add(mv); db.commit(); db.refresh(mv)
     log_action(db, username=user.username, action="CREATE", entity="ConsumableMove",
                detail=f"{mv.code} {cat.name} {_qty(body.quantity)} {cat.unit or ''} {where} → {to.name}", ip=client_ip(request))

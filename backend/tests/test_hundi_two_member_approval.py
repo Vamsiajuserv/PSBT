@@ -16,6 +16,7 @@ from sqlalchemy.orm import sessionmaker
 from app.models import Base, CommitteeMember, HundiCollection, StoreLocation, HundiItem
 from app.routers import misc as r
 from app.schemas import HundiCreate, HundiDepositIn, HundiOut, HundiRejectIn, HundiResubmitIn, HundiStoreIn
+from tests.officer_fixture import OFFICER_ID, add_officer
 
 
 def login(username, role="Committee", member_id=None):
@@ -30,6 +31,7 @@ class TwoMemberApproval(unittest.TestCase):
         with engine.begin() as conn:   # created by migrate.py, not the models
             conn.execute(text("CREATE TABLE counters (name VARCHAR(40) PRIMARY KEY, value BIGINT NOT NULL)"))
         self.db = sessionmaker(bind=engine)()
+        add_officer(self.db)
         self.db.add_all([CommitteeMember(id=i, code=f"CM-{i:04d}", name=f"Member {i}", active=True)
                          for i in (1, 2, 3)])
         self.db.add(CommitteeMember(id=4, code="CM-0004", name="Retired", active=False))
@@ -45,7 +47,7 @@ class TwoMemberApproval(unittest.TestCase):
         self.db.close()
 
     def create(self, ids, items=None):
-        body = HundiCreate(collected_on=date.today(), committee_member_ids=ids, officer_id=1,
+        body = HundiCreate(collected_on=date.today(), committee_member_ids=ids, officer_id=OFFICER_ID,
                            items=items or [{"hundi_item_id": 1, "item_name": "Notes", "item_type": "Cash", "value": 1000},
                                            {"hundi_item_id": 2, "item_name": "Gold chain", "item_type": "Gold", "value": 5000}])
         return r.create_hundi(body, self.req, self.db, self.counter)

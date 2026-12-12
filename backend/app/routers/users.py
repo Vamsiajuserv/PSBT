@@ -116,8 +116,7 @@ def create_user(body: UserCreate, request: Request,
         counter += 1
 
     # Check email uniqueness only if email is provided
-    if body.email and _email_taken(db, body.email):
-        raise HTTPException(409, "Email already exists")
+    _check_email_free(db, body.email)
     # Fall back to the configured Default New-User Role when none is chosen.
     role = body.role
     if not role:
@@ -156,12 +155,21 @@ def create_user(body: UserCreate, request: Request,
     return u
 
 
-def _email_taken(db: Session, email: str, user_id: int | None = None) -> bool:
-    """Same address in any letter case counts as taken (the column is unique)."""
+def _email_holder(db: Session, email: str, user_id: int | None = None) -> User | None:
+    """Another login with this address — in any letter case (the column is unique)."""
     q = db.query(User).filter(func.lower(User.email) == email.strip().lower())
     if user_id:
         q = q.filter(User.id != user_id)
-    return q.first() is not None
+    return q.first()
+
+
+def _check_email_free(db: Session, email: str | None, user_id: int | None = None) -> None:
+    """409 naming the login that already has this address, so the Administrator knows whom to fix."""
+    if not email:
+        return
+    other = _email_holder(db, email, user_id)
+    if other is not None:
+        raise HTTPException(409, f"This email is already used by {other.name} ({other.username}) — enter another email or leave it empty.")
 
 
 def _other_active_admins(db: Session, user_id: int) -> int:
@@ -217,8 +225,10 @@ def update_user(uid: int, body: UserUpdate, request: Request,
             raise HTTPException(409, "You cannot deactivate your own account or remove your own Administrator role.")
         if _other_active_admins(db, u.id) == 0:
             raise HTTPException(409, "At least one active Administrator must remain.")
-    if data.get("email") and _email_taken(db, data["email"], u.id):
-        raise HTTPException(409, "Email already exists")
+    # Checked only when the address really changes (2026-12-11): an edit that only resets the password must
+    # save even if an older login already shares this address in another letter case.
+    if data.get("email") and data["email"].strip().lower() != (u.email or "").strip().lower():
+        _check_email_free(db, data["email"], u.id)
     if "mobile" in data:
         data["mobile"] = clean_mobile(data["mobile"])
         if not data["mobile"]:

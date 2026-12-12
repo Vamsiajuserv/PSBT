@@ -15,11 +15,12 @@ from fastapi import HTTPException
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
-from app.models import Base, CommitteeMember, DailyClosing, HundiCollection, HundiItem, StoreLocation
+from app.models import Base, CommitteeMember, DailyClosing, HundiCollection, HundiItem, StoreLocation, User
 from app.routers import daily_closing as dc
 from app.routers import misc as r
 from app.schemas import DonationVoidIn, HundiCreate, HundiDepositIn, HundiStoreIn
 from app.security import RequireRole
+from tests.officer_fixture import OFFICER_ID, add_officer
 
 TODAY = date(2026, 11, 15)
 
@@ -42,6 +43,7 @@ class HundiRules(unittest.TestCase):
         with engine.begin() as conn:
             conn.execute(text("CREATE TABLE counters (name VARCHAR(40) PRIMARY KEY, value BIGINT NOT NULL)"))
         self.db = sessionmaker(bind=engine)()
+        add_officer(self.db)
         self.db.add_all([CommitteeMember(id=i, code=f"CM-{i}", name=f"Member {i}", active=True) for i in (1, 2)] + [
             CommitteeMember(id=3, code="CM-3", name="Retired", active=False),
             HundiItem(id=1, code="HITM-1", name="Notes", item_type="Cash", unit="Amount", active=True),
@@ -61,7 +63,7 @@ class HundiRules(unittest.TestCase):
         self.db.close()
 
     def create(self, user=COUNTER, items=None, **kw):
-        kw.setdefault("officer_id", 1)                       # required since 2026-12-10
+        kw.setdefault("officer_id", OFFICER_ID)                       # required since 2026-12-10
         body = HundiCreate(collected_on=kw.pop("collected_on", TODAY), committee_member_ids=[1, 2],
                            items=items if items is not None else [NOTES], **kw)
         return r.create_hundi(body, self.req, self.db, user)
@@ -85,18 +87,29 @@ class HundiRules(unittest.TestCase):
             self.refused(403, lambda: guard(u))
         self.assertIs(r.create_hundi.__defaults__[-1].dependency, r.h_record)
 
-    # ── the officer present: required, from the Committee Member Master (2026-12-10) ──
-    def test_officer_is_required_and_an_active_committee_member(self):
+    # ── the officer present: required, an active officer from the Officers list (2026-12-11; was a
+    #    committee member). Officers are not logins. ──
+    def test_officer_is_required_and_an_active_officer_from_the_list(self):
+        add_officer(self.db, 9002, name="Retired Officer", active=False)
+        self.db.add(User(id=9003, employee_id="E-9003", username="cs", name="Counter Person", role="Counter Staff",
+                         modules="Hundi", password_hash="x", is_active=True)); self.db.commit()
         self.assertIn("officer present", self.refused(422, lambda: self.create(officer_id=None)))
-        self.assertIn("committee members list", self.refused(422, lambda: self.create(officer_id=None, officer="Somebody Typed")))
-        self.assertIn("committee members list", self.refused(422, lambda: self.create(officer_id=99)))
-        self.assertIn("not active", self.refused(422, lambda: self.create(officer_id=3)))
-        self.assertIn("not active", self.refused(422, lambda: self.create(officer_id=None, officer="retired")))
-        self.assertEqual(self.create(officer_id=2).officer, "Member 2")                 # stored by name, as before
-        self.assertEqual(self.create(officer_id=None, officer=" member 1 ").officer, "Member 1")   # older screens: the name
-        self.assertEqual(self.create(officer_id=1, officer="Ignored").officer, "Member 1")       # the id wins
+        self.assertIn("Officers list", self.refused(422, lambda: self.create(officer_id=None, officer="Somebody Typed")))
+        self.assertIn("Officers list", self.refused(422, lambda: self.create(officer_id=99)))
+        self.assertIn("Officers list", self.refused(422, lambda: self.create(officer_id=9003)))   # a login id, not an officer
+        self.assertIn("officer present", self.refused(422, lambda: self.create(officer_id=None, officer=None)))
+        self.assertIn("switched off", self.refused(422, lambda: self.create(officer_id=9002)))
+        self.assertIn("switched off", self.refused(422, lambda: self.create(officer_id=None, officer="retired officer")))
+        self.assertIn("Officers list", self.refused(422, lambda: self.create(officer_id=None, officer="Member 1")))  # a member, not an officer
+        self.assertEqual(self.create(officer_id=OFFICER_ID).officer, "Officer Rao")         # stored by name, as before
+        self.assertEqual(self.create(officer_id=None, officer=" officer rao ").officer, "Officer Rao")   # older screens
+        self.assertEqual(self.create(officer_id=OFFICER_ID, officer="Ignored").officer, "Officer Rao")  # the id wins
 
-    # ── lines from the master (Q2, Q3) ──
+    def test_officer_picker_lists_active_officers_only(self):
+        add_officer(self.db, 9002, name="Retired Officer", active=False)
+        names = [x["name"] for x in r.hundi_officers(db=self.db, user=COUNTER)["items"]]
+        self.assertEqual(names, ["Officer Rao"])
+
     def test_the_master_decides_cash_or_valuables(self):
         h = self.create(items=[NOTES, {**GOLD, "item_type": "Cash"}])          # "Cash" sent for a jewellery item
         types = {i.item_name: i.item_type for i in h.items}

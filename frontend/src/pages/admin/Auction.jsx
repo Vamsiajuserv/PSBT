@@ -24,6 +24,7 @@ import { sanitizeName } from '../../lib/validation.js'
 import { useFilterParams } from '../../hooks/useUrlState.js'
 import { useFocusRow } from '../../hooks/useFocusRow.js'
 import { MOBILE_OK } from '../../components/admin/BuyerField.jsx'
+import OfficerSelect from '../../components/admin/OfficerSelect.jsx'
 
 const STATUS_TONE = { Scheduled: 'blue', 'In Progress': 'amber', Completed: 'green', Unsold: 'orange', Void: 'gray' }
 // "Completed" is stored for a sold auction (reports and daily closing count it); shown as "Sold".
@@ -243,6 +244,7 @@ export default function Auction() {
     if (!(d.item || '').trim()) err = tr('Enter the auction item.')
     else if (!lotBase && !(Number(d.base_amount) > 0)) err = tr('Amount must be greater than zero.')
     else if (d.mode === 'reauction' && !d.committee_member_id) err = tr('Choose the committee member who will be present at the auction.')
+    else if (d.mode === 'reauction' && !d.officer_id) err = tr('Choose the officer who will conduct the auction.')
     else if (!d.auction_date) err = tr('Select the auction date.')
     // Today or later (2026-12-10) — an edit may keep an existing past date, but a new date is today or later
     else if ((d.mode !== 'edit' || d.auction_date !== d.orig?.auction_date) && d.auction_date < todayISO()) err = tr('Auction date cannot be in the past. Please select today or a future date.')
@@ -268,7 +270,7 @@ export default function Auction() {
         const r = await AuctionAPI.reauction(d.orig.id, {
           auction_date: d.auction_date, start_time: to12h(d.start_time),
           base_amount: d.orig.from_stock ? null : (Number(d.base_amount) || null), notes: d.notes || null,
-          committee_member_id: Number(d.committee_member_id),
+          committee_member_id: Number(d.committee_member_id), officer_id: Number(d.officer_id),
         })
         toast(`${tr('Re-auction scheduled')}: ${r.code}`)
       } else if (d.mode === 'edit') {
@@ -316,7 +318,7 @@ export default function Auction() {
   // Counter Staff / Administrator: schedule a new auction for an Unsold item whose result is approved.
   // A lot keeps each piece's earlier base price; a single item may get a new base.
   const openReauction = (a) => { setFormErr(''); setDrawer({
-    ...emptyForm(), mode: 'reauction', orig: a, item: a.item, committee_member_id: '',
+    ...emptyForm(), mode: 'reauction', orig: a, item: a.item, committee_member_id: '', officer_id: a.officer_id ? String(a.officer_id) : '',
     base_amount: String(Number(a.base_amount)),
     description: a.description || '', notes: `${tr('Re-auction of')} ${a.code}`,
     auction_date: todayISO(), start_time: to24h(a.start_time),   // pre-filled; staff adjust as needed
@@ -484,7 +486,8 @@ export default function Auction() {
   const ALL_EXPORT_COLS = [{ key: 'code', label: tr('Auction ID') }, { key: 'item', label: tr('Item') }, { key: 'auction_date', label: tr('Date') },
     { key: 'base_amount', label: tr('Base (₹)'), type: 'money' }, { key: 'current_amount', label: tr('Highest Bid (₹)'), type: 'money' },
     { key: 'winner', label: tr('Winner') }, { key: 'status', label: tr('Status') },
-    { key: 'committee_member_name', label: tr('Committee member present') }, { key: 'result_approval', label: tr('Result Approval') },
+    { key: 'committee_member_name', label: tr('Committee member present') }, { key: 'officer', label: tr('Officer') },
+    { key: 'result_approval', label: tr('Result Approval') },
     { key: 'verified_by', label: tr('Approved By') },
     { key: 'payment_status', label: tr('Payment') }, { key: 'payment_mode_label', label: tr('Payment Mode') },
     { key: 'payment_ref', label: tr('Transaction Ref') }, { key: 'receipt_no', label: tr('Receipt No') }]
@@ -659,6 +662,7 @@ export default function Auction() {
                     {!awaiting(a) && a.committee_member_name && (
                       <div className="text-[0.6875rem] text-gray-500 mt-1 whitespace-nowrap">{tr('Member present')}: {memberName(a)}</div>
                     )}
+                    {a.officer && <div className="text-[0.6875rem] text-gray-500 mt-0.5 whitespace-nowrap">{tr('Officer')}: {staffName(a.officer)}</div>}
                     {canSeeAmounts && (
                       <div className="text-[0.6875rem] text-gray-600 mt-1 whitespace-nowrap">{tr('Base')} {inr(a.base_amount)}</div>
                     )}
@@ -763,6 +767,9 @@ export default function Auction() {
                     <div className={`text-[0.6875rem] mt-1 ${m && !m.has_login ? 'text-amber-700' : 'text-gray-500'}`}>
                       {m && !m.has_login ? tr('This member has no login — the Administrator approves the result.') : tr('This member approves the result (Sold / Unsold).')}</div>) })()}
                 </div>
+              )}
+              {drawer.mode === 'reauction' && (
+                <OfficerSelect from="auction" value={drawer.officer_id} onChange={(v) => setM({ officer_id: v })} />
               )}
               {drawer.mode === 'create' && (<>
               <div><label className="label"><T>Devotee (Optional)</T></label>
@@ -879,6 +886,7 @@ export default function Auction() {
                   <VField label={tr('Committee member present')} value={view.committee_member_name
                     ? <>{memberName(view)}{!view.member_has_login && <div className="text-[0.6875rem] text-amber-700">{tr('No login — the Administrator approves the result.')}</div>}</>
                     : tr('Not chosen — the Administrator approves the result.')} wide />
+                  <VField label={tr('Officer')} value={view.officer ? staffName(view.officer) : '—'} wide />
                   {canSeeAmounts && <VField label={tr('Base Price')} value={inr(view.base_amount)} />}
                   {RESULT_STATES.includes(view.status) && <VField label={tr('Status')} value={<Pill tone={VERIFY_TONE[view.verification_status] || 'gray'}>{tr(resultLabel(view.verification_status))}</Pill>} />}
                   {awaiting(view) && <VField label={tr('Waiting for')} value={waitingText(view)} wide />}

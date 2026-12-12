@@ -24,6 +24,7 @@ from app.routers import stock_report as rep
 from pydantic import ValidationError
 from app.schemas import (AuctionEditIn, AuctionPaymentIn, AuctionReauctionIn, AuctionRejectIn, AuctionResultIn,
                          AuctionStockCreate, LotResultIn)
+from tests.officer_fixture import OFFICER_ID, add_officer
 
 TODAY = ist_today()
 
@@ -32,10 +33,10 @@ def login(username, role, member=None):
     return SimpleNamespace(username=username, name=username.title(), role=role, committee_member_id=member)
 
 
-def stock(ids, base=450, when=TODAY, member=1, category=1, prices=None):
+def stock(ids, base=450, when=TODAY, member=1, category=1, prices=None, officer=OFFICER_ID):
     """The create form: every picked piece with its own base price (one price for all unless `prices`)."""
     prices = prices or {}
-    return AuctionStockCreate(category_id=category, items=[{"piece_id": i, "base_price": prices.get(i, base)} for i in ids],
+    return AuctionStockCreate(officer_id=officer, category_id=category, items=[{"piece_id": i, "base_price": prices.get(i, base)} for i in ids],
                               committee_member_id=member, auction_date=when, start_time="11:59 PM")
 
 
@@ -46,6 +47,7 @@ class Lots(unittest.TestCase):
         with engine.begin() as conn:
             conn.execute(text("CREATE TABLE counters (name VARCHAR(40) PRIMARY KEY, value BIGINT NOT NULL)"))
         self.db = sessionmaker(bind=engine)()
+        add_officer(self.db)
         self.req = SimpleNamespace(headers={}, client=SimpleNamespace(host="127.0.0.1"))
         self.counter, self.committee, self.admin = (login("counter1", "Counter Staff"), login("committee1", "Committee", 1),
                                                     login("admin", "Administrator"))
@@ -216,9 +218,29 @@ class Lots(unittest.TestCase):
         au = lots.collect_sale_payment(au.id, au.sales[0].id, AuctionPaymentIn(mode="Cash"), self.req, self.db, self.counter)
         self.assertTrue(au.sales[0].receipt_no.startswith("AUCR-"))
 
+    def test_create_and_reauction_need_an_active_officer(self):
+        """The officer who receives the items and conducts the auction (2026-12-11): required, an active
+        officer from the Officers list; recorded by id and name. Nothing is taken from the store when refused."""
+        add_officer(self.db, 9002, name="Retired Officer", active=False)
+        for officer, words in ((None, "officer who will conduct"), (99, "Officers list"), (9002, "switched off")):
+            self.assertIn(words, self.status(422, lambda: lots.create_stock_auction(stock([1], officer=officer), self.req,
+                                                                                     self.db, self.counter)))
+        self.assertEqual(self.item(1).status, "In Store")
+        au = self.create(ids=[1, 2])
+        self.assertEqual((au.officer_id, au.officer), (OFFICER_ID, "Officer Rao"))
+        self.assertIn("officer: Officer Rao", au.history)
+        au = self.result(au, [])                                                          # unsold, approved
+        no_officer = AuctionReauctionIn(auction_date=TODAY, start_time="11:59 PM", committee_member_id=1)
+        self.assertIn("officer who will conduct", self.status(422, lambda: r.reauction(au.id, no_officer, self.req,
+                                                                                       self.db, self.counter)))
+        new = r.reauction(au.id, AuctionReauctionIn(officer_id=OFFICER_ID, auction_date=TODAY, start_time="11:59 PM",
+                                                    committee_member_id=1), self.req, self.db, self.counter)
+        self.assertEqual((new.officer_id, new.officer), (OFFICER_ID, "Officer Rao"))
+        self.assertEqual([x["name"] for x in r.auction_officers(db=self.db, user=self.counter)["items"]], ["Officer Rao"])
+
     def test_unapproved_unsold_lot_cannot_be_re_auctioned(self):
         au = self.result(self.create(ids=[1, 2]), [], approve=False)
-        again = AuctionReauctionIn(auction_date=TODAY, start_time="11:59 PM", committee_member_id=1)
+        again = AuctionReauctionIn(officer_id=OFFICER_ID, auction_date=TODAY, start_time="11:59 PM", committee_member_id=1)
         self.assertIn("waiting for approval", self.status(409, lambda: r.reauction(au.id, again, self.req, self.db, self.counter)))
         self.assertEqual([self.item(n).status for n in (1, 2)], ["In Auction"] * 2)
         self.approve(au)
@@ -249,9 +271,9 @@ class Lots(unittest.TestCase):
                          [(f"PAN-0000{n}", 1, 450.0, au.code) for n in (1, 2, 3)])
         self.assertEqual(st.unsold_count(self.db, self.counter)["total"], 3)
         self.assertEqual(st.unsold_items(2, self.db, self.counter)["items"], [])      # other item type
-        self.assertIn("past", self.status(422, lambda: r.reauction(au.id, AuctionReauctionIn(
+        self.assertIn("past", self.status(422, lambda: r.reauction(au.id, AuctionReauctionIn(officer_id=OFFICER_ID, 
             auction_date=TODAY - timedelta(days=1), start_time="11:59 PM", committee_member_id=1), self.req, self.db, self.counter)))
-        new = r.reauction(au.id, AuctionReauctionIn(auction_date=TODAY, start_time="11:59 PM", base_amount=300,
+        new = r.reauction(au.id, AuctionReauctionIn(officer_id=OFFICER_ID, auction_date=TODAY, start_time="11:59 PM", base_amount=300,
                                                     committee_member_id=1), self.req, self.db, self.counter)
         self.assertEqual((new.from_stock, new.reauction_of, len(new.pieces), float(new.pieces[0].base_price)),
                          (True, au.code, 3, 300))
@@ -275,7 +297,7 @@ class Lots(unittest.TestCase):
         au = self.create(ids=[1, 2, 3])
         self.result(au, [])
         st.write_off(2, st.WriteOffIn(reason="Torn by rats", committee_member_id=1), self.req, self.db, self.admin)
-        new = r.reauction(au.id, AuctionReauctionIn(auction_date=TODAY, start_time="11:59 PM", committee_member_id=1),
+        new = r.reauction(au.id, AuctionReauctionIn(officer_id=OFFICER_ID, auction_date=TODAY, start_time="11:59 PM", committee_member_id=1),
                           self.req, self.db, self.counter)
         self.assertEqual([float(p.base_price) for p in new.pieces], [450, 450])          # each keeps its earlier base
         self.assertEqual(sorted(p.tag_id for p in new.pieces), ["PAN-00001", "PAN-00003"])

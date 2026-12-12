@@ -320,7 +320,7 @@ export default function Consumables() {
             </div>)}
         </div>}
         actions={<>
-          {canReport && <Link to="/admin/stores/report/consumables" className="btn-outline !py-2"><FileBarChart size={15} />{' '}{tr('Full report')}</Link>}
+          {canReport && <Link to="/admin/stores/report?category=consumables&report=Consumable+Summary" className="btn-outline !py-2"><FileBarChart size={15} />{' '}{tr('Full report')}</Link>}
           {canWrite && <button type="button" onClick={() => openUse(null, true)} className="btn-maroon"><MinusCircle size={15} className="mr-1" />{tr('Record use')}</button>}
         </>} />
 
@@ -419,7 +419,9 @@ export default function Consumables() {
                 <input className="input" maxLength={120} value={useFor.issued_to} onChange={(e) => setUseFor({ ...useFor, issued_to: e.target.value })} placeholder={tr('e.g. Poojari Venkatesh')} /></div>
               <div className="col-span-2"><label className="label"><T>Notes</T></label>
                 <input className="input" maxLength={500} value={useFor.notes} onChange={(e) => setUseFor({ ...useFor, notes: e.target.value })} /></div>
-              {useFor.item.next_expiry && <div className="col-span-2 text-[0.8125rem] text-gray-500">{tr('Taken from the lot that expires first')}: {useFor.item.next_expiry.ref} ({fmtDate(useFor.item.next_expiry.expiry_date)})</div>}
+              {useFor.item.next_expiry && useFor.item.next_expiry.status !== 'Expired' && <div className="col-span-2 text-[0.8125rem] text-gray-500">{tr('Taken from the lot that expires first')}: {useFor.item.next_expiry.ref} ({fmtDate(useFor.item.next_expiry.expiry_date)})</div>}
+              {/* expired stock is never used — only written off (2026-12-11) */}
+              {useFor.item.expired_left > 0 && <div className="col-span-2 text-[0.8125rem] text-amber-700">{q3(useFor.item.expired_left)} {tr(useFor.item.unit || '')} {tr('is past its expiry date and is not used — write it off from the item history.')}</div>}
             </div>)}
             {/* Reset · Record use (form rules, 2026-12-09): six fields, so Reset; no Cancel — the X closes it */}
             <div className="px-5 py-4 border-t border-gray-100">

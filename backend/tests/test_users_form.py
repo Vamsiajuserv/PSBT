@@ -84,5 +84,27 @@ class UsersForm(unittest.TestCase):
         self.assertIs(require_admin(ADMIN), ADMIN)
 
 
+    def test_a_password_reset_saves_though_an_older_login_shares_the_email_in_capitals(self):
+        """Live data (2026-12-11): two logins hold one address in different letter case. Editing either one —
+        e.g. only a new password, the form sending its email back unchanged — must save."""
+        a = self.add(name="Gs Reddy", mobile="9000000102", email="meetgsreddy@gmail.com")
+        b = self.add(name="Ch Srinivas", mobile="9000000103")
+        b.email = "MEETGSREDDY@gmail.com"; self.db.commit()                  # as it is on the live database
+        for u, mail in ((a, "meetgsreddy@gmail.com"), (b, "MEETGSREDDY@gmail.com")):
+            r.update_user(u.id, UserUpdate(email=mail, password="newpass12", name=u.name), REQ, db=self.db, admin=ADMIN)
+            self.db.refresh(u)
+            self.assertEqual((u.email, u.must_change_password), (mail, True))
+
+    def test_a_new_or_changed_email_held_by_another_login_is_refused_naming_them(self):
+        a = self.add(name="Gs Reddy", mobile="9000000102", email="meetgsreddy@gmail.com")
+        msg = self.refused(lambda: self.add(name="Other Person", mobile="9000000104", email="MeetGsReddy@gmail.com"), 409)
+        self.assertIn("already used by Gs Reddy", msg)
+        b = self.add(name="Ch Srinivas", mobile="9000000103", email="srinivas@gmail.com")
+        self.assertIn(a.username, self.refused(lambda: r.update_user(
+            b.id, UserUpdate(email="MEETGSREDDY@gmail.com"), REQ, db=self.db, admin=ADMIN), 409))
+        r.update_user(b.id, UserUpdate(email="ch.srinivas@gmail.com"), REQ, db=self.db, admin=ADMIN)
+        self.assertEqual(b.email, "ch.srinivas@gmail.com")
+
+
 if __name__ == "__main__":
     unittest.main()

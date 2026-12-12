@@ -16,6 +16,7 @@ from app import staff_alerts as sa
 from app.models import Base, CommitteeMember, HundiItem, User
 from app.routers import misc as r
 from app.schemas import HundiCreate, HundiRejectIn, HundiResubmitIn
+from tests.officer_fixture import OFFICER_ID, add_officer
 
 CASH = [{"hundi_item_id": 1, "item_name": "Notes", "item_type": "Cash", "value": 1000},
         {"hundi_item_id": 2, "item_name": "Coins", "item_type": "Coins", "value": 200}]
@@ -28,6 +29,7 @@ class HundiAlerts(unittest.TestCase):
         with engine.begin() as conn:   # created by migrate.py, not the models
             conn.execute(text("CREATE TABLE counters (name VARCHAR(40) PRIMARY KEY, value BIGINT NOT NULL)"))
         self.db = sessionmaker(bind=engine)()
+        add_officer(self.db)
         self.db.add_all([CommitteeMember(id=i, code=f"CM-{i:04d}", name=f"Member {i}", active=True) for i in (1, 2, 3)])
         self.db.add_all([HundiItem(id=1, code="HITM-0001", name="Notes", item_type="Cash", unit="Amount", active=True),
                          HundiItem(id=2, code="HITM-0002", name="Coins", item_type="Coins", unit="Amount", active=True)])
@@ -50,7 +52,7 @@ class HundiAlerts(unittest.TestCase):
 
     # ── helpers ──
     def count(self, ids=(1, 2)):
-        body = HundiCreate(collected_on=date.today(), committee_member_ids=list(ids), items=CASH, officer_id=1)
+        body = HundiCreate(collected_on=date.today(), committee_member_ids=list(ids), items=CASH, officer_id=OFFICER_ID)
         return r.create_hundi(body, self.req, self.db, self.u["counter1"])
 
     def alerts(self, uname):

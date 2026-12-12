@@ -78,6 +78,13 @@ CATALOG = [
         "Monthly Trends",
         "Payment Mode Analysis",
     ]},
+    # Stock reports (2026-12-12, app/stock_reports.py) — the same ones as Stores → Stock Reports
+    {"key": "stores", "label": "Stores Reports", "reports": [
+        "Stock Summary", "Where the Pieces Are", "Pieces Received Register", "Pieces Sold Register",
+        "Write-off Register", "Items Lent Out Register", "Stock Value by Location",
+        "Consumable Summary", "Consumable Use Register", "Consumables Received Register",
+        "Expiry & Write-off Register", "Low Stock Report",
+    ]},
 ]
 
 M = lambda k, label: {"key": k, "label": label, "type": "money"}
@@ -1102,7 +1109,8 @@ def generate_report(report: str, request: Request, start: date | None = None, en
                             f"Date range too large ({days} days). Maximum is {MAX_DATE_RANGE_DAYS} days. "
                             "Please narrow your date range or use Monthly Trends for longer periods.")
 
-    out = generate(report, start, end, db)
+    from ..stock_reports import ALL_REPORTS, generate as stock_generate
+    out = stock_generate(db, report, start, end) if report in ALL_REPORTS else generate(report, start, end, db)
     out["range"] = {"start": str(start), "end": str(end)}
     out["limits"] = {"max_rows": MAX_REPORT_ROWS, "max_days": MAX_DATE_RANGE_DAYS}
     return out

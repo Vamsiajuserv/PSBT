@@ -93,14 +93,54 @@ class Expiry(Store):
         self.ghee(5, 1, expiry_in=5, ref="NEW")
         n = c.expiry_counts(self.db)
         self.assertEqual((n["total"], n["expired"], n["first"]["name"]), (2, 1, "Ghee"))
-        u = self.use(3)
-        self.assertEqual(self.left()["OLD"], 7.0)
+        u = self.use(3)                                   # from NEW: an expired batch is never used (2026-12-11)
+        self.assertEqual((self.left()["OLD"], self.left()["NEW"]), (10.0, 2.0))
         c.cancel_use(u["id"], r.ReasonIn(reason="Entered twice"), self.req, self.db, self.officer)
-        self.assertEqual(self.left()["OLD"], 10.0)
+        self.assertEqual((self.left()["OLD"], self.left()["NEW"]), (10.0, 5.0))
         rows = c.list_batches("expiring", 30, self.db, self.officer)["items"]
         self.assertEqual([(x["ref"], x["status"]) for x in rows], [("OLD", "Expired"), ("NEW", "Soon")])
         bal = next(i for i in c.balances(self.db, self.officer)["items"] if i["name"] == "Ghee")
         self.assertEqual((bal["next_expiry"]["ref"], bal["expired_left"]), ("OLD", 10.0))
+
+    def test_a_use_skips_expired_batches_and_refuses_expired_stock(self):
+        """Client, 2026-12-11: a use takes only stock still within its best-before date; expired stock
+        leaves only through "Write off expired"."""
+        self.ghee(10, 20, expiry_in=-2, ref="OLD")
+        self.ghee(5, 1, expiry_in=50, ref="NEW")
+        self.ghee(2, 1, ref="UNDATED")
+        out = self.use(4)
+        self.assertEqual(self.left(), {"OLD": 10.0, "NEW": 1.0, "UNDATED": 2.0})
+        self.assertIn("NEW 4", out["slip"]["batch_note"])
+        self.assertNotIn("OLD", out["slip"]["batch_note"])
+        self.assertTrue(self.db.query(ConsumableUse).one().fresh_only)
+        # 3 Kg is still usable (NEW 1 + UNDATED 2) though 13 Kg is in stock
+        self.assertIn("Only 3 Kg of Ghee is within its best-before date", self.status(422, lambda: self.use(4)))
+        self.use(3)
+        self.assertIn("Only expired Ghee is left — write it off first", self.status(422, lambda: self.use(1)))
+        # a use back-dated to before OLD expired may still take it
+        self.use(2, days_ago=5)
+        self.assertEqual(self.left()["OLD"], 8.0)
+        # write-off takes the expired batch; nothing usable is touched
+        c.write_off_expired(1, c.WriteOffIn(quantity=Decimal("8"), reason="Smells bad, expired"), self.req, self.db, self.officer)
+        self.assertEqual(self.left(), {"OLD": 0.0, "NEW": 0.0, "UNDATED": 0.0})
+
+    def test_older_uses_replay_as_before(self):
+        """Entries made before the rule (fresh_only False) keep taking the earliest expiry, so past
+        balances do not shift."""
+        self.ghee(10, 20, expiry_in=-2, ref="OLD")
+        self.ghee(5, 1, expiry_in=50, ref="NEW")
+        self.db.add(ConsumableUse(code="USE-9001", category_id=1, quantity=Decimal("3"), purpose="Deepam",
+                                  used_on=TODAY, status="Active", fresh_only=False))
+        self.db.commit()
+        self.assertEqual(self.left(), {"OLD": 7.0, "NEW": 5.0})
+
+    def test_a_move_takes_unexpired_stock_first(self):
+        self.ghee(10, 20, expiry_in=-2, ref="OLD")
+        self.ghee(5, 1, expiry_in=50, ref="NEW")
+        self.db.add(StoreLocation(id=2, code="LOC-0002", name="Kitchen", active=True)); self.db.commit()
+        c.move_stock(c.MoveIn(category_id=1, quantity=Decimal("4"), to_location_id=2), self.req, self.db, self.officer)
+        moved = [b for b in c.batches(self.db, self.db.get(DonationCategory, 1)) if b["location_id"] == 2]
+        self.assertEqual([(b["ref"], float(b["left"])) for b in moved], [("NEW", 4.0)])
 
     def test_write_off_expired(self):
         self.ghee(10, 20, expiry_in=-2, ref="OLD")

@@ -14,6 +14,8 @@ import { T, tr, personName, loginId, initialsOf, useLang } from '../../i18n/Lang
 import { sanitizeName, sanitizePhone, validateName, validatePhone, validateEmail, validatePassword, getPasswordStrength } from '../../lib/validation.js'
 import { useFilterParams } from '../../hooks/useUrlState.js'
 import ResetButton from '../../components/common/ResetButton.jsx'
+import TabBar from '../../components/common/TabBar.jsx'
+import Officers from './Officers.jsx'
 
 const AVATAR_TONES = ['bg-maroon-700', 'bg-blue-600', 'bg-emerald-600', 'bg-violet-600', 'bg-amber-600', 'bg-rose-600']
 const initials = (n) => initialsOf(n)
@@ -42,9 +44,9 @@ export default function Users() {
 
   // filters - persisted in URL for state preservation across navigation
   const {
-    q, setQ, role, setRole, status, setStatus, page, setPage,
+    q, setQ, role, setRole, status, setStatus, page, setPage, tab, setTab,
   } = useFilterParams({
-    q: '', role: '', status: '', page: 1,
+    q: '', role: '', status: '', page: 1, tab: '',
   })
   const [perPage, setPerPage] = useState(10)
   // Poojari Master records — a Poojari login is linked to one so "My Poojas" can show its bookings.
@@ -212,6 +214,12 @@ export default function Users() {
     <div>
       <PageTitle title={tr("User Management")} subtitle={tr("Manage system users, roles and access.")} />
 
+      {/* Officers (2026-12-11): named on hundi counts and auctions — not logins */}
+      {isAdmin && <TabBar label={tr('User Management')} value={tab || 'users'} onChange={(v) => setTab(v === 'users' ? '' : v)}
+        items={[{ value: 'users', label: tr('Users') }, { value: 'officers', label: tr('Officers') }]} />}
+
+      {tab === 'officers' && isAdmin ? <Officers /> : <>
+
       {/* user counts are the status filter (2026-11-15) */}
       <KpiGrid variant="chips" label={tr('Users by status')}>
         <StatTile icon={UsersIcon} color="#2563eb" title={tr("All")} value={stats ? num(stats.total) : '—'} sub={tr("All registered users")} active={!status} onClick={() => setStatus('')} />
@@ -320,6 +328,7 @@ export default function Users() {
           </div>
         </div>
       </div>
+      </>}
 
       {drawer && (
         <div className="fixed inset-0 z-50 flex justify-end">

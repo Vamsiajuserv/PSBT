@@ -450,6 +450,11 @@ class Auction(Base):
     # their approval (verification_status Pending → Verified / Rejected) — or the Administrator's. Old rows: NULL.
     committee_member_id = Column(Integer, ForeignKey("committee_members.id"), nullable=True)
     committee_member = relationship("CommitteeMember", lazy="joined")
+    # The officer who receives the items and conducts the auction — from the Officers list (not a login),
+    # recorded by id and name (2026-12-11). Only recorded: the result is approved by the committee member
+    # present. Old rows: NULL.
+    officer_id = Column(Integer, ForeignKey("officers.id"), nullable=True)
+    officer = Column(String(120), nullable=True)
     # Payment collection fields
     payment_status = Column(String(20), default="Pending", nullable=False)  # Pending | Paid
     payment_mode = Column(String(30), nullable=True)           # Cash | UPI/QR Code
@@ -672,6 +677,23 @@ class CommitteeMember(Base):
     email = Column(String(160), nullable=True)
     active = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime, server_default=func.now())
+
+
+class Officer(Base):
+    """A temple officer (2026-12-11): present at hundi counts, receives the items and conducts the
+    auctions. Not a login — only a name the Administrator keeps (User Management → Officers) so each
+    hundi count and auction records who the officer was. Switched off, never deleted once used."""
+    __tablename__ = "officers"
+
+    id = Column(Integer, primary_key=True)
+    name = Column(String(120), nullable=False)
+    name_te = Column(String(160), nullable=True)             # Telugu spelling, staff-entered
+    mobile = Column(String(20), nullable=True)
+    active = Column(Boolean, default=True, nullable=False)
+    created_by = Column(String(60), nullable=True)
+    updated_by = Column(String(60), nullable=True)
+    created_at = Column(DateTime, server_default=func.now())
+    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
 
 class Festival(Base):
@@ -1036,6 +1058,9 @@ class ConsumableUse(Base):
     location_id = Column(Integer, ForeignKey("store_locations.id"), nullable=True)   # taken from (NULL = any)
     # A count shortage: the committee member who approves it (2026-12-10); older: NULL
     committee_member_id = Column(Integer, ForeignKey("committee_members.id"), nullable=True)
+    # Made after 2026-12-11: takes only stock still within its best-before date (expired batches last).
+    # Older entries: False — they replay exactly as before, so past balances never shift.
+    fresh_only = Column(Boolean, default=False, server_default="0", nullable=False)
     created_by = Column(String(60), nullable=True)
     created_at = Column(DateTime, server_default=func.now())
 
@@ -1053,6 +1078,7 @@ class ConsumableMove(Base):
     to_location_id = Column(Integer, ForeignKey("store_locations.id"), nullable=False)
     moved_on = Column(Date, nullable=False)
     note = Column(Text, nullable=True)
+    fresh_only = Column(Boolean, default=False, server_default="0", nullable=False)   # as on ConsumableUse
     created_by = Column(String(60), nullable=True)
     created_at = Column(DateTime, server_default=func.now())
 

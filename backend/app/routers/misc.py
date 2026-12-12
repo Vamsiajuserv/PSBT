@@ -344,21 +344,17 @@ def list_hundi(q: str = "", verification: str = "", deposit: str = "",
 
 
 def _hundi_officer(db: Session, officer_id: int | None, name: str | None) -> str:
-    """The officer present at the count: required, an active member of the Committee Member Master
-    (client rule 2026-12-10). Only recorded (by name, as before) — the officer approves nothing."""
-    m = None
-    if officer_id:
-        m = db.get(CommitteeMember, officer_id)
-    elif (name or "").strip():
-        m = db.query(CommitteeMember).filter(func.lower(CommitteeMember.name) == name.strip().lower()) \
-            .order_by(CommitteeMember.active.desc()).first()
-    else:
-        raise HTTPException(422, "Choose the officer present at the count.")
-    if not m:
-        raise HTTPException(422, "Choose the officer from the committee members list.")
-    if not m.active:
-        raise HTTPException(422, "This committee member is not active — choose another member.")
-    return m.name
+    """The officer present at the count: required, an active officer from the Officers list (2026-12-11;
+    before that a committee member). Only recorded, by name as before — the officer approves nothing."""
+    from ..officers import pick_officer
+    return pick_officer(db, officer_id, name, missing="Choose the officer present at the count.").name
+
+
+@hundi_router.get("/officers")
+def hundi_officers(db: Session = Depends(get_db), user=Depends(h_read)):
+    """Active officers (the Officers list) for the count's "Officer" picker (2026-12-11)."""
+    from ..officers import active_officers
+    return {"items": active_officers(db)}
 
 
 @hundi_router.post("", response_model=HundiOut, status_code=201)
@@ -931,6 +927,13 @@ def _note_logins(db: Session, rows) -> None:
         r.__dict__["_member_login"] = r.committee_member_id in linked
 
 
+@auction_router.get("/officers")
+def auction_officers(db: Session = Depends(get_db), user=Depends(a_read)):
+    """Active officers (the Officers list) for the auction's "Officer" picker (2026-12-11)."""
+    from ..officers import active_officers
+    return {"items": active_officers(db)}
+
+
 @auction_router.get("/members")
 def auction_members(db: Session = Depends(get_db), user=Depends(a_read)):
     """Active committee members for the "member present" picker, and whether each has a login
@@ -990,6 +993,13 @@ def present_member(db: Session, member_id: int | None) -> CommitteeMember:
     """The committee member who will be present at the auction: required, and in use (2026-12-10)."""
     from ..committee import pick_member
     return pick_member(db, member_id, "Choose the committee member who will be present at the auction.")
+
+
+def auction_officer(db: Session, officer_id: int | None):
+    """The officer who receives the items and conducts the auction: required, an active officer from the
+    Officers list (2026-12-11). Only recorded — the result is still approved by the committee member present."""
+    from ..officers import pick_officer
+    return pick_officer(db, officer_id, missing="Choose the officer who will conduct the auction.")
 
 
 def _member_name(au: Auction) -> str:
@@ -1306,6 +1316,7 @@ def reauction(aid: int, body: AuctionReauctionIn, request: Request,
     if orig.reauctioned_to:
         raise HTTPException(409, f"This item is already re-auctioned as {orig.reauctioned_to}.")
     member = present_member(db, body.committee_member_id)
+    officer = auction_officer(db, body.officer_id)
     if orig.from_stock:
         from .auction_lots import create_lot
         from ..models import StockItem
@@ -1333,7 +1344,7 @@ def reauction(aid: int, body: AuctionReauctionIn, request: Request,
                      for pid in piece_ids}
         new = create_lot(db, user, orig.stock_category_id, piece_ids, None, body.auction_date, body.start_time,
                          orig.description, body.notes or f"Re-auction of {orig.code}", reauction_of=orig.code,
-                         pieces=again, member=member, per_piece=per_piece)
+                         pieces=again, member=member, per_piece=per_piece, officer=officer)
         orig.reauctioned_to = new.code
         _au_log(orig, user, "Re-auctioned", f"as {new.code} on {body.auction_date} — base {_inr(new.base_amount)}; "
                                             f"member present: {member.name}")
@@ -1349,9 +1360,10 @@ def reauction(aid: int, body: AuctionReauctionIn, request: Request,
                   description=orig.description, base_amount=base, current_amount=base, bids=0,
                   status="Scheduled", auction_date=body.auction_date, start_time=body.start_time,
                   notes=body.notes or f"Re-auction of {orig.code}", reauction_of=orig.code,
-                  created_by=user.username, approval_status="Approved", committee_member_id=member.id)
+                  created_by=user.username, approval_status="Approved", committee_member_id=member.id,
+                  officer_id=officer.id, officer=officer.name)
     _au_log(new, user, "Created", f"Re-auction of {orig.code} (unsold at {_inr(orig.base_amount)}) — base {_inr(base)}; "
-                                  f"member present: {member.name}")
+                                  f"member present: {member.name}; officer: {officer.name}")
     db.add(new); db.flush()
     orig.reauctioned_to = new.code
     _au_log(orig, user, "Re-auctioned", f"as {new.code} on {body.auction_date} — base {_inr(base)}")

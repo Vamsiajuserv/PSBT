@@ -200,7 +200,8 @@ export default function App() {
         <Route path="stores/bought" element={<Navigate to="/admin/stores/manual?source=Temple%20purchase" replace />} />
         <Route path="stores/consumables" element={<Guard k="stores/consumables"><ConsumablesStock /></Guard>} />
         <Route path="stores/report" element={<Guard k="stores/report"><StockReport /></Guard>} />
-        <Route path="stores/report/consumables" element={<Guard k="stores/report/consumables"><StockReport view="consumables" /></Guard>} />
+        {/* one Stock Reports screen (2026-12-12): the old Consumable tab opens its Consumables reports */}
+        <Route path="stores/report/consumables" element={<Navigate to="/admin/stores/report?category=consumables&report=Consumable+Summary" replace />} />
         {/* Stock Check removed (client, 2026-11-27): an old link opens Write-offs & Approvals */}
         <Route path="stores/check" element={<Navigate to="/admin/stores/missing" replace />} />
         <Route path="stores/unsold" element={<Guard k="stores/unsold"><UnsoldItems /></Guard>} />

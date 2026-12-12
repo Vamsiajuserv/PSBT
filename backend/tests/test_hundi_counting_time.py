@@ -15,6 +15,7 @@ from sqlalchemy.orm import sessionmaker
 from app.models import Base, CommitteeMember, HundiItem
 from app.routers import misc as r
 from app.schemas import HundiCreate
+from tests.officer_fixture import OFFICER_ID, add_officer
 
 NOW = datetime(2026, 10, 12, 15, 30)          # IST wall clock
 TODAY = NOW.date()
@@ -25,6 +26,7 @@ class CountingCompletedOn(unittest.TestCase):
         engine = create_engine("sqlite://")
         Base.metadata.create_all(engine)                # incl. the code counters and hundi line tables
         self.db = sessionmaker(bind=engine)()
+        add_officer(self.db)
         self.db.add_all([CommitteeMember(id=1, code="CM-0001", name="A", active=True),
                          CommitteeMember(id=2, code="CM-0002", name="B", active=True),
                          HundiItem(id=1, code="HITM-0001", name="Cash Notes", item_type="Cash", unit="Amount", active=True)])
@@ -48,7 +50,7 @@ class CountingCompletedOn(unittest.TestCase):
 
     def create(self, counted, collected=TODAY - timedelta(days=1)):
         # lines come from the Hundi Item Master (2026-11-15)
-        body = HundiCreate(collected_on=collected, counting_completed_on=counted, denomination="Mixed", committee_member_ids=[1, 2], officer_id=1,
+        body = HundiCreate(collected_on=collected, counting_completed_on=counted, denomination="Mixed", committee_member_ids=[1, 2], officer_id=OFFICER_ID,
                            items=[{"hundi_item_id": 1, "item_name": "Cash Notes", "value": 5000}])
         return r.create_hundi(body, self.req, self.db, self.user)
 

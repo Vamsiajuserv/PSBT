@@ -10,6 +10,7 @@ from app.models import StockItem, StockMovement
 from app.routers import stores as r
 from tests import test_stores as ts
 from tests.committee_fixture import approver
+from tests.officer_fixture import OFFICER_ID, add_officer
 
 
 class StoreBundles(unittest.TestCase):
@@ -222,7 +223,8 @@ class BundleAuctionOpenSale(unittest.TestCase):
         """A lot of n pieces of the bundle at `base` a piece (the line's base price is for all n)."""
         if not self.db.get(CommitteeMember, 1):
             self.db.add(CommitteeMember(id=1, code="CM-0001", name="Rao Garu", active=True)); self.db.commit()
-        return lots.create_stock_auction(AuctionStockCreate(category_id=1, items=[{"piece_id": b.id, "base_price": base * n}],
+        add_officer(self.db)
+        return lots.create_stock_auction(AuctionStockCreate(officer_id=OFFICER_ID, category_id=1, items=[{"piece_id": b.id, "base_price": base * n}],
                                                             pieces={b.id: n}, committee_member_id=1,
                                                             auction_date=ist_today(), start_time="11:59 PM"),
                                          self.req, self.db, COUNTER)
@@ -285,7 +287,7 @@ class BundleAuctionOpenSale(unittest.TestCase):
     def test_reauction_takes_the_unsold_pieces_from_the_bundle_again(self):
         b = self.bundle(8)
         au = self.result(self.lot(b, 5), [])
-        new = rm.reauction(au.id, AuctionReauctionIn(auction_date=ist_today(), start_time="11:59 PM", committee_member_id=1),
+        new = rm.reauction(au.id, AuctionReauctionIn(officer_id=OFFICER_ID, auction_date=ist_today(), start_time="11:59 PM", committee_member_id=1),
                            self.req, self.db, COUNTER)
         self.assertEqual((new.item, new.pieces[0].pieces, float(new.pieces[0].base_price)), ("Cloth / Vastram × 5", 5, 500.0))
         self.db.refresh(b)

@@ -420,6 +420,24 @@ def stock_report(start: date, end: date, db: Session = Depends(get_db), user=Dep
                        "realised": sum(r["realised"] for r in tagged)}}
 
 
+# ── Stock Reports in the Reports style (client, 2026-12-12; app/stock_reports.py) ──
+@router.get("/reports/catalog")
+def stock_reports_catalog(user=Depends(read)):
+    from ..stock_reports import catalog
+    return catalog()
+
+
+@router.get("/reports/generate")
+def stock_reports_generate(report: str, start: date, end: date, db: Session = Depends(get_db), user=Depends(read),
+                           category_id: int | None = None, location_id: int | None = None, source: str | None = None):
+    from ..stock_reports import generate
+    if (end - start).days > 3660:
+        raise HTTPException(422, "Choose a range of at most 10 years.")
+    out = generate(db, report, start, end, category_id, location_id, source)
+    out["range"] = {"start": str(start), "end": str(end)}
+    return out
+
+
 # ── Physical stock check ─────────────────────────────────────────────────────
 class CheckIn(BaseModel):
     location_id: int
