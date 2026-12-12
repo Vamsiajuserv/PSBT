@@ -1,9 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Boxes, Store, Gavel, BadgeIndianRupee, Archive, Search, PackageOpen, XCircle, Tags, AlertTriangle, MapPin, Send, SearchX, MoreHorizontal, List, LayoutGrid, X } from 'lucide-react'
+import { Boxes, Store, Gavel, BadgeIndianRupee, Archive, Search, PackageOpen, XCircle, Tags, AlertTriangle, MapPin, Send, SearchX, MoreHorizontal, X } from 'lucide-react'
 import { PageTitle, StatTile, KpiGrid, FilterPanel, FilterField, FilterActions, Pill, Pager, inr, num, fmtDate } from '../../../components/admin/ui.jsx'
 import { useFilterParams } from '../../../hooks/useUrlState.js'
-import TabBar from '../../../components/common/TabBar.jsx'
 import { StoresAPI, getErrorMessage } from '../../../api/client.js'
 import { canAccessKey } from '../../../auth/access.js'
 import { useAuth } from '../../../auth/AuthContext.jsx'
@@ -79,7 +78,6 @@ export default function StockRegister() {
   // Issue from the register again (client, 2026-12-07): a row's Issue, or tick In Store pieces → Issue selected.
   // Items Lent Out keeps the slips and the returns.
   const canPick = canPrint || canPlace || canIssue   // the tick boxes serve Print stickers, Place selected and Issue selected
-  const canTag = canAccessKey(user, 'stores/pending')
   const { categories, locations, activeLocations } = useStoresMeta()
   const tagged = categories.filter((c) => c.tracking === 'Tagged')
 
@@ -94,10 +92,9 @@ export default function StockRegister() {
   const {
     q, setQ, category_id: categoryId, setCategory_id: setCategoryId, location_id: locationId, setLocation_id: setLocationId,
     origin, setOrigin, deity_used: deityUsed, setDeity_used: setDeityUsed, applied: A, appliedKey, apply, pending, setFilters,
-  } = useFilterParams({ q: '', category_id: '', location_id: '', origin: '', deity_used: '', status: '', held: '', view: 'pieces', page: 1 },
+  } = useFilterParams({ q: '', category_id: '', location_id: '', origin: '', deity_used: '', status: '', held: '', page: 1 },
     { draft: ['q', 'category_id', 'location_id', 'origin', 'deity_used'] })
   const status = STATUSES.includes(A.status) ? A.status : ''
-  const view = A.view === 'byitem' ? 'byitem' : 'pieces'
   const held = status ? (GONE_OUT.includes(status) ? 'out' : 'in')
     : ['in', 'out', 'all'].includes(A.held) ? A.held : (A.q ? 'all' : 'in')   // a search looks at every piece (2026-12-08)
   const page = Math.max(1, Number(A.page) || 1)
@@ -105,11 +102,9 @@ export default function StockRegister() {
     origin: ['Donated', 'Bought', 'Other'].includes(A.origin) ? A.origin : '', deity_used: ['true', 'false'].includes(A.deity_used) ? A.deity_used : '' }
   const boxParams = Object.fromEntries(Object.entries(boxes).filter(([, v]) => v))
 
-  const [byItem, setByItem] = useState(null)
   const [rows, setRows] = useState([])
   const [total, setTotal] = useState(0)
   const [sum, setSum] = useState(null)
-  const [pendingCount, setPendingCount] = useState(null)
   const [loading, setLoading] = useState(true)
   const [loadErr, setLoadErr] = useState('')
   const [picked, setPicked] = useState({})
@@ -136,13 +131,6 @@ export default function StockRegister() {
     } finally { setLoading(false) }
   }, [listKey]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { load() }, [load])
-  useEffect(() => {
-    if (view !== 'byitem') return
-    setByItem(null)
-    StoresAPI.itemsByType(boxParams)
-      .then((d) => setByItem(d.items)).catch((ex) => { setByItem([]); toast(errText(ex, 'Could not load the summary.'), 'error') })
-  }, [view, appliedKey]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { StoresAPI.pending().then((r) => setPendingCount(r.total)).catch(() => setPendingCount(null)) }, [])
   useEffect(() => { setPicked({}) }, [listKey])
 
   const by = sum?.by_status || {}
@@ -174,14 +162,6 @@ export default function StockRegister() {
     canWrite && ['In Store', 'In Open Sale'].includes(r.status) && !emptyBundle(r) && [tr('Move to another location'), PackageOpen, () => setMoveFor({ item: r, location_id: '' }), 'text-blue-700', tr('Move')],
     canDamage && ['In Store', AWAITING].includes(r.status) && !emptyBundle(r) && [tr('Ask to write off'), XCircle, () => writeOff(r), 'text-red-600', tr('Write off')],
   ].filter(Boolean)
-  // the notices that used to be loose links over the filters — one small box (2026-12-12)
-  const notices = sum ? [
-    canTag && pendingCount > 0 && { key: 'tag', text: `${num(pendingCount)} ${tr('donation receipt(s) are waiting to be tagged')}`, to: '/admin/stores/pending', go: tr('Tag now') },
-    sum.deity_used_in_store > 0 && { key: 'deity', text: `${num(sum.deity_used_in_store)} ${tr('piece(s) used for the deity are back in the store')}`, go: tr('Show them'),
-      run: () => setFilters({ q: '', category_id: '', location_id: '', origin: '', deity_used: 'true', status: 'In Store', held: '', view: 'pieces', page: 1 }) },
-    canAccessKey(user, 'stores/manual') && sum.pending_manual > 0 && { key: 'manual', text: `${num(sum.pending_manual)} ${tr('purchased item(s) waiting for committee')}`,
-      to: '/admin/stores/manual?status=Pending%20Verification', go: tr('Open') },
-  ].filter(Boolean) : []
 
   async function writeOff(item) {
     const res = await promptDialog({
@@ -250,18 +230,11 @@ export default function StockRegister() {
       {sum && !sum.balanced && (
         <div className="mb-3 inline-flex items-center gap-1.5 text-[0.8125rem] font-semibold rounded-lg px-4 py-2 border bg-red-50 border-red-200 text-red-700">
           <AlertTriangle size={15} />{tr('Received')} {num(sum.received)} ≠ {STATUSES.map((st) => `${tr(statusLabel(st))} ${num(c(st))}`).join(' + ')}</div>)}
-      {notices.length > 0 && (
-        <div role="status" className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-[0.8125rem] text-amber-900 space-y-1">
-          {notices.map((n) => (
-            <div key={n.key} className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              <AlertTriangle size={14} className="text-amber-600 shrink-0" aria-hidden="true" /><span>{n.text}</span>
-              {n.to ? <Link to={n.to} className="font-semibold text-maroon-700 hover:underline">{n.go} →</Link>
-                : <button type="button" onClick={n.run} className="font-semibold text-maroon-700 hover:underline">{n.go} →</button>}
-            </div>))}
-        </div>)}
+      {/* 2026-12-12 (user): the yellow notices (receipts waiting to be tagged, deity pieces back) went —
+          Donation Items shows what waits; the "Used for the deity" filter finds those pieces */}
 
       {/* ONE row of status chips (2026-12-12): what the temple holds, then what has left for good */}
-      {view === 'pieces' && <KpiGrid variant="chips" label={tr('Pieces by status')} className="mb-3 items-center">
+      <KpiGrid variant="chips" label={tr('Pieces by status')} className="mb-3 items-center">
         <StatTile icon={Boxes} color="#8a1c1c" title={tr('All')} value={sum ? num(groupTotal([...IN_HAND, ...GONE_OUT])) : '—'}
           active={!status && held === 'all'} onClick={() => showGroup('all')} />
         {/* each group stays together when the row wraps: In hand and its statuses, then Gone out and its statuses */}
@@ -275,20 +248,16 @@ export default function StockRegister() {
             active={!status && held === 'out'} onClick={() => showGroup('out')} />
           {shownIn(GONE_OUT).map(chip)}
         </span>
-      </KpiGrid>}
+      </KpiGrid>
 
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
-        {/* the view first, like Balance · History · Expiry on Consumable Stock */}
-        <div className="px-5 pt-4 flex flex-wrap items-center justify-between gap-2">
-          <TabBar size="sm" align="start" iconOnlyOnPhone label={tr('View')} value={view} onChange={(v) => setFilters({ view: v, page: 1 })}
-            items={[['pieces', tr('List of pieces'), List], ['byitem', tr('Count by item type'), LayoutGrid]].map(([k, label, Icon]) => ({ value: k, label, icon: Icon }))} />
-          {view === 'pieces' && !loading && !loadErr && <span className="text-[0.8125rem] text-gray-500" title={bundled ? tr('A bundle is one entry with several pieces') : undefined}>{bundled ? `${num(total)} ${tr('entries')} · ${num(shownPieces)} ${tr('pieces')}` : `${num(total)} ${tr(total === 1 ? 'piece' : 'pieces')}`}</span>}
-        </div>
+        {/* 2026-12-12 (user): the "List of pieces | Count by item type" switch went — the list only; counts per item
+            type are in Stock Reports (Stock Summary). The pager says how many entries. */}
         <FilterPanel active={activeText.length}>
         <div className="px-5 py-4 flex flex-wrap items-end gap-3">
           <FilterField label="Search ID, donor, receipt or bill" className="flex-1 min-w-[12rem]">
             <div className="relative"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-              <input className="input !pl-9" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && doApply()} placeholder={tr('e.g. PAN-00003 or a name')} /></div></FilterField>
+              <input className="input !pl-9" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && doApply()} placeholder={tr('e.g. PAN-00003')} /></div></FilterField>
           <FilterField label="Item type" className="w-[10rem]">
             <Select className="input" value={categoryId} onChange={(e) => setCategoryId(e.target.value)}><option value="">{tr('All')}</option>{tagged.map((x) => <option key={x.id} value={x.id}>{tr(x.name)}</option>)}</Select></FilterField>
           <FilterField label="Location" className="w-[9rem]">
@@ -307,30 +276,6 @@ export default function StockRegister() {
             <span className="font-semibold text-gray-700">{tr('Filtered by')}:</span><span>{activeText.join(' · ')}</span>
             <button type="button" onClick={clear} className="font-semibold text-maroon-700 hover:underline"><T>Clear filters</T></button>
           </div>)}
-        {view === 'byitem' ? (
-        <div className="overflow-x-auto border-t border-gray-100">
-          <table className="w-full text-sm">
-            <thead><tr className="bg-gray-50/70 text-left text-[0.6875rem] uppercase tracking-wide text-gray-700">
-              <th className="px-4 py-3 font-semibold">{tr('Item type')}</th>
-              {[tr('In Store'), tr('Lent out'), tr('In auction / sale'), tr('Missing'), tr('In hand'), tr('Gone out')].map((h) => <th key={h} className="px-4 py-3 font-semibold text-right whitespace-nowrap">{h}</th>)}
-            </tr></thead>
-            <tbody className="divide-y divide-gray-100">
-              {(byItem || []).map((x) => (
-                <tr key={x.category_id} className="hover:bg-gray-50/60 cursor-pointer" title={tr('Show these pieces')}
-                  onClick={() => setFilters({ category_id: String(x.category_id), view: 'pieces', status: '', held: '', page: 1 })}>
-                  <td className="px-4 py-3 font-semibold text-maroon-800">{tr(x.name)}</td>
-                  {[x.in_store, x.issued, x.on_sale, x.missing].map((n, i) => <td key={i} className={`px-4 py-3 text-right tabular-nums ${n ? (i === 3 ? 'text-red-700 font-semibold' : 'text-gray-800') : 'text-gray-300'}`}>{num(n)}</td>)}
-                  <td className="px-4 py-3 text-right tabular-nums font-bold text-gray-900">{num(x.in_hand)}
-                    {x.weighed && x.grams_in_hand > 0 && <span className="block text-[0.6875rem] font-normal text-gray-500">{num(x.grams_in_hand)} {gramUnit()}</span>}</td>
-                  <td className={`px-4 py-3 text-right tabular-nums ${x.gone_out ? 'text-gray-600' : 'text-gray-300'}`}>{num(x.gone_out)}</td>
-                </tr>))}
-              {!(byItem || []).length && <TableStates colSpan={7} loading={byItem === null}
-                empty={activeText.length ? tr('Nothing matches these filters.') : canWrite ? tr('No pieces found. Tag items from Donation Items.') : tr('No pieces found.')} />}
-            </tbody>
-          </table>
-          {(byItem || []).length > 0 && <div className="px-5 py-3 border-t border-gray-100 text-[0.75rem] text-gray-500">{tr('Click an item type to list its pieces.')}</div>}
-        </div>
-        ) : (
         <div className="overflow-x-auto border-t border-gray-100">
           <table className="w-full text-sm">
             <thead><tr className="bg-gray-50/70 text-left text-[0.6875rem] uppercase tracking-wide text-gray-700">
@@ -386,10 +331,9 @@ export default function StockRegister() {
             </tbody>
           </table>
         </div>
-        )}
-        {view === 'pieces' && <div className="px-5 py-3.5 border-t border-gray-100 flex items-center justify-between">
-          <Pager page={page} size={SIZE} total={total} onPage={(p) => setFilters({ page: p })} unit={bundled ? tr('entries') : tr('pieces')} />
-        </div>}
+        <div className="px-5 py-3.5 border-t border-gray-100 flex items-center justify-between">
+          <Pager page={page} size={SIZE} total={total} onPage={(p) => setFilters({ page: p })} unit={bundled ? `${tr('entries')} (${num(shownPieces)} ${tr('pieces')})` : tr('pieces')} />
+        </div>
       </div>
 
       {moveFor && (

@@ -80,10 +80,8 @@ CATALOG = [
     ]},
     # Stock reports (2026-12-12, app/stock_reports.py) — the same ones as Stores → Stock Reports
     {"key": "stores", "label": "Stores Reports", "reports": [
-        "Stock Summary", "Where the Pieces Are", "Pieces Received Register", "Pieces Sold Register",
-        "Write-off Register", "Items Lent Out Register", "Stock Value by Location",
-        "Consumable Summary", "Consumable Use Register", "Consumables Received Register",
-        "Expiry & Write-off Register", "Low Stock Report",
+        "Stock Summary", "Pieces Received Register", "Pieces Sold Register", "Pieces Written Off Register",
+        "Consumable Summary", "Consumables Received Register", "Consumables Used Register",   # 7 (2026-12-12)
     ]},
 ]
 

@@ -52,10 +52,10 @@ Do NOT implement any of them until the user explicitly confirms. When they reply
      row (code stays STORES_OFFICER), users, staff-alert roles and settings on startup; code constants keep STORES_OFFICER.
 
 7. **Stock Reports in the Reports style — DONE 2026-12-12** (user: "Reports is way better"). Stores → Stock Reports
-   is the Reports screen (`ReportsView` in `pages/admin/Reports.jsx`) with 12 reports from `app/stock_reports.py`
-   (Tagged items: Stock Summary, Where the Pieces Are, Received / Sold / Write-off / Lent Out registers, Value by
-   Location; Consumables: Summary, Use / Received / Expiry & Write-off registers, Low Stock), filters per report
-   (item type, location, source). Same 12 are a "Stores Reports" group on Reports. Figures reuse
+   is the Reports screen (`ReportsView` in `pages/admin/Reports.jsx`) with **7 reports** from `app/stock_reports.py`
+   (cut from 12 on 2026-12-12, user: "too many options"): General Stock — Stock Summary, Pieces Received / Sold /
+   Written Off registers; Consumable Stock — Summary, Received, Used (write-offs in the same list, "What" = Written off).
+   Filters: item type (+ location for General Stock); NO Source filter. Same 7 are a "Stores Reports" group on Reports. Figures reuse
    `routers/stock_report.py`'s replay. The old two-tab page and its side panels are gone (`/report/detail` kept, unused).
 8. **Stock Register clean-up — DONE 2026-12-12** (user: "screens and filters not easily understandable"). General Stock:
    ONE chip row (All · In hand + its statuses · Gone out + its statuses; "Issued" shown as "Lent out", "Awaiting Placement"
@@ -72,6 +72,11 @@ Do NOT implement any of them until the user explicitly confirms. When they reply
    (`list_items` gives `sold_via` + `open_sale_receipt`); an emptied bundle offers no Move / write-off; the batch a use came
    from reads "MSE-0002: 1 Liters, best before 23 Oct 2026" (`consumables.batch_text`; stored note unchanged); Consumable
    Summary "Received: Opening stock" (was a second "Opening"); "Value in hand", "Not placed yet", "Lent to", "Still out".
+   **Simplified (2026-12-12, user):** General Stock has NO yellow notice box and NO "Count by item type" view (the list
+   only; per-type counts are in Stock Reports). A consumable's item history panel: name, big "In stock now", "Kept at",
+   Record use / Move / Count stock, one Download; ONE filter (All · Received · Used — no search / source / location /
+   dates; a link's `q` shows as a removable "Showing …" chip); four columns (Date · What happened · Qty · Balance);
+   a row opens `EntryDetails` (receipt, details, location, best before, recorded by, Issue slip / Cancel use).
 
 ## Tests — keep them current (MANDATORY on every change)
 `backend/tests/` is the backend unit suite (stdlib `unittest`, in-memory SQLite, never the real DB).

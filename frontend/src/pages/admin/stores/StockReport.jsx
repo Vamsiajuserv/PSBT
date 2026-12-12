@@ -9,7 +9,7 @@ import { useStoresMeta } from './shared.jsx'
 // It replaced the two tabs (General / Consumable Stock Report) that stacked several tables and hid
 // the detail behind "click an item type". Built by app/stock_reports.py; the same reports are also a
 // "Stores Reports" group on the Reports screen.
-const SOURCES = [['Donated', 'Donated'], ['Purchased', 'Purchased'], ['Opening & other', 'Opening stock']]
+// 7 reports, no Source filter (2026-12-12, user: "too many options") — Source is a column in the Received registers
 
 export default function StockReport() {
   const { categories, locations } = useStoresMeta()
@@ -20,8 +20,6 @@ export default function StockReport() {
       options: categories.filter((c) => c.tracking === 'Quantity').map((c) => ({ value: c.id, label: tr(c.name) })) },
     { key: 'location', param: 'location_id', label: 'Location', all: tr('All locations'),
       options: locations.map((l) => ({ value: l.id, label: tr(l.name) })) },
-    { key: 'source', param: 'source', label: 'Source', all: tr('All sources'),
-      options: SOURCES.map(([v, l]) => ({ value: v, label: tr(l) })) },
   ], [categories, locations])
   return (
     <ReportsView api={{ catalog: StoresAPI.stockReportsCatalog, generate: StoresAPI.stockReportsGenerate }}

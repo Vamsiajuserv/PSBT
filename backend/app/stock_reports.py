@@ -8,16 +8,15 @@ and as a "Stores Reports" group on the Reports screen.
 
 Every figure comes from the stock report's own replay (routers/stock_report.py), so the summaries
 match what the store screens have always shown. Optional filters (Stock Reports screen only):
-item type, location (tagged pieces kept there on the To date) and source.
+item type and location (tagged pieces kept there on the To date). 7 reports since 2026-12-12.
 """
-from collections import defaultdict
 from datetime import date
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
-from .models import (Auction, AuctionPiece, AuctionSale, ConsumableUse, DonationCategory, IssueSlip,
-                     ManualStockEntry, OpenSale, StockItem, StoreLocation)
+from .models import (Auction, AuctionPiece, AuctionSale, ConsumableUse, DonationCategory,
+                     ManualStockEntry, OpenSale, StoreLocation)
 from .routers import stock_report as sr
 from .routers.consumables import (SRC_DONATED, SRC_OTHER, SRC_PURCHASED, batch_text, donation_arrivals, is_write_off,
                                   manual_source, _start as consumables_start)
@@ -29,27 +28,24 @@ T = lambda k, label: {"key": k, "label": label, "type": "text"}       # noqa: E7
 # The menu's names: "Tagged Items" became General Stock and "Consumables" Consumable Stock (2026-12-10)
 TAGGED_GROUP = "General Stock"
 CONSUMABLE_GROUP = "Consumable Stock"
+# 7 reports (user, 2026-12-12: "too many options"). Removed: Where the Pieces Are (the register's status chips),
+# Items Lent Out Register (the Items Lent Out screen), Stock Value by Location (Stock Summary + Location),
+# Low Stock Report (Balance → Low stock; Consumable Summary's Status); Expiry & Write-off joined the uses in
+# Consumables Used Register. The Source filter went too (a column in the Received registers).
 REPORTS = {
-    TAGGED_GROUP: ["Stock Summary", "Where the Pieces Are", "Pieces Received Register", "Pieces Sold Register",
-                   "Write-off Register", "Items Lent Out Register", "Stock Value by Location"],
-    CONSUMABLE_GROUP: ["Consumable Summary", "Consumable Use Register", "Consumables Received Register",
-                       "Expiry & Write-off Register", "Low Stock Report"],
+    TAGGED_GROUP: ["Stock Summary", "Pieces Received Register", "Pieces Sold Register", "Pieces Written Off Register"],
+    CONSUMABLE_GROUP: ["Consumable Summary", "Consumables Received Register", "Consumables Used Register"],
 }
 ALL_REPORTS = [r for g in REPORTS.values() for r in g]
 # Which of the screen's filters each report uses (the others are hidden for it)
 FILTERS = {
-    "Stock Summary": ["tagged_type", "location", "source"],
-    "Where the Pieces Are": ["tagged_type", "location", "source"],
-    "Pieces Received Register": ["tagged_type", "location", "source"],
-    "Pieces Sold Register": ["tagged_type", "location", "source"],
-    "Write-off Register": ["tagged_type", "location", "source"],
-    "Items Lent Out Register": ["tagged_type"],
-    "Stock Value by Location": ["tagged_type", "source"],
-    "Consumable Summary": ["consumable_type", "source"],
-    "Consumable Use Register": ["consumable_type"],
-    "Consumables Received Register": ["consumable_type", "source"],
-    "Expiry & Write-off Register": ["consumable_type"],
-    "Low Stock Report": ["consumable_type"],
+    "Stock Summary": ["tagged_type", "location"],
+    "Pieces Received Register": ["tagged_type", "location"],
+    "Pieces Sold Register": ["tagged_type", "location"],
+    "Pieces Written Off Register": ["tagged_type", "location"],
+    "Consumable Summary": ["consumable_type"],
+    "Consumables Received Register": ["consumable_type"],
+    "Consumables Used Register": ["consumable_type"],
 }
 # "Opening & other" is the stored word; the screens say "Opening stock" (2026-12-10)
 SRC_LABEL = {SRC_DONATED: "Donated", SRC_PURCHASED: "Purchased", SRC_OTHER: "Opening stock"}
@@ -113,18 +109,6 @@ def _stock_summary(db, start, end, cid, lid, src):
             "columns": [T("item", "Item type"), N("opening", "Opening"), N("received", "Received"), N("sold", "Sold"),
                         N("written_off", "Written off"), N("closing", "Closing"), M("value", "Value in hand (₹)"),
                         M("realised", "Amount realised (₹)")],
-            "rows": rows, "total": _total(rows, "item", keys)}
-
-
-def _where(db, start, end, cid, lid, src):
-    rows = [{"item": r["name"], "in_store": r["in_store"], "awaiting": r["awaiting_placement"], "lent_out": r["issued"],
-             "in_auction": r["in_auction"], "in_open_sale": r["in_open_sale"], "missing": r["missing"], "total": r["closing"]}
-            for r in sr._tagged_rows(db, start, end, cid, lid, src) if r["closing"]]
-    keys = ["in_store", "awaiting", "lent_out", "in_auction", "in_open_sale", "missing", "total"]
-    return {"subtitle": "Where the pieces still in stock were on the To date.",
-            "columns": [T("item", "Item type"), N("in_store", "In store"), N("awaiting", "Not placed yet"),
-                        N("lent_out", "Lent out"), N("in_auction", "In auction"), N("in_open_sale", "In Open Sale"),
-                        N("missing", "Missing"), N("total", "Total")],
             "rows": rows, "total": _total(rows, "item", keys)}
 
 
@@ -214,62 +198,6 @@ def _written_off(db, start, end, cid, lid, src):
             "rows": rows, "total": _total(rows, "date", ["pieces", "value"])}
 
 
-def _lent_out(db, start, end, cid, lid, src):
-    """Every piece on a slip issued in the period, or issued earlier and still out at its start."""
-    from datetime import datetime as _dt
-    end_utc = _dt.combine(end, _dt.max.time()) - sr.IST
-    start_utc = _dt.combine(start, _dt.min.time()) - sr.IST
-    cats = {c.id: c.name for c in db.query(DonationCategory).all()}
-    rows = []
-    for slip in db.query(IssueSlip).filter(IssueSlip.issued_at <= end_utc).order_by(IssueSlip.issued_at, IssueSlip.id).all():
-        for ln in slip.lines:
-            if ln.returned_at is not None and ln.returned_at < start_utc:
-                continue                                   # came back before the period
-            item = db.get(StockItem, ln.stock_item_id)
-            if cid and (item is None or item.category_id != cid):
-                continue
-            back = ln.returned_at is not None and ln.returned_at <= end_utc
-            due = slip.return_by
-            status = "Returned" if back else ("Overdue" if due and due < end else "Still out")
-            rows.append({"date": _d(sr._ist_date(slip.issued_at)), "code": slip.code, "tag": ln.tag_id,
-                         "item": cats.get(item.category_id, "-") if item else "-", "issued_to": slip.issued_to,
-                         "purpose": slip.purpose, "return_by": _d(due) if due else "-",
-                         "returned_on": _d(sr._ist_date(ln.returned_at)) if back else "-",
-                         "condition": (ln.condition or "-") if back else "-", "status": status})
-    return {"subtitle": "Tagged pieces lent out of the store (issued in the period, or still out from before) "
-                        "and whether they came back by the To date.",
-            "columns": [T("date", "Issued on"), T("code", "Slip"), T("tag", "Tag ID"), T("item", "Item type"),
-                        T("issued_to", "Lent to"), T("purpose", "Purpose"), T("return_by", "Return by"),
-                        T("returned_on", "Returned on"), T("condition", "Condition"), T("status", "Status")],
-            "rows": rows, "total": None}
-
-
-def _value_by_location(db, start, end, cid, lid, src):
-    cats, items, events = _pieces(db, cid, None, src, end)
-    loc_rows = {l.id: l for l in db.query(StoreLocation).all()}
-    loc_ids = {l.name: l.id for l in loc_rows.values()}
-    agg = defaultdict(lambda: {"pieces": 0, "value": 0.0, "types": set()})
-    for iid, item in items.items():
-        p = sr._replay(events.get(iid, []), start, end)
-        if p["end_state"] not in ("awaiting", "store", "issued", "missing") or not p["n"]:
-            continue                                       # in auction / Open Sale / gone: not on a shelf
-        if p["end_state"] == "awaiting":
-            name = "Not placed yet"
-        else:
-            where = sr.location_at(item, events.get(iid, []), end, loc_ids)
-            name = loc_rows[where].name if where in loc_rows else "Location not set"
-        a = agg[name]
-        a["pieces"] += p["n"]; a["value"] += float(item.est_value or 0); a["types"].add(cats[item.category_id].name)
-    rows = [{"location": k, "item_types": ", ".join(sorted(v["types"])), "pieces": v["pieces"], "value": round(v["value"], 2)}
-            for k, v in sorted(agg.items())]
-    return {"subtitle": "Pieces kept in each store location on the To date and their estimated value "
-                        "(lent-out and missing pieces count at the shelf they belong to; pieces in an auction or Open Sale "
-                        "are not on a shelf and are left out).",
-            "columns": [T("location", "Location"), T("item_types", "Item types"), N("pieces", "Pieces"), M("value", "Value (₹)")],
-            "rows": rows, "total": _total(rows, "location", ["pieces", "value"])}
-
-
-# ── Consumables ──────────────────────────────────────────────────────────────
 def _qcats(db, cid):
     q = db.query(DonationCategory).filter(DonationCategory.type == "Material", DonationCategory.tracking == "Quantity")
     if cid:
@@ -290,12 +218,12 @@ def _consumable_summary(db, start, end, cid, lid, src):
             "rows": rows, "total": None}      # units differ (kg, litres…) — no total row
 
 
-def _uses(db, start, end, cid, write_offs: bool):
+def _uses(db, start, end, cid):
     cats = {c.id: c for c in _qcats(db, cid)}
     q = (db.query(ConsumableUse).filter(ConsumableUse.status == "Active", ConsumableUse.used_on >= start,
                                         ConsumableUse.used_on <= end, ConsumableUse.category_id.in_(list(cats) or [0]))
          .order_by(ConsumableUse.used_on, ConsumableUse.id))
-    return [(u, cats[u.category_id]) for u in q.all() if is_write_off(u.purpose) == write_offs]
+    return [(u, cats[u.category_id]) for u in q.all()]
 
 
 def _names(db) -> dict:
@@ -303,27 +231,22 @@ def _names(db) -> dict:
     return {u: n for u, n in db.query(User.username, User.name).all()}
 
 
-def _use_register(db, start, end, cid, lid, src):
+def _used_register(db, start, end, cid, lid, src):
+    """Uses and write-offs together (2026-12-12): one list, a write-off marked "Written off" with its reason."""
     names = _names(db)
-    rows = [{"date": _d(u.used_on), "code": u.code, "item": c.name, "quantity": _q(u.quantity), "unit": c.unit or "-",
-             "purpose": u.purpose, "issued_to": u.issued_to or "-", "batch": batch_text(u.batch_note, c.unit),
-             "by": names.get(u.created_by, u.created_by or "-")}
-            for u, c in _uses(db, start, end, cid, write_offs=False)]
-    return {"subtitle": "Each consumable taken out for temple use in the period (cancelled entries left out).",
+    rows = []
+    for u, c in _uses(db, start, end, cid):
+        off = is_write_off(u.purpose)
+        rows.append({"date": _d(u.used_on), "code": u.code, "item": c.name, "quantity": _q(u.quantity), "unit": c.unit or "-",
+                     "what": "Written off" if off else "Used",
+                     "purpose": u.purpose + (f" — {u.notes}" if off and u.notes else ""),
+                     "issued_to": u.issued_to or "-", "batch": batch_text(u.batch_note, c.unit),
+                     "by": names.get(u.created_by, u.created_by or "-")})
+    return {"subtitle": "Each consumable taken out in the period — used for the temple, or written off (expired stock, "
+                        "approved count shortages). Cancelled entries are left out.",
             "columns": [T("date", "Date"), T("code", "Entry"), T("item", "Item"), N("quantity", "Quantity"), T("unit", "Unit"),
-                        T("purpose", "Purpose"), T("issued_to", "Given to"), T("batch", "Batch taken"), T("by", "Recorded by")],
-            "rows": rows, "total": None}
-
-
-def _write_off_register(db, start, end, cid, lid, src):
-    names = _names(db)
-    rows = [{"date": _d(u.used_on), "code": u.code, "item": c.name, "quantity": _q(u.quantity), "unit": c.unit or "-",
-             "reason": u.purpose, "notes": u.notes or "-", "batch": batch_text(u.batch_note, c.unit),
-             "by": names.get(u.created_by, u.created_by or "-")}
-            for u, c in _uses(db, start, end, cid, write_offs=True)]
-    return {"subtitle": "Consumables written off in the period: expired stock and approved count shortages.",
-            "columns": [T("date", "Date"), T("code", "Entry"), T("item", "Item"), N("quantity", "Quantity"), T("unit", "Unit"),
-                        T("reason", "Reason"), T("notes", "Notes"), T("batch", "Batch"), T("by", "Recorded by")],
+                        T("what", "What"), T("purpose", "Purpose / reason"), T("issued_to", "Given to"), T("batch", "Batch taken"),
+                        T("by", "Recorded by")],
             "rows": rows, "total": None}
 
 
@@ -360,25 +283,8 @@ def _consumables_received(db, start, end, cid, lid, src):
             "rows": rows, "total": None}
 
 
-def _low_stock(db, start, end, cid, lid, src):
-    rows = []
-    for r in sr._quantity_rows(db, start, end, cid):
-        if not r["low"]:
-            continue
-        rows.append({"item": r["name"], "unit": r["unit"] or "-", "closing": _q(r["closing"]),
-                     "level": _q(r["low_stock_level"]), "short_by": _q(max(r["low_stock_level"] - r["closing"], 0))})
-    rows.sort(key=lambda r: r["item"])
-    return {"subtitle": "Consumables at or below their low-stock level on the To date. "
-                        "The level is set per item in Donation Master.",
-            "columns": [T("item", "Item"), T("unit", "Unit"), N("closing", "Balance"), N("level", "Low-stock level"),
-                        N("short_by", "Below the level by")],
-            "rows": rows, "total": None}
-
-
 _BUILDERS = {
-    "Stock Summary": _stock_summary, "Where the Pieces Are": _where, "Pieces Received Register": _received,
-    "Pieces Sold Register": _sold, "Write-off Register": _written_off, "Items Lent Out Register": _lent_out,
-    "Stock Value by Location": _value_by_location, "Consumable Summary": _consumable_summary,
-    "Consumable Use Register": _use_register, "Consumables Received Register": _consumables_received,
-    "Expiry & Write-off Register": _write_off_register, "Low Stock Report": _low_stock,
+    "Stock Summary": _stock_summary, "Pieces Received Register": _received, "Pieces Sold Register": _sold,
+    "Pieces Written Off Register": _written_off, "Consumable Summary": _consumable_summary,
+    "Consumables Received Register": _consumables_received, "Consumables Used Register": _used_register,
 }

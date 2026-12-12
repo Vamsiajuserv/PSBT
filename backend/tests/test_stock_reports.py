@@ -107,12 +107,10 @@ class StockReports(unittest.TestCase):
         self.assertEqual([g["label"] for g in srs.catalog()["categories"]], ["General Stock", "Consumable Stock"])
 
     def test_plain_column_names(self):
-        """The screens' words (2026-12-12): Not placed yet, Value in hand, Lent to; the consumables' opening
-        stock entries are a "Received:" column, not a second "Opening"."""
+        """The screens' words (2026-12-12): Value in hand; the consumables' opening stock entries are a
+        "Received:" column, not a second "Opening"."""
         labels = lambda rep: [c["label"] for c in self.gen(rep)["columns"]]     # noqa: E731
-        self.assertIn("Not placed yet", labels("Where the Pieces Are"))
         self.assertIn("Value in hand (₹)", labels("Stock Summary"))
-        self.assertIn("Lent to", labels("Items Lent Out Register"))
         cons = labels("Consumable Summary")
         self.assertIn("Received: Opening stock", cons)
         self.assertEqual(cons.count("Opening"), 1)
@@ -120,25 +118,33 @@ class StockReports(unittest.TestCase):
     def test_use_register_batch_in_plain_words(self):
         self.db.query(ConsumableUse).filter(ConsumableUse.code == "U1").one().batch_note = "Taken from MSE-1 4 (best before 2026-12-30), R1 1"
         self.db.commit()
-        row = next(r for r in self.gen("Consumable Use Register")["rows"] if r["code"] == "U1")
+        row = next(r for r in self.gen("Consumables Used Register")["rows"] if r["code"] == "U1")
         self.assertEqual(row["batch"], "MSE-1: 4 Liters, best before 30 Dec 2026; R1: 1 Liters")
-        self.assertEqual(next(r for r in self.gen("Consumable Use Register")["rows"] if r["code"] == "U4")["batch"], "-")
+        self.assertEqual(next(r for r in self.gen("Consumables Used Register")["rows"] if r["code"] == "U4")["batch"], "-")
 
-    def test_value_by_location_piece_with_no_location(self):
-        self.db.get(StockItem, 5).location_id = None
-        self.db.commit()
-        rows = {r["location"]: r["pieces"] for r in self.gen("Stock Value by Location")["rows"]}
-        self.assertIn("Location not set", rows)
-        self.assertNotIn("No location", rows)
-
-    def test_catalog_lists_twelve_reports_in_two_groups_with_their_filters(self):
+    def test_catalog_lists_seven_reports_in_two_groups_with_their_filters(self):
+        """7 reports (user, 2026-12-12: "too many options"); no Source filter any more."""
         c = srs.catalog()
         self.assertEqual([g["key"] for g in c["categories"]], ["tagged", "consumables"])
-        self.assertEqual(sum(len(g["reports"]) for g in c["categories"]), 12)
+        self.assertEqual([g["reports"] for g in c["categories"]],
+                         [["Stock Summary", "Pieces Received Register", "Pieces Sold Register", "Pieces Written Off Register"],
+                          ["Consumable Summary", "Consumables Received Register", "Consumables Used Register"]])
         self.assertEqual(set(c["filters"]), set(srs.ALL_REPORTS))
-        self.assertEqual(c["filters"]["Items Lent Out Register"], ["tagged_type"])
+        self.assertFalse(any("source" in f for f in c["filters"].values()))
+        self.assertEqual(c["filters"]["Pieces Sold Register"], ["tagged_type", "location"])
         self.assertNotIn("location", c["filters"]["Consumable Summary"])     # consumables have no location
         self.assertEqual(rep.stock_reports_catalog(user=None), c)
+
+    def test_removed_reports_are_gone_here_and_on_the_reports_screen(self):
+        from app.routers import reports as main_reports
+        stores = next(g for g in main_reports.CATALOG if g["key"] == "stores")["reports"] if hasattr(main_reports, "CATALOG") else None
+        for name in ("Where the Pieces Are", "Items Lent Out Register", "Stock Value by Location", "Low Stock Report",
+                     "Expiry & Write-off Register", "Consumable Use Register", "Write-off Register"):
+            self.assertIn("Report not found", self.refused(404, lambda: self.gen(name)))
+            if stores is not None:
+                self.assertNotIn(name, stores)
+        if stores is not None:
+            self.assertEqual(stores, srs.ALL_REPORTS)
 
     def test_every_report_is_one_table_with_its_columns(self):
         for name in srs.ALL_REPORTS:
@@ -162,12 +168,6 @@ class StockReports(unittest.TestCase):
         self.assertEqual((cloth["value"], cloth["realised"]), (1000.0, 700.0))
         self.assertEqual(out["total"]["closing"], 3)                         # 2 cloth + 1 silver
 
-    def test_where_the_pieces_are(self):
-        out = self.gen("Where the Pieces Are")
-        cloth = next(r for r in out["rows"] if r["item"] == "Cloth / Vastram")
-        self.assertEqual((cloth["in_store"], cloth["lent_out"], cloth["total"]), (1, 1, 2))   # 3 is lent out on END
-        self.assertEqual(out["total"]["total"], 3)
-
     def test_registers_of_received_sold_and_written_off_pieces(self):
         rec = self.gen("Pieces Received Register")
         self.assertEqual([r["tag"] for r in rec["rows"]], ["PAN-00003", "PAN-00004", "PAN-00005", "SLV-00006"])
@@ -179,23 +179,8 @@ class StockReports(unittest.TestCase):
         sold = self.gen("Pieces Sold Register")
         self.assertEqual([(r["tag"], r["via"], r["amount"]) for r in sold["rows"]], [("PAN-00001", "Auction", 700.0)])
         self.assertEqual(sold["rows"][0]["date"], (D + timedelta(4)).strftime("%d %b %Y"))
-        wo = self.gen("Write-off Register")
+        wo = self.gen("Pieces Written Off Register")
         self.assertEqual([(r["tag"], r["reason"], r["by"]) for r in wo["rows"]], [("PAN-00004", "torn in store", "S. Officer")])
-
-    def test_items_lent_out(self):
-        rows = self.gen("Items Lent Out Register")["rows"]
-        self.assertEqual([(r["code"], r["tag"], r["status"]) for r in rows],
-                         [("ISS-0001", "PAN-00005", "Returned"), ("ISS-0002", "PAN-00003", "Overdue")])
-        self.assertEqual(rows[0]["condition"], "Good")
-        # on D+8 the second slip is out but not yet due
-        self.assertEqual(self.gen("Items Lent Out Register", end=D + timedelta(8))["rows"][1]["status"], "Still out")
-        self.assertEqual(self.gen("Items Lent Out Register", category_id=3)["rows"], [])
-
-    def test_stock_value_by_location(self):
-        out = self.gen("Stock Value by Location")
-        self.assertEqual([(r["location"], r["pieces"], r["value"]) for r in out["rows"]],
-                         [("Locker 1", 1, 500.0), ("Rack 2", 2, 1000.0)])          # the lent-out piece counts on its shelf
-        self.assertEqual(out["total"]["value"], 1500.0)
 
     def test_consumable_reports(self):
         summ = {r["item"]: r for r in self.gen("Consumable Summary")["rows"]}
@@ -203,32 +188,21 @@ class StockReports(unittest.TestCase):
         self.assertEqual((oil["received_donated"], oil["received_purchased"], oil["used"], oil["written_off"], oil["closing"]),
                          (20.0, 4.0, 5.0, 2.0, 17.0))
         self.assertEqual(oil["status"], "OK")
-        uses = self.gen("Consumable Use Register")["rows"]
-        self.assertEqual([(r["code"], r["by"]) for r in uses], [("U1", "S. Officer"), ("U4", "-")])   # no cancelled, no write-off
-        wo = self.gen("Expiry & Write-off Register")["rows"]
-        self.assertEqual([(r["code"], r["quantity"]) for r in wo], [("U2", 2.0)])
+        # uses and write-offs in one list (2026-12-12), cancelled left out
+        uses = self.gen("Consumables Used Register")["rows"]
+        self.assertEqual([(r["code"], r["what"], r["quantity"], r["by"]) for r in uses],
+                         [("U1", "Used", 5.0, "S. Officer"), ("U4", "Used", 3.0, "-"), ("U2", "Written off", 2.0, "S. Officer")])
         rec = self.gen("Consumables Received Register")["rows"]
         self.assertEqual([(r["item"], r["quantity"], r["source"], r["ref"], r["donor"]) for r in rec],
                          [("Ghee", 3.0, "Donated", "R2", "Ravi"), ("Oil", 20.0, "Donated", "R1", "Deepa"),
                           ("Oil", 4.0, "Purchased", "MSE-1", "Sri Stores")])
         self.assertEqual(rec[1]["best_before"], (D + timedelta(60)).strftime("%d %b %Y"))
-        self.assertEqual([r["ref"] for r in self.gen("Consumables Received Register", source="Purchased")["rows"]], ["MSE-1"])
-
-    def test_low_stock_lists_items_at_or_below_their_level(self):
-        self.assertEqual(self.gen("Low Stock Report")["rows"], [])               # oil 17 > 15
-        self.db.add(ConsumableUse(code="U5", category_id=2, quantity=3, purpose="Deepam", used_on=D + timedelta(7)))
-        self.db.commit()
-        rows = self.gen("Low Stock Report")["rows"]
-        self.assertEqual(rows, [{"item": "Oil", "unit": "Liters", "closing": 14.0, "level": 15.0, "short_by": 1.0}])
-        self.assertEqual(self.gen("Low Stock Report", end=D + timedelta(6))["rows"], [])   # as on the To date
 
     def test_filters(self):
         rows = self.gen("Stock Summary", category_id=3)["rows"]
         self.assertEqual([r["item"] for r in rows], ["Silver"])
         rows = self.gen("Pieces Received Register", location_id=2)["rows"]
         self.assertEqual([r["tag"] for r in rows], ["SLV-00006"])
-        rows = self.gen("Pieces Received Register", source="Donated")["rows"]
-        self.assertEqual([r["tag"] for r in rows], ["PAN-00005", "SLV-00006"])
 
     def test_bad_requests_are_refused(self):
         self.assertIn("Report not found", self.refused(404, lambda: self.gen("Nope")))
@@ -239,7 +213,7 @@ class StockReports(unittest.TestCase):
         self.refused(422, lambda: rep.stock_reports_generate("Stock Summary", D - timedelta(4000), END, self.db, None))
 
     def test_endpoint_adds_the_range(self):
-        out = rep.stock_reports_generate("Low Stock Report", D, END, self.db, None)
+        out = rep.stock_reports_generate("Consumable Summary", D, END, self.db, None)
         self.assertEqual(out["range"], {"start": str(D), "end": str(END)})
 
     def test_who_may_open_them(self):

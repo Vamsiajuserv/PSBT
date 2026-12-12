@@ -5157,6 +5157,16 @@ const UI_TE = {
   "View the audit trail": "ఆడిట్ ట్రైల్ చూడండి",
   // bug-hunt fixes (2026-12-09)
   // auction result approval (2026-12-10)
+  // Stock Reports: 7 reports (2026-12-12)
+  "Pieces Written Off Register": "రద్దు చేసిన వస్తువుల రిజిస్టర్",
+  "Consumables Used Register": "వాడిన వినియోగ వస్తువుల రిజిస్టర్",
+  "Each consumable taken out in the period — used for the temple, or written off (expired stock, approved count shortages). Cancelled entries are left out.": "ఈ కాలంలో బయటకు తీసిన ప్రతి వినియోగ వస్తువు — ఆలయానికి వాడినది, లేదా రద్దు చేసినది (గడువు తీరిన నిల్వ, ఆమోదించిన లెక్కింపు తక్కువ). రద్దు చేసిన నమోదులు చేర్చలేదు.",
+  "Purpose / reason": "ప్రయోజనం / కారణం",
+  // Consumable item history made simple (2026-12-12)
+  "Kept at": "ఉంచిన స్థలం",
+  "Show all": "అన్నీ చూపించు",
+  "Click for the details": "వివరాల కోసం క్లిక్ చేయండి",
+  "Balance after": "తర్వాత నిల్వ",
   // Officers are users of the Officer role, no login; "Stores Officer" is now Store Manager (2026-12-12)
   "No officers yet — the Administrator adds them in User Management with the role Officer.": "ఇంకా అధికారులు లేరు — నిర్వాహకులు వినియోగదారుల నిర్వహణలో 'అధికారి' పాత్రతో వారిని చేర్చాలి.",
   "The application has these seven roles. The switches decide which screens a role can open; what each role can record or approve is fixed by the role. An Officer has no login.": "అప్లికేషన్‌లో ఈ ఏడు పాత్రలు ఉన్నాయి. ఒక పాత్ర ఏ తెరలను తెరవగలదో స్విచ్‌లు నిర్ణయిస్తాయి; ప్రతి పాత్ర ఏమి నమోదు చేయగలదో లేదా ఆమోదించగలదో పాత్రను బట్టి స్థిరంగా ఉంటుంది. అధికారికి లాగిన్ ఉండదు.",
@@ -5175,7 +5185,7 @@ const UI_TE = {
   "{name} is already named on hundi counts or auctions — the name cannot change. Switch this officer off and add the new name as a new user instead.": "{name} పేరు ఇప్పటికే హుండీ లెక్కింపులు లేదా వేలాలలో నమోదైంది — పేరు మార్చలేరు. ఈ అధికారిని నిలిపివేసి, కొత్త పేరును కొత్త వినియోగదారుగా చేర్చండి.",
   // Stock Register & Stock Reports — mistakes found on the second check (2026-12-12)
   "Choose a report and click Generate.": "ఒక నివేదికను ఎంచుకుని రూపొందించు క్లిక్ చేయండి.",
-  "e.g. PAN-00003 or a name": "ఉదా. PAN-00003 లేదా ఒక పేరు",
+  "e.g. PAN-00003": "ఉదా. PAN-00003",
   "All its pieces are out in parts": "దీని ముక్కలన్నీ భాగాలుగా బయట ఉన్నాయి",
   "Shelf": "అర",
   "Used for deity": "దేవునికి వాడినది",
