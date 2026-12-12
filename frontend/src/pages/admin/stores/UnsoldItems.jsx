@@ -41,7 +41,7 @@ export default function UnsoldItems() {
     return t ? rows.filter((r) => `${r.tag_id} ${r.description || ''} ${r.details || ''} ${r.donor_name || ''} ${r.source_ref || ''} ${r.donation_code || ''} ${r.last_auction_code || ''}`.toLowerCase().includes(t)) : rows
   }, [rows, q])
   // Tick boxes only for a role with a button for them: Committee (Open Sale) or Admin / Counter Staff (re-auction).
-  // Stores Officer and Accountant view the list (2026-12-07).
+  // Store Manager and Accountant view the list (2026-12-07).
   const canPick = isCommitteeUser(user) || canAuction(user)
   const chosen = view.filter((r) => picked[r.id])   // only ticked pieces still on screen
   const oneType = useMemo(() => new Set(chosen.map((r) => r.category_id)).size <= 1, [chosen])

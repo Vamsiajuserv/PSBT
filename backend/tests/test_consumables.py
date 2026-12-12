@@ -83,7 +83,7 @@ class Consumables(unittest.TestCase):
     # ── physical count (Stores audit, 2026-11-15) ──
     def count(self, n, user=None):
         return c.count_stock(1, c.CountIn(counted=Decimal(str(n)), note="Monthly count", committee_member_id=self.mid), self.req, self.db,
-                             user or login("store1", "Stores Officer"))
+                             user or login("store1", "Store Manager"))
 
     def test_count_matches_short_and_extra(self):
         self.assertEqual(self.count(20)["result"], "Matches")
@@ -122,7 +122,7 @@ class Consumables(unittest.TestCase):
         dep = lambda path: next(d for rt in router.routes if rt.path == path for d in rt.dependant.dependencies if d.name == "user").call
         for u in (self.counter, self.committee):
             self.status(403, lambda: dep("/api/stores/consumables/{cid}/count")(u))
-        self.status(403, lambda: dep("/api/stores/consumables/use/{uid}/approve")(login("store1", "Stores Officer")))
+        self.status(403, lambda: dep("/api/stores/consumables/use/{uid}/approve")(login("store1", "Store Manager")))
 
     def test_use_limits_and_low_stock(self):
         self.status(422, lambda: self.use(21))                                           # only 20 left

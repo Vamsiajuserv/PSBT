@@ -1,4 +1,4 @@
-"""Stores Officer: a Stores-only role. It may run Stores & Inventory (tag, move, write off,
+"""Store Manager: a Stores-only role. It may run Stores & Inventory (tag, move, write off,
 consumable use and its cancel, manual entries, stock checks; Store Locations view only since 2026-12-10)
 but never collects money or approves — and no other role's access changes. Run from backend/:
     python -m unittest discover -s tests -t .
@@ -43,7 +43,7 @@ def allowed(router, method, path, user):
         return False
 
 
-# (router, method, path) the Stores Officer may use
+# (router, method, path) the Store Manager may use
 OFFICER_CAN = [
     (stores.router, "GET", "/api/stores/items"),
     (stores.router, "GET", "/api/stores/summary"),
@@ -100,9 +100,9 @@ class StoresOfficerAccess(unittest.TestCase):
         self.assertEqual(WRITE_MATRIX["Committee"], {"Hundi", "Auction", "Reports"})
         self.assertEqual(WRITE_MATRIX["Accountant"], {"Reports"})
         self.assertEqual(WRITE_MATRIX["Poojari"], {"Bookings"})
-        # Write-off is a request by the Stores Officer / Administrator only since 2026-11-15 (Committee approves)
+        # Write-off is a request by the Store Manager / Administrator only since 2026-11-15 (Committee approves)
         self.assertFalse(allowed(stores.router, "POST", "/api/stores/items/{iid}/write-off", COUNTER))
-        # Stock check is Stores Officer + Administrator only (client decision)
+        # Stock check is Store Manager + Administrator only (client decision)
         self.assertTrue(allowed(stock_report.router, "POST", "/api/stores/checks", ADMIN))
         for who in (COUNTER, COMMITTEE, ACCOUNTANT):
             self.assertFalse(allowed(stock_report.router, "POST", "/api/stores/checks", who))

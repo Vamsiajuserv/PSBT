@@ -23,7 +23,7 @@ ROLE_MODULES = {   # the live role definitions
     "Poojari": "Sevas,Bookings",
     "Accountant": "Donations,Hundi,Auction,Annadanam,Counter,Reports,Stores",
     "Committee": "Hundi,Auction,Reports,Counter,Stores",
-    "Stores Officer": "Stores",
+    "Store Manager": "Stores",
     "Administrator": "",
 }
 
@@ -137,14 +137,14 @@ class WhoMayRead(unittest.TestCase):
     def test_dashboard_only_admin_accountant_committee(self):
         got = {r: allowed(dashboard.dashboard_reader, r) for r in ROLE_MODULES}
         self.assertEqual(got, {"Administrator": True, "Accountant": True, "Committee": True,
-                               "Counter Staff": False, "Poojari": False, "Stores Officer": False})
+                               "Counter Staff": False, "Poojari": False, "Store Manager": False})
         route = next(x for x in dashboard.router.routes if x.path == "/api/dashboard")
         self.assertIn(dashboard.dashboard_reader, [d.call for d in route.dependant.dependencies])
 
     def test_devotee_lookup_not_for_poojari_or_stores_officer(self):
         got = {r: allowed(devotees.lookup_reader, r) for r in ROLE_MODULES}
         self.assertEqual(got, {"Administrator": True, "Counter Staff": True, "Accountant": True,
-                               "Committee": True, "Poojari": False, "Stores Officer": False})
+                               "Committee": True, "Poojari": False, "Store Manager": False})
         route = next(x for x in devotees.router.routes if x.path == "/api/devotees/lookup")
         self.assertIn(devotees.lookup_reader, [d.call for d in route.dependant.dependencies])
 

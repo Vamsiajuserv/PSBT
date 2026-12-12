@@ -31,7 +31,7 @@ from .stores import (ON_SHELF, PLACED, TAGGED_UNPLACED, ACT_ISSUED, ACT_KEPT, AC
 
 router = APIRouter(prefix="/api/stores", tags=["stock-report"])
 read = RequireModule("Stores")
-checker = RequireRole(STORES_OFFICER)     # record a stock check: Stores Officer + Administrator
+checker = RequireRole(STORES_OFFICER)     # record a stock check: Store Manager + Administrator
 IST = timedelta(hours=5, minutes=30)
 
 

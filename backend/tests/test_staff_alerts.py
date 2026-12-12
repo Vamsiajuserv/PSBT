@@ -33,7 +33,7 @@ class StaffAlerts(unittest.TestCase):
         self.users = {}
         for i, (uname, role, mods) in enumerate([
                 ("admin", "Administrator", "Donations,Annadanam,Stores,Reports"), ("legacy", "Admin", ""),
-                ("acc", "Accountant", "Donations,Reports"), ("store", "Stores Officer", "Stores"),
+                ("acc", "Accountant", "Donations,Reports"), ("store", "Store Manager", "Stores"),
                 ("counter1", "Counter Staff", "Donations,Annadanam"), ("poojari", "Poojari", "Bookings")], start=1):
             u = User(id=i, employee_id=f"E{i}", username=uname, name=uname.title(), role=role, modules=mods, password_hash="x", is_active=True)
             self.db.add(u)

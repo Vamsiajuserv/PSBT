@@ -19,7 +19,7 @@ class ConsumablePeriod(unittest.TestCase):
 
     def setUp(self):
         self.setUp_base()            # Oil: R-1 20 L two days ago; counting from 10 days ago; low level 10
-        self.officer = tc.login("store1", "Stores Officer")
+        self.officer = tc.login("store1", "Store Manager")
         c.record_use(c.UseIn(category_id=1, quantity=3, purpose="Abhishekam", used_on=TODAY), self.req, self.db, self.officer)
         self.db.add_all([
             ConsumableUse(code="U-EXP", category_id=1, quantity=2, purpose=c.EXPIRED_PURPOSE, used_on=TODAY, created_by="store1"),

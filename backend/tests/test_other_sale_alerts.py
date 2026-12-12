@@ -27,7 +27,7 @@ class OtherSaleAlerts(unittest.TestCase):
         self.u = {}
         for i, (uname, role) in enumerate([("admin", "Administrator"), ("counter1", "Counter Staff"),
                                            ("c1", "Committee"), ("c2", "Committee"), ("acc", "Accountant"),
-                                           ("store", "Stores Officer")], start=1):
+                                           ("store", "Store Manager")], start=1):
             self.u[uname] = User(id=i, employee_id=f"E{i}", username=uname, name=uname.upper(), role=role,
                                  modules="Counter", password_hash="x", is_active=True)
             self.db.add(self.u[uname])
@@ -171,7 +171,7 @@ class OtherSaleAlerts(unittest.TestCase):
         for g in (w.read, masters.wm_read):
             self.assertEqual(self.guard(g, "Committee", "Hundi,Auction").role, "Committee")
             self.assertEqual(self.guard(g, "Counter Staff", "Counter").role, "Counter Staff")
-            for role, mods in (("Poojari", "Bookings"), ("Stores Officer", "Stores")):
+            for role, mods in (("Poojari", "Bookings"), ("Store Manager", "Stores")):
                 with self.assertRaises(HTTPException) as cm:
                     self.guard(g, role, mods)
                 self.assertEqual(cm.exception.status_code, 403)

@@ -94,7 +94,7 @@ class StoreBundles(unittest.TestCase):
 from types import SimpleNamespace as _NS                      # noqa: E402
 from app.routers import stores_issue as si                    # noqa: E402
 
-OFFICER = _NS(username="officer1", name="Officer1", role="Stores Officer")
+OFFICER = _NS(username="officer1", name="Officer1", role="Store Manager")
 
 
 class BundleIssueReturn(unittest.TestCase):

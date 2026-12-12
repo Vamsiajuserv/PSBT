@@ -73,7 +73,7 @@ class DonationVoid(unittest.TestCase):
 
     def test_only_administrator_may_void(self):
         # The route is guarded by require_admin; every other role is refused.
-        for role in ("Counter Staff", "Poojari", "Accountant", "Committee", "Stores Officer"):
+        for role in ("Counter Staff", "Poojari", "Accountant", "Committee", "Store Manager"):
             with self.assertRaises(HTTPException) as cm:
                 require_admin(login("u", role))
             self.assertEqual(cm.exception.status_code, 403, role)

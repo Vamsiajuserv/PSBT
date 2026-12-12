@@ -20,7 +20,7 @@ export default function StoreLocations() {
   const [drawer, setDrawer] = useState(null)
   const [saving, setSaving] = useState(false)
   const busy = useRef(false)                    // one click saves once
-  // Only the Administrator adds or edits locations (client, 2026-12-10); the Stores Officer only views the list
+  // Only the Administrator adds or edits locations (client, 2026-12-10); the Store Manager only views the list
   // (the server refuses anyone else: 403)
   const { user } = useAuth()
   const canManage = isAdminUser(user)

@@ -191,7 +191,7 @@ class TwoMemberApproval(unittest.TestCase):
         # Counter Staff and Administrator may resubmit; Committee and Accountant may not
         self.assertIs(r.h_resubmit(self.counter), self.counter)
         self.assertIs(r.h_resubmit(self.admin), self.admin)
-        for role in ("Committee", "Accountant", "Poojari", "Stores Officer"):
+        for role in ("Committee", "Accountant", "Poojari", "Store Manager"):
             with self.assertRaises(HTTPException) as cm:
                 r.h_resubmit(login("x", role=role))
             self.assertEqual(cm.exception.status_code, 403, role)

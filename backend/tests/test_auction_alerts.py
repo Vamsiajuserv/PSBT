@@ -31,7 +31,7 @@ class AuctionAlerts(unittest.TestCase):
         self.u = {}
         for i, (uname, role, member) in enumerate([("admin", "Administrator", None), ("counter1", "Counter Staff", None),
                                                    ("c1", "Committee", 1), ("c2", "Committee", 2),
-                                                   ("acc", "Accountant", None), ("store", "Stores Officer", None)], start=1):
+                                                   ("acc", "Accountant", None), ("store", "Store Manager", None)], start=1):
             self.u[uname] = User(id=i, employee_id=f"E{i}", username=uname, name=uname.upper(), role=role,
                                  modules="Auction", password_hash="x", is_active=True, committee_member_id=member)
             self.db.add(self.u[uname])

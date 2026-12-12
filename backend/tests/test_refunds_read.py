@@ -40,7 +40,7 @@ class RefundsRead(unittest.TestCase):
             self.assertEqual([x["refund_code"] for x in got["items"]], ["REF-000001"], role)
 
     def test_roles_without_counter_or_reports_are_refused(self):
-        for role, modules in (("Poojari", "Bookings"), ("Stores Officer", "Stores")):
+        for role, modules in (("Poojari", "Bookings"), ("Store Manager", "Stores")):
             with self.assertRaises(HTTPException) as cm:
                 r.read(user(role, modules))
             self.assertEqual(cm.exception.status_code, 403, role)

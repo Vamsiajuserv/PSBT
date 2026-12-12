@@ -373,8 +373,8 @@ export default function Donations() {
       setDrawer(null); setDq(''); setDevResults([]); setFormErr(null); load()
       setPrintDoc(created)
       const cat = cats.find((c) => c.name === created.fund)
-      // The counter only receives the item; the Stores Officer tags it from Stores › Pending Tagging
-      // (client, 2026-11-26) — the tag screen opens here only for the Stores Officer / Administrator
+      // The counter only receives the item; the Store Manager tags it from Stores › Pending Tagging
+      // (client, 2026-11-26) — the tag screen opens here only for the Store Manager / Administrator
       if (created.donation_type === 'Material' && cat?.tracking === 'Tagged' && canManageStores(user)) {
         setTagSource({ type: 'Donation', id: created.id })   // opens once the receipt is closed
       }
@@ -665,7 +665,7 @@ export default function Donations() {
                   {askExpiry && (
                     <div className="col-span-2"><label className="label">{tr('Expiry date (optional)')}</label>
                       <DateField min={todayISO()} value={drawer.expiry_date} onChange={(e) => { setDrawer({ ...drawer, expiry_date: e.target.value }); clearErr('expiry') }} /><ErrText f="expiry" />
-                      <div className="text-[0.6875rem] text-gray-500 mt-1">{tr('From the packet. The Stores Officer can add it later if not known.')}</div></div>)}
+                      <div className="text-[0.6875rem] text-gray-500 mt-1">{tr('From the packet. The Store Manager can add it later if not known.')}</div></div>)}
                 </div>
               ) : (
                 <div data-err-field="amount"><label className="label"><T>Amount (₹) *</T></label><NumberField required min="1" max="99999999" step="1" allowDecimal={false} prefix="₹" value={drawer.amount} onChange={(e) => { setDrawer({ ...drawer, amount: e.target.value }); clearErr('amount') }} /><ErrText f="amount" /></div>

@@ -1,5 +1,6 @@
 """Staff user & role management — Admin only."""
 from datetime import datetime, timezone
+import secrets
 import pyotp
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
@@ -10,6 +11,7 @@ from ..schemas import UserCreate, UserUpdate, UserOut
 from ..security import hash_password, require_admin, log_action, client_ip, MODULES, ADMIN_ROLES, FIXED_ROLES
 from ..helpers import clean_mobile  # mobile / email format (2026-11-26)
 from ..committee import sync_member_for_user, retire_member_of_deleted_user
+from ..officers import OFFICER_ROLE, check_officer_user, sync_officer_for_user, retire_officer_of_deleted_user
 from .roles import role_modules
 from sqlalchemy import func
 
@@ -20,7 +22,7 @@ DESIGNATIONS = ["Chairman", "Vice Chairman", "Secretary", "Joint Secretary", "Tr
 
 @router.get("/meta")
 def meta(db: Session = Depends(get_db), user=Depends(require_admin)):
-    """The six fixed roles (2026-12-11: no custom roles) and the designation suggestions."""
+    """The fixed roles (2026-12-11: no custom roles; Officer added 2026-12-12) and the designation suggestions."""
     return {"roles": list(FIXED_ROLES), "modules": MODULES, "designations": DESIGNATIONS}
 
 
@@ -55,7 +57,7 @@ def totp_setup(uid: int, db: Session = Depends(get_db), admin=Depends(require_ad
 
 def _check_name(name: str | None) -> str:
     """The user form's name rule, kept on the server (FORM-RULES 2026-12-09): letters, 2–120."""
-    name = (name or "").strip()
+    name = " ".join((name or "").split())   # extra spaces dropped ("Venkata   Rao")
     if not name:
         raise HTTPException(422, "Name is required")
     if any(ch.isdigit() for ch in name):
@@ -105,8 +107,21 @@ def _committee_name_free(db: Session, role: str, name: str, active: bool, user_i
 def create_user(body: UserCreate, request: Request,
                 db: Session = Depends(get_db), admin=Depends(require_admin)):
     body.name = _check_name(body.name)
-    # Username is always derived from the name: lowercase, no spaces ("Ravi Kumar" -> "ravikumar")
-    username = "".join(body.name.split()).lower() or "user"
+    # Fall back to the configured Default New-User Role when none is chosen.
+    role = body.role
+    if not role:
+        dr = db.query(Setting).filter(Setting.skey == "default_role").first()
+        role = dr.svalue if dr else "Counter Staff"
+    role = _check_role(role)
+    officer = role == OFFICER_ROLE      # no login (2026-12-12): no password, e-mail or 2FA; mobile optional
+    if officer:
+        body.email, body.twofa_enabled = None, False
+        body.password = secrets.token_urlsafe(24)    # never told to anyone; the account cannot sign in anyway
+    elif not body.password:
+        raise HTTPException(422, "Enter a password (at least 6 characters, letters and numbers).")
+    # Username is always derived from the name: lowercase, no spaces ("Ravi Kumar" -> "ravikumar");
+    # an officer's starts with "officer-" — it is never used to sign in
+    username = ("officer-" if officer else "") + ("".join(body.name.split()).lower() or "user")
 
     # Ensure username is unique
     base_username = username
@@ -117,15 +132,11 @@ def create_user(body: UserCreate, request: Request,
 
     # Check email uniqueness only if email is provided
     _check_email_free(db, body.email)
-    # Fall back to the configured Default New-User Role when none is chosen.
-    role = body.role
-    if not role:
-        dr = db.query(Setting).filter(Setting.skey == "default_role").first()
-        role = dr.svalue if dr else "Counter Staff"
-    role = _check_role(role)
     mobile = clean_mobile(body.mobile)
-    if not mobile:
+    if not mobile and not officer:
         raise HTTPException(422, "Mobile number is required.")
+    if officer:
+        check_officer_user(db, body.name, body.is_active)
     designation = _check_designation(role, body.designation)
     _committee_name_free(db, role, body.name, body.is_active)
     emp = body.employee_id
@@ -143,11 +154,12 @@ def create_user(body: UserCreate, request: Request,
         modules=role_modules(db, role), password_hash=hash_password(body.password),
         twofa_enabled=body.twofa_enabled,
         totp_secret=pyotp.random_base32() if body.twofa_enabled else None,
-        must_change_password=True,  # Force password change on first login
+        must_change_password=not officer,  # Force password change on first login (an officer never logs in)
     )
     db.add(u)
     db.flush()
     sync_member_for_user(db, u)   # a Committee login is its own committee member (2026-12-11)
+    sync_officer_for_user(db, u)  # an Officer's row in the officers list (2026-12-12)
     db.commit()
     db.refresh(u)
     log_action(db, username=admin.username, action="CREATE", entity="User",
@@ -214,8 +226,15 @@ def update_user(uid: int, body: UserUpdate, request: Request,
         data["name"] = _check_name(data["name"])
     if data.get("role") and data["role"] != u.role:
         data["role"] = _check_role(data["role"])
+        if OFFICER_ROLE in (u.role, data["role"]):
+            # an officer has no login and a login is not an officer — add a new user instead (2026-12-12)
+            raise HTTPException(409, "An Officer has no login, so a user cannot be moved into or out of the "
+                                     "Officer role — add a new user with the right role instead.")
     elif "role" in data:
         data.pop("role")
+    if u.role == OFFICER_ROLE:            # no login: nothing to sign in with
+        for k in ("password", "email", "twofa_enabled"):
+            data.pop(k, None)
     # Never let an admin lock themselves (or everyone) out of user management.
     new_role = data.get("role") or u.role
     new_active = u.is_active if data.get("is_active") is None else data["is_active"]
@@ -231,9 +250,11 @@ def update_user(uid: int, body: UserUpdate, request: Request,
         _check_email_free(db, data["email"], u.id)
     if "mobile" in data:
         data["mobile"] = clean_mobile(data["mobile"])
-        if not data["mobile"]:
+        if not data["mobile"] and u.role != OFFICER_ROLE:
             raise HTTPException(422, "Mobile number is required.")
     role_after = data.get("role") or u.role
+    if role_after == OFFICER_ROLE:
+        check_officer_user(db, data.get("name", u.name), new_active, u)
     if "designation" in data or "role" in data:
         data["designation"] = _check_designation(role_after, data.get("designation", u.designation))
     _committee_name_free(db, role_after, data.get("name", u.name), new_active, u.id)
@@ -254,6 +275,7 @@ def update_user(uid: int, body: UserUpdate, request: Request,
     for k, v in data.items():
         setattr(u, k, v)
     sync_member_for_user(db, u)   # name, mobile, designation, active → the committee record
+    sync_officer_for_user(db, u)  # name, Telugu name, mobile, active → the officers record (2026-12-12)
     db.commit()
     db.refresh(u)
     log_action(db, username=admin.username, action="UPDATE", entity="User",
@@ -274,5 +296,6 @@ def delete_user(uid: int, request: Request,
     log_action(db, username=admin.username, action="DELETE", entity="User",
                detail=u.username, ip=client_ip(request))
     retire_member_of_deleted_user(db, u)   # old records keep the member's name
+    retire_officer_of_deleted_user(db, u)  # … and the officer's (2026-12-12)
     db.delete(u)
     db.commit()

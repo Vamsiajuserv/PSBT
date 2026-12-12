@@ -1,6 +1,6 @@
 // Stores & Inventory menu — ONE definition for every role, in the order the work happens:
 // receive → keep in the store → sell → check & close → report → set up.
-// Used by the sidebar (AdminLayout: the Stores Officer's flat menu and the "Stores & Inventory"
+// Used by the sidebar (AdminLayout: the Store Manager's flat menu and the "Stores & Inventory"
 // group for everyone else) and by the tab bar on the merged screens (StoresTabs).
 //
 // An entry with `tabs` is ONE menu line for several screens shown as tabs on one page.

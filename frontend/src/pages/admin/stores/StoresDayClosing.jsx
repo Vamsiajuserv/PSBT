@@ -17,12 +17,12 @@ const errText = (ex, fallback) => tr(getErrorMessage(ex, fallback))
 const SOURCE_TONE = { Donation: 'blue', Hundi: 'violet', Manual: 'amber' }
 
 // The store's end of day: what came in, where it went, consumables, what is left to do,
-// and the Stores Officer's sign-off. Entries are not blocked after closing (except a consumable use dated on it); a later
+// and the Store Manager's sign-off. Entries are not blocked after closing (except a consumable use dated on it); a later
 // change shows as "changed after closing" against the signed-off figures.
 export default function StoresDayClosing() {
   const { user } = useAuth()
   const { lang } = useLang()
-  const canClose = canManageStores(user)          // Stores Officer + Administrator
+  const canClose = canManageStores(user)          // Store Manager + Administrator
   const canReopen = isAdminUser(user)             // Administrator only — never the one who signed off
   const [day, setDay] = useState(today())
   const [data, setData] = useState(null)
@@ -78,7 +78,7 @@ export default function StoresDayClosing() {
   async function reopenDay() {
     const res = await promptDialog({
       title: `${tr('Reopen store day')} — ${dateLabel}`, tone: 'warning', confirmLabel: tr('Reopen'),
-      message: tr('The signed-off closing is kept in this day\'s history. The Stores Officer then closes the day again.'),
+      message: tr('The signed-off closing is kept in this day\'s history. The Store Manager then closes the day again.'),
       fields: [{ k: 'reason', label: tr('Reason'), required: true, placeholder: tr('e.g. Closed early, 3 donations came later') }],
     })
     if (!res) return

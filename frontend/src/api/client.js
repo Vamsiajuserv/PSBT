@@ -437,13 +437,6 @@ export const UsersAPI = {
   remove: (id) => api.del(`/users/${id}`),
 }
 
-// User Management → Officers (2026-12-11): not logins — named on hundi counts and auctions
-export const OfficersAPI = {
-  list: () => api.get('/officers'),
-  create: (b) => api.post('/officers', b),
-  update: (id, b) => api.put(`/officers/${id}`, b),
-  remove: (id) => api.del(`/officers/${id}`),
-}
 
 export const RolesAPI = {
   list: () => api.get('/roles'),

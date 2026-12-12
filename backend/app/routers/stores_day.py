@@ -4,7 +4,7 @@ For one IST day: what came in (by source), what was placed / moved / sold / writ
 location-wise opening → closing, consumables in and out, and what still needs attention.
 Tagged pieces are replayed from their movement history, so any past day can be shown.
 
-The Stores Officer (or Administrator) closes the day: the report is frozen as a snapshot
+The Store Manager (or Administrator) closes the day: the report is frozen as a snapshot
 with who closed it and when. Unlike cash Daily Closing almost nothing is blocked afterwards —
 Counter Staff may still tag a late donation — the screen then shows "changed after
 closing" against the signed-off figures. The one lock (client, 2026-12-10): a consumable use
@@ -33,8 +33,8 @@ BUNDLE_MOVES = (ACT_TAKEN, ACT_PART, ACT_BACK, ACT_INTO)   # pieces between a bu
 
 router = APIRouter(prefix="/api/stores/day-closing", tags=["stores-day-closing"])
 read = RequireModule("Stores")
-closer = RequireRole(STORES_OFFICER)          # Stores Officer + Administrator
-# Reopen: Administrator only — the Stores Officer never reopens their own sign-off
+closer = RequireRole(STORES_OFFICER)          # Store Manager + Administrator
+# Reopen: Administrator only — the Store Manager never reopens their own sign-off
 
 SHELF = ("store", "open")                     # physically on a store shelf (as Stock Check counts)
 SOLD_ACTIONS = ("Sold", "Sold (Open Sale)")
@@ -330,7 +330,7 @@ class ReopenIn(BaseModel):
 def reopen_day(body: ReopenIn, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
     """Administrator reopens a closed store day (e.g. it was closed early and more items
     came in). The closing is kept in the day's history with who reopened it, when and why;
-    the Stores Officer then closes the day again."""
+    the Store Manager then closes the day again."""
     c = (db.query(StoresDayClosing).filter(StoresDayClosing.closing_date == body.date).with_for_update().first())
     if not c or c.status != "Closed":
         raise HTTPException(409, "This day is not closed.")

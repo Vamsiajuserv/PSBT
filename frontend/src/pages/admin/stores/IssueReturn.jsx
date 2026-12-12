@@ -14,7 +14,7 @@ const SIZE = 25
 const qty = (n) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 })
 
 // Items Lent Out (was "Issue & Return", renamed 2026-12-07): pieces lent out of the store (abhishekam, alankaram, festivals…)
-// and their return. Only the Stores Officer and the Administrator issue and take returns;
+// and their return. Only the Store Manager and the Administrator issue and take returns;
 // other Stores roles see the register.
 export default function IssueReturn() {
   const { user } = useAuth()

@@ -127,6 +127,9 @@ def on_startup():
     retry_on_lock(lambda: sync_role_access(engine))
     from .committee import sync_members_on_startup
     retry_on_lock(lambda: sync_members_on_startup(engine))
+    # Officers are users of the Officer role with no login (2026-12-12): the old Officers list becomes users
+    from .officers import sync_officers_on_startup
+    retry_on_lock(lambda: sync_officers_on_startup(engine))
     ensure_site_content(engine)
     # Temple renamed (2026-12-10): a saved name still holding the old default gets the new one.
     settings_router.ensure_temple_name(engine)
@@ -231,8 +234,6 @@ app.include_router(consumables.router)
 app.include_router(auction_lots.router)
 app.include_router(stock_report.router)
 app.include_router(open_sale.router)
-from .officers import router as officers_router   # noqa: E402 — the Officers list (2026-12-11)
-app.include_router(officers_router)
 app.include_router(stores_day.router)
 app.include_router(stores_issue.router)
 app.include_router(stores_receive.router)

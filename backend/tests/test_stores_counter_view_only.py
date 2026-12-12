@@ -1,5 +1,5 @@
 """Counter Staff only view stock (client, 2026-11-27): every store entry — Receive & Tag, place on a
-shelf, move, record consumable use — is the Stores Officer's (and the Administrator's). The counter
+shelf, move, record consumable use — is the Store Manager's (and the Administrator's). The counter
 keeps its billing: Open Sale and auctions. Run from backend/:
     python -m unittest discover -s tests -t .
 """
@@ -27,7 +27,7 @@ class CounterViewsStock(unittest.TestCase):
     def test_store_entries_are_the_stores_officers(self):
         for router, path in self.ENTRIES:
             g = guard(router, path)
-            for role in ("Stores Officer", "Administrator"):
+            for role in ("Store Manager", "Administrator"):
                 g(user=login(role))
             for role in ("Counter Staff", "Committee", "Accountant", "Poojari"):
                 with self.assertRaises(HTTPException, msg=f"{role} {path}") as e:

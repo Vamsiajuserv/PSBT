@@ -1,7 +1,7 @@
 """Stores approvals in the bell (client decision 2026-11-15; changed 2026-12-10): a write-off, a gold /
 silver change, a stock-count shortage, a stock entry without a bill and fewer arrived at the store go to
 the ONE committee member chosen on the request (their login) + the Administrator — not to other
-members; the decision clears it; a rejection tells the Stores Officer + Administrator with the reason.
+members; the decision clears it; a rejection tells the Store Manager + Administrator with the reason.
 A request saved before 2026-12-10 (no member) still alerts the whole Committee. Run from backend/:
     python -m unittest discover -s tests -t .
 """
@@ -32,7 +32,7 @@ class StoresAlerts(unittest.TestCase):
         self.db = sessionmaker(bind=engine)()
         self.req = SimpleNamespace(headers={}, client=SimpleNamespace(host="127.0.0.1"))
         self.u = {}
-        for i, (uname, role) in enumerate([("admin", "Administrator"), ("store1", "Stores Officer"), ("c1", "Committee"),
+        for i, (uname, role) in enumerate([("admin", "Administrator"), ("store1", "Store Manager"), ("c1", "Committee"),
                                            ("c2", "Committee"), ("counter1", "Counter Staff"), ("acc", "Accountant")], start=1):
             self.u[uname] = User(id=i, employee_id=f"E{i}", username=uname, name=uname.upper(), role=role,
                                  modules="Stores", password_hash="x", is_active=True)

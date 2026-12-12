@@ -70,10 +70,10 @@ class FixedRoles(Base_):
         super().setUp()
         seed_roles(self.db)
 
-    def test_only_the_six_roles_are_listed_in_order(self):
+    def test_only_the_seven_roles_are_listed_in_order(self):
         names = [x["name"] for x in rr.list_roles(db=self.db, user=ADMIN)["items"]]
         self.assertEqual(names, list(FIXED_ROLES))
-        self.assertEqual(rr.stats(db=self.db, user=ADMIN)["total"], 6)
+        self.assertEqual(rr.stats(db=self.db, user=ADMIN)["total"], 7)
         self.assertEqual(self.status(lambda: rr.get_role(self.role("Temple Manager").id, db=self.db, user=ADMIN)), 404)
         self.assertTrue(rr.get_role(self.role("Administrator").id, db=self.db, user=ADMIN)["full_access"])
 

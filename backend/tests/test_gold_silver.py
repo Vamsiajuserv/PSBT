@@ -31,7 +31,7 @@ class GoldSilver(unittest.TestCase):
             conn.execute(text("CREATE TABLE counters (name VARCHAR(40) PRIMARY KEY, value BIGINT NOT NULL)"))
         self.db = sessionmaker(bind=engine)()
         self.req = SimpleNamespace(headers={}, client=SimpleNamespace(host="127.0.0.1"))
-        self.officer = login("store1", "Stores Officer")
+        self.officer = login("store1", "Store Manager")
         self.db.add_all([
             DonationCategory(id=1, code="CAT-1", name="Gold", type="Material", unit="Grams", tracking="Tagged", id_prefix="GLD"),
             DonationCategory(id=2, code="CAT-2", name="Cloth / Vastram", type="Material", unit="Nos", tracking="Tagged", id_prefix="PAN"),

@@ -1,4 +1,4 @@
-"""Receive at store: the Stores Officer counts a counter receipt in before it is tagged, and a
+"""Receive at store: the Store Manager counts a counter receipt in before it is tagged, and a
 shortage opens when fewer arrived. Run from backend/:
     python -m unittest discover -s tests -t .
 """
@@ -32,7 +32,7 @@ class Receive(unittest.TestCase):
             conn.execute(text("CREATE TABLE counters (name VARCHAR(40) PRIMARY KEY, value BIGINT NOT NULL)"))
         self.db = sessionmaker(bind=engine)()
         self.req = SimpleNamespace(headers={}, client=SimpleNamespace(host="127.0.0.1"))
-        self.officer, self.admin = login("store1", "Stores Officer"), login("admin", "Administrator")
+        self.officer, self.admin = login("store1", "Store Manager"), login("admin", "Administrator")
         self.counter, self.committee = login("counter1", "Counter Staff"), login("committee1", "Committee")
         self.db.add_all([
             DonationCategory(id=1, code="CAT-1", name="Pancha", type="Material", unit="Pieces", tracking="Tagged",
@@ -207,7 +207,7 @@ class HundiReceive(unittest.TestCase):
             conn.execute(text("CREATE TABLE counters (name VARCHAR(40) PRIMARY KEY, value BIGINT NOT NULL)"))
         self.db = sessionmaker(bind=engine)()
         self.req = SimpleNamespace(headers={}, client=SimpleNamespace(host="127.0.0.1"))
-        self.officer, self.admin = login("store1", "Stores Officer"), login("admin", "Administrator")
+        self.officer, self.admin = login("store1", "Store Manager"), login("admin", "Administrator")
         self.counter, self.committee = login("counter1", "Counter Staff"), login("committee1", "Committee")
         self.db.add_all([
             DonationCategory(id=1, code="CAT-1", name="Gold", type="Material", unit="Grams", tracking="Tagged", id_prefix="GLD"),

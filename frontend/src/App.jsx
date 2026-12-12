@@ -97,8 +97,8 @@ function Guard({ k, children }) {
 // Landing screen for /admin. The money dashboard is meaningless to a Poojari, so
 // they land on their pooja queue instead. Counter Staff go to the Counter module
 // directly (Client UAT requirement). Everyone else gets the dashboard.
-// Stores Officer works only in Stores & Inventory — land on the Stores Overview.
-const LANDING = { 'Poojari': 'my-poojas', 'Counter Staff': 'counter', 'Stores Officer': 'stores/overview' }
+// Store Manager works only in Stores & Inventory — land on the Stores Overview.
+const LANDING = { 'Poojari': 'my-poojas', 'Counter Staff': 'counter', 'Store Manager': 'stores/overview' }
 function AdminHome() {
   const { user } = useAuth()
   const landing = LANDING[user?.role]

@@ -63,18 +63,18 @@ export const ACCESS = {
   'stores/report/consumables': { module: 'Stores', excludeRoles: ['Counter Staff'] },
   'stores/manual': { module: 'Stores', excludeRoles: ['Counter Staff'] },
   'stores/item': { module: 'Stores' },
-  // Store Locations: Administrator + Stores Officer open it; only the Administrator adds / edits (2026-12-10,
-  // backend stores.manage_locations) — the Stores Officer views the list
-  'stores/locations': { roles: ['Stores Officer'] },
-  // Stores Overview: the Stores Officer's landing page
-  'stores/overview': { module: 'Stores', roles: ['Stores Officer'] },
-  // Stores Day Closing: Stores Officer + Administrator close it; Committee and Accountant view / print
-  'stores/day-closing': { module: 'Stores', roles: ['Stores Officer', 'Committee', 'Accountant'] },
-  // Issue & Return (issue/return: Stores Officer + Admin; others view) · Missing Items (Committee decides lost)
+  // Store Locations: Administrator + Store Manager open it; only the Administrator adds / edits (2026-12-10,
+  // backend stores.manage_locations) — the Store Manager views the list
+  'stores/locations': { roles: ['Store Manager'] },
+  // Stores Overview: the Store Manager's landing page
+  'stores/overview': { module: 'Stores', roles: ['Store Manager'] },
+  // Stores Day Closing: Store Manager + Administrator close it; Committee and Accountant view / print
+  'stores/day-closing': { module: 'Stores', roles: ['Store Manager', 'Committee', 'Accountant'] },
+  // Issue & Return (issue/return: Store Manager + Admin; others view) · Missing Items (Committee decides lost)
   'stores/issue': { module: 'Stores', excludeRoles: ['Counter Staff'] },
   'stores/missing': { module: 'Stores', excludeRoles: ['Counter Staff'] },
-  // Purchase Requests (Stores Officer raises, Committee approves, Accountant views) · Valuables
-  // Statement (view / print) · Festival Kits (Stores Officer works, Committee views)
+  // Purchase Requests (Store Manager raises, Committee approves, Accountant views) · Valuables
+  // Statement (view / print) · Festival Kits (Store Manager works, Committee views)
 
   // ── Poojari workflow screens (Poojari + Administrator) ──
   'my-poojas': { module: 'Bookings', roles: ['Poojari'] },

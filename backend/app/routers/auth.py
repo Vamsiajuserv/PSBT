@@ -158,8 +158,11 @@ def login(body: LoginIn, request: Request, response: Response, db: Session = Dep
     # Always run a bcrypt verify (dummy hash when the user is unknown) so response
     # time does not reveal whether the username exists.
     pw_ok = verify_password(body.password, user.password_hash if user else _DUMMY_HASH)
-    if not user or not pw_ok or not user.is_active:
-        reason = "Account disabled" if (user and pw_ok and not user.is_active) else "Invalid credentials"
+    # An Officer is a name on records, never a login (2026-12-12) — refused like a wrong password
+    no_login = bool(user and user.role == "Officer")
+    if not user or not pw_ok or not user.is_active or no_login:
+        reason = ("Officer — no login" if no_login else
+                  "Account disabled" if (user and pw_ok and not user.is_active) else "Invalid credentials")
         log_action(db, username=body.username, action="LOGIN", entity="Auth",
                    detail=reason, status_="FAILURE", ip=ip)
         # Uniform 401 for wrong-credential AND disabled account (no credential oracle).

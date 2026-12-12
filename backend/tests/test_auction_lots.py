@@ -220,9 +220,9 @@ class Lots(unittest.TestCase):
 
     def test_create_and_reauction_need_an_active_officer(self):
         """The officer who receives the items and conducts the auction (2026-12-11): required, an active
-        officer from the Officers list; recorded by id and name. Nothing is taken from the store when refused."""
+        officer from the list (Officer users, 2026-12-12); recorded by id and name. Nothing is taken from the store when refused."""
         add_officer(self.db, 9002, name="Retired Officer", active=False)
-        for officer, words in ((None, "officer who will conduct"), (99, "Officers list"), (9002, "switched off")):
+        for officer, words in ((None, "officer who will conduct"), (99, "Choose the officer from the list"), (9002, "switched off")):
             self.assertIn(words, self.status(422, lambda: lots.create_stock_auction(stock([1], officer=officer), self.req,
                                                                                      self.db, self.counter)))
         self.assertEqual(self.item(1).status, "In Store")

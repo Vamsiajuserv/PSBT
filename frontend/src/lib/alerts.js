@@ -151,7 +151,7 @@ export function useAlertUnread() {
 }
 /** A new alert arrived (bell → open Alerts page) or alerts were marked read (page → bell). */
 // Stores approvals (2026-11-15): write-off, gold / silver change, stock-count shortage → Committee;
-// a rejection → Stores Officer + Administrator
+// a rejection → Store Manager + Administrator
 const KIND_TE = { Correction: 'Gold / silver correction', Weight: 'Weight changed on return' }
 function storesText(p, join) {
   const head = join(p.tag || p.code, p.item && tr(p.item), p.qty && `${p.qty} ${p.unit ? tr(p.unit) : ''}`.trim())

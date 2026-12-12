@@ -10,6 +10,7 @@ Batches & expiry: every receipt is a batch, with an optional best-before date. U
 replayed in date order and each takes from the batch that expires first (no date = last),
 so "left" per batch is always derived from the ledger — cancelling a use puts it back.
 """
+import re
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
@@ -28,8 +29,8 @@ from ..committee import member_out as _member_out   # the member chosen to appro
 
 router = APIRouter(prefix="/api/stores/consumables", tags=["consumables"])
 read = RequireModule("Stores")
-write = RequireRole(STORES_OFFICER)            # record use: Stores Officer + Administrator — Counter Staff only view (2026-11-27)
-# Cancelling a use and the start date: Administrator or the Stores Officer
+write = RequireRole(STORES_OFFICER)            # record use: Store Manager + Administrator — Counter Staff only view (2026-11-27)
+# Cancelling a use and the start date: Administrator or the Store Manager
 manage = RequireRole(STORES_OFFICER)
 START_KEY = "consumables_start_date"
 
@@ -93,7 +94,7 @@ def is_write_off(purpose: str | None) -> bool:
 def donation_arrivals(db: Session, cats: list[DonationCategory], start: date) -> list[dict]:
     """What each consumable donation brought into the store, by arrival. A donation made before the store
     started receiving consumables (2026-11-27) arrived whole on its day, with no location; a later one
-    arrives when the Stores Officer receives it (and its rest, if it was short) — until then it waits."""
+    arrives when the Store Manager receives it (and its rest, if it was short) — until then it waits."""
     by_name = {c.name: c for c in cats}
     cutoff = consumables_cutoff(db)
     dons = db.query(Donation).filter(Donation.donation_type == "Material", Donation.voided.isnot(True),
@@ -238,9 +239,17 @@ def ledger(cid: int, db: Session = Depends(get_db), user=Depends(read)):
             "start_date": str(start), "entries": out, "locations": where_kept(rows_now, names)}
 
 
-def _ledger_entries(db: Session, cat: DonationCategory, start: date, names: dict) -> list[dict]:
-    """One item's ledger rows, oldest first, each with the balance after it (Ledger and History)."""
+def _people(db: Session) -> dict:
+    """login → the person's name, for the "By" column (2026-12-12: History showed "qa_stores")."""
+    from ..models import User
+    return {u: n for u, n in db.query(User.username, User.name).all() if n}
+
+
+def _ledger_entries(db: Session, cat: DonationCategory, start: date, names: dict, people: dict | None = None) -> list[dict]:
+    """One item's ledger rows, oldest first, each with the balance after it (Ledger and History).
+    by_name: the person's name for the login in "by" (the login itself when it is not a user)."""
     cid = cat.id
+    people = _people(db) if people is None else people
     at_ = lambda lid: names.get(lid) if lid else None
     rows = []
     for a in donation_arrivals(db, [cat], start):
@@ -262,7 +271,7 @@ def _ledger_entries(db: Session, cat: DonationCategory, start: date, names: dict
     for u in db.query(ConsumableUse).filter(ConsumableUse.category_id == cid).all():
         detail = u.purpose + (f" — issued to {u.issued_to}" if u.issued_to else "") + (f" · {u.notes}" if u.notes else "")
         if u.batch_note:
-            detail += f" · {u.batch_note}"
+            detail += f" · Taken from {batch_text(u.batch_note, cat.unit)}"
         if u.status == "Cancelled":
             detail += f" · cancelled by {u.cancelled_by}: {u.cancel_reason}"
         rows.append({"date": u.used_on, "at": u.created_at, "kind": "Use", "ref": u.code, "id": u.id, "detail": detail, "source": None,
@@ -280,7 +289,8 @@ def _ledger_entries(db: Session, cat: DonationCategory, start: date, names: dict
     for r in rows:
         if r["status"] == "Active":
             bal += (r["in"] or 0) - (r["out"] or 0)
-        out.append({**r, "what": _what(r), "date": str(r["date"]) if r["date"] else None, "at": r["at"].isoformat() if r["at"] else None,
+        out.append({**r, "what": _what(r), "by_name": people.get(r.get("by"), r.get("by")),
+                    "date": str(r["date"]) if r["date"] else None, "at": r["at"].isoformat() if r["at"] else None,
                     "in": float(r["in"]) if r["in"] is not None else None,
                     "out": float(r["out"]) if r["out"] is not None else None, "balance": float(bal)})
     return out
@@ -316,14 +326,14 @@ def history(category_id: int | None = None, what: str = "", location_id: int | N
     if date_from and date_to and date_from > date_to:
         raise HTTPException(422, "The To date cannot be before the From date.")
     cats = _quantity_categories(db) if not category_id else [_quantity_category(db, category_id)]
-    start, names = _start(db), _location_names(db)
+    start, names, people = _start(db), _location_names(db), _people(db)
     place = names.get(location_id) if location_id else None
     if location_id and place is None:
         raise HTTPException(404, "Location not found")
     needle = q.strip().lower()
     rows = []
     for c in cats:
-        for e in _ledger_entries(db, c, start, names):
+        for e in _ledger_entries(db, c, start, names, people):
             w = _what(e)
             day = date.fromisoformat(e["date"]) if e["date"] else None
             if what and w != what:
@@ -332,7 +342,7 @@ def history(category_id: int | None = None, what: str = "", location_id: int | N
                 continue
             if (date_from and (not day or day < date_from)) or (date_to and (not day or day > date_to)):
                 continue
-            if needle and needle not in " ".join(str(e.get(k) or "") for k in ("ref", "donation_code", "detail", "by")).lower():
+            if needle and needle not in " ".join(str(e.get(k) or "") for k in ("ref", "donation_code", "detail", "by", "by_name")).lower():
                 continue
             rows.append({**e, "what": w, "category_id": c.id, "item": c.name, "unit": c.unit})
     rows.sort(key=lambda r: (r["date"] or "", r["at"] or ""), reverse=True)
@@ -542,7 +552,7 @@ class ExpiryIn(BaseModel):
 
 @router.put("/batches/{kind}/{bid}/expiry")
 def set_expiry(kind: str, bid: int, body: ExpiryIn, request: Request, db: Session = Depends(get_db), user=Depends(manage)):
-    """The Stores Officer adds (or corrects) a batch's best-before date later."""
+    """The Store Manager adds (or corrects) a batch's best-before date later."""
     if kind == "Donation":
         obj = db.get(Donation, bid)
         if not obj or obj.voided or obj.donation_type != "Material":
@@ -569,6 +579,29 @@ def set_expiry(kind: str, bid: int, body: ExpiryIn, request: Request, db: Sessio
 
 def _category_named(db: Session, name: str) -> DonationCategory | None:
     return db.query(DonationCategory).filter(DonationCategory.type == "Material", DonationCategory.name == name).first()
+
+
+_LOT = re.compile(r"(\S+) ([\d.]+)(?: \(best before (\d{4})-(\d{2})-(\d{2})\))?")
+
+
+def batch_text(note: str | None, unit: str | None) -> str:
+    """"Taken from MSE-0002 1 (best before 2026-10-23), MSE-0007 0.5" (as stored) →
+    "MSE-0002: 1 Liters, best before 23 Oct 2026; MSE-0007: 0.5 Liters" — the column wrapped over
+    eight lines with a raw date and no unit (2026-12-12)."""
+    if not note:
+        return "-"
+    body = note[len("Taken from "):] if note.startswith("Taken from ") else note
+    parts = []
+    for chunk in body.split(", "):
+        m = _LOT.fullmatch(chunk.strip())
+        if not m:
+            return note
+        ref, qty, y, mo, d = m.groups()
+        txt = f"{ref}: {qty}" + (f" {unit}" if unit else "")
+        if y:
+            txt += f", best before {date(int(y), int(mo), int(d)).strftime("%d %b %Y")}"
+        parts.append(txt)
+    return "; ".join(parts)
 
 
 def _taken_note(taken: list[tuple[dict, Decimal]], unit: str | None) -> str | None:
@@ -666,7 +699,7 @@ class WriteOffIn(BaseModel):
 
 @router.post("/{cid}/write-off-expired", status_code=201)
 def write_off_expired(cid: int, body: WriteOffIn, request: Request, db: Session = Depends(get_db), user=Depends(manage)):
-    """Take expired stock out of the balance (Stores Officer / Administrator, reason kept).
+    """Take expired stock out of the balance (Store Manager / Administrator, reason kept).
     It is entered as a use "Expired — written off", so it shows in the ledger and reports."""
     cat = _quantity_category(db, cid, lock=True)
     today, start = ist_today(), _start(db)
@@ -719,7 +752,7 @@ class MoveIn(BaseModel):
 @router.post("/move", status_code=201)
 def move_stock(body: MoveIn, request: Request, db: Session = Depends(get_db), user=Depends(write)):
     """Move some of a consumable to another location (Oil Room → Kitchen). The balance is unchanged; the
-    best-before dates go with it. Stores Officer + Administrator."""
+    best-before dates go with it. Store Manager + Administrator."""
     cat = _quantity_category(db, body.category_id, lock=True)
     to = db.get(StoreLocation, body.to_location_id)
     if not to or not to.active:
@@ -754,7 +787,8 @@ def _slip(db: Session, u: ConsumableUse) -> dict:
             "quantity": float(u.quantity), "purpose": u.purpose, "issued_to": u.issued_to,
             "used_on": str(u.used_on), "notes": u.notes, "issued_by": (who.name if who and who.name else u.created_by),
             "created_at": u.created_at.isoformat() if u.created_at else None, "status": u.status,
-            "cancel_reason": u.cancel_reason, "cancelled_by": u.cancelled_by, "batch_note": u.batch_note,
+            "cancel_reason": u.cancel_reason, "cancelled_by": u.cancelled_by,
+            "batch_note": ("Taken from " + batch_text(u.batch_note, cat.unit if cat else None)) if u.batch_note else None,
             "location": (db.get(StoreLocation, u.location_id).name if u.location_id and db.get(StoreLocation, u.location_id) else None)}
 
 
@@ -768,7 +802,7 @@ def use_slip(uid: int, db: Session = Depends(get_db), user=Depends(read)):
 
 @router.post("/use/{uid}/cancel")
 def cancel_use(uid: int, body: ReasonIn, request: Request, db: Session = Depends(get_db), user=Depends(manage)):
-    """Administrator or Stores Officer reverses a wrong use entry (it stays in the ledger, marked cancelled)."""
+    """Administrator or Store Manager reverses a wrong use entry (it stays in the ledger, marked cancelled)."""
     u = db.get(ConsumableUse, uid)
     if not u:
         raise HTTPException(404, "Use entry not found")
@@ -782,7 +816,7 @@ def cancel_use(uid: int, body: ReasonIn, request: Request, db: Session = Depends
 
 
 # ── Physical count (2026-11-15) ──────────────────────────────────────────────
-# The Stores Officer counts what is on the shelf. Less than the book: a "Stock count shortage" use waits
+# The Store Manager counts what is on the shelf. Less than the book: a "Stock count shortage" use waits
 # for one Committee member (never the one who counted) and only then reduces the balance. More than the
 # book: a manual entry (source Other) goes to the Committee's usual verification.
 COUNT_SHORT = "Stock count shortage"

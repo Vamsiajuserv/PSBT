@@ -4,7 +4,7 @@ import { Select } from '../common/Field.jsx'
 import { T, tr, personName, useLang } from '../../i18n/LanguageContext.jsx'
 
 // The officer present at a hundi count, or who receives the items and conducts an auction (client,
-// 2026-12-11): picked from the active officers (User Management → Officers; not logins) — never typed.
+// 2026-12-11): picked from the active officers (users of the Officer role, no login — 2026-12-12) — never typed.
 // Only recorded: the officer approves nothing. `from` = 'hundi' | 'auction' (whose list API to ask).
 // Asked afresh each time the form opens, so an officer just added in User Management shows at once
 function getOfficers(from) {
@@ -31,7 +31,7 @@ export default function OfficerSelect({ value, onChange, from = 'hundi', label =
       {error ? <div className="text-[0.6875rem] mt-1 text-red-600">{error}</div>
         : loaded && !officers.length && (
           <div className="text-[0.6875rem] mt-1 text-amber-700">
-            {tr('No officers yet — the Administrator adds them in User Management → Officers.')}
+            {tr('No officers yet — the Administrator adds them in User Management with the role Officer.')}
           </div>)}
     </div>
   )

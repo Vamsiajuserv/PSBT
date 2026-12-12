@@ -64,7 +64,7 @@ const Badge = ({ n, title, red }) => (n > 0
   : null)
 
 // Stores & Inventory: one menu definition for every role (lib/storesMenu.js), in the order
-// the work happens. The Stores Officer gets it as a flat menu under small headings — everything
+// the work happens. The Store Manager gets it as a flat menu under small headings — everything
 // one click away; everyone else gets it as the "Stores & Inventory" group, with the same headings.
 // Badges on a merged entry (tabs) add up its tabs.
 const entryBadge = (entry, badgeFor) => entry.match.reduce((sum, to) => sum + badgeFor(to), 0)
@@ -210,7 +210,7 @@ function SidebarNav({ onNavigate, collapsed }) {
   // line, so the hidden zero-width label cannot grow tall.
   const labelClass = collapsed ? 'opacity-0 w-0 overflow-hidden whitespace-nowrap' : 'opacity-100 flex-1 min-w-0 whitespace-normal break-words leading-snug'
 
-  if (user?.role === 'Stores Officer') {
+  if (user?.role === 'Store Manager') {
     return (
       <nav className={`flex-1 overflow-y-auto overflow-x-hidden sidebar-scroll py-2 transition-all duration-700 ease-[cubic-bezier(0.22,0.61,0.36,1)] ${collapsed ? 'px-0' : 'px-3'}`}>
         {storesSectionsFor(user).map((sec, i) => (

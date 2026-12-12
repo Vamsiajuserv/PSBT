@@ -35,7 +35,7 @@ class ConsumablesSourceSplit(unittest.TestCase):
             conn.execute(text("CREATE TABLE counters (name VARCHAR(40) PRIMARY KEY, value BIGINT NOT NULL)"))
         self.db = sessionmaker(bind=engine)()
         self.req = SimpleNamespace(headers={}, client=SimpleNamespace(host="127.0.0.1"))
-        self.officer, self.committee = login("store1", "Stores Officer"), login("committee1", "Committee")
+        self.officer, self.committee = login("store1", "Store Manager"), login("committee1", "Committee")
         self.db.add_all([
             DonationCategory(id=1, code="C1", name="Rice", type="Material", unit="Kg", tracking="Quantity", low_stock_level=10),
             Setting(skey=c.START_KEY, svalue=str(TODAY - timedelta(days=10))),

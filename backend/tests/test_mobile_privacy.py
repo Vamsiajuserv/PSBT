@@ -1,5 +1,5 @@
 """Devotee mobiles by role (client, 2026-12-07, app/privacy.py): Counter Staff and the Administrator see
-the full number, and since 2026-12-10 so do Committee, Stores Officer and Accountant; the Poojari gets
+the full number, and since 2026-12-10 so do Committee, Store Manager and Accountant; the Poojari gets
 "••••••4321" in every API answer.
 A masked number sent back on an auction save stands for the real one — never stored masked.
 Run from backend/:  python -m unittest discover -s tests -t .
@@ -21,7 +21,7 @@ from app.routers import misc as r
 from app.schemas import AuctionResultIn, LotResultIn
 from tests import test_auction_rules as ar
 
-FULL = ["Administrator", "Admin", "Counter Staff", "Committee", "Stores Officer", "Accountant"]   # 2026-12-10
+FULL = ["Administrator", "Admin", "Counter Staff", "Committee", "Store Manager", "Accountant"]   # 2026-12-10
 MASKED = ["Poojari"]
 
 

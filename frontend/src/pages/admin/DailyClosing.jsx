@@ -193,9 +193,9 @@ export default function DailyClosing() {
             <b>{sum.untagged_material.length} {tr('material donation(s) on this day are not tagged yet')}</b>
             <div className="text-[0.75rem] mt-0.5">{sum.untagged_material.map((d) => `${d.receipt_no} · ${personName({ name: d.donor_name }, lang)} · ${tr(d.item_name)} (${d.mode === 'weight' ? `${num(d.tagged)}/${num(d.quantity)} ${gramUnit()}` : `${d.tagged}/${num(d.quantity)}`})`).join('  ·  ')}</div>
           </div>
-          {/* Only those who tag (Stores Officer, Administrator) get the link (2026-12-08) */}
+          {/* Only those who tag (Store Manager, Administrator) get the link (2026-12-08) */}
           {canWriteStores(user) ? <Link to="/admin/stores/pending" className="shrink-0 font-semibold text-maroon-700 hover:underline">{tr('Tag them now')} →</Link>
-            : <span className="shrink-0 text-amber-800">{tr('The Stores Officer tags')}</span>}
+            : <span className="shrink-0 text-amber-800">{tr('The Store Manager tags')}</span>}
         </div>
       )}
 

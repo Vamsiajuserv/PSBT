@@ -31,7 +31,7 @@ class Base_(unittest.TestCase):
             conn.execute(text("CREATE TABLE counters (name VARCHAR(40) PRIMARY KEY, value BIGINT NOT NULL)"))
         self.db = sessionmaker(bind=engine)()
         self.req = SimpleNamespace(headers={}, client=SimpleNamespace(host="127.0.0.1"))
-        self.officer, self.admin = login("store1", "Stores Officer"), login("admin", "Administrator")
+        self.officer, self.admin = login("store1", "Store Manager"), login("admin", "Administrator")
         self.counter, self.committee = login("counter1", "Counter Staff"), login("committee1", "Committee")
         self.db.add_all([
             DonationCategory(id=1, code="CAT-1", name="Silver", type="Material", unit="Grams", tracking="Tagged",
@@ -217,7 +217,7 @@ class ReturnWeighing(Base_):
 
 
 class WriteOffRequest(Base_):
-    """2026-11-15: nobody writes a piece off alone — the Stores Officer / Administrator asks with a
+    """2026-11-15: nobody writes a piece off alone — the Store Manager / Administrator asks with a
     reason, a Committee member (never the one who asked) approves or rejects."""
     def ask(self, iid=1, user=None):
         return r.write_off(iid, r.WriteOffIn(reason="Cracked at the base", committee_member_id=approver(self.db, self.committee)),

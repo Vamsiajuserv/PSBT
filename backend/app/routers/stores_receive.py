@@ -1,13 +1,13 @@
 """Stores & Inventory — Receive at store (counter receipt / hundi custody → store count).
 
-The counter bills a material donation (RCPT-…); the Stores Officer then counts what
+The counter bills a material donation (RCPT-…); the Store Manager then counts what
 actually reached the store and confirms it. Only what was received can be tagged. If fewer
 pieces (or grams) arrived than were billed, a shortage (SHT-0001) opens: the rest can still
 be received later, or the Committee closes it with a reason — never the person who counted.
 Two people, two records: a billed piece can no longer quietly fail to reach the store.
 
 Hundi valuables go the same way once Store Custody is recorded: the Committee verified the
-count, but whoever recorded custody is not the store — the Stores Officer confirms each
+count, but whoever recorded custody is not the store — the Store Manager confirms each
 counted line (grams, pieces, or a Received tick for a line counted only by value), and one
 shortage per hundi lists every short line.
 
@@ -35,7 +35,7 @@ from .stores import (RECEIVED, SHORT, SHORT_CLOSED, WEIGHT_TOLERANCE, _category_
 
 router = APIRouter(prefix="/api/stores/receive", tags=["stores-receive"])
 read = RequireModule("Stores")
-receiver = RequireRole(STORES_OFFICER)          # count a receipt in: Stores Officer + Administrator
+receiver = RequireRole(STORES_OFFICER)          # count a receipt in: Store Manager + Administrator
 committee = RequireRole("Committee")            # close a shortage: Committee + Administrator
 
 SHORT_REASONS = ("Not handed over yet by counter", "Counted wrong at counter", "Other")

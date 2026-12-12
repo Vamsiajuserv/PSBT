@@ -33,7 +33,7 @@ class Store(unittest.TestCase):
             conn.execute(text("CREATE TABLE counters (name VARCHAR(40) PRIMARY KEY, value BIGINT NOT NULL)"))
         self.db = sessionmaker(bind=engine)()
         self.req = SimpleNamespace(headers={}, client=SimpleNamespace(host="127.0.0.1"))
-        self.officer, self.officer2 = login("store1", "Stores Officer"), login("store2", "Stores Officer")
+        self.officer, self.officer2 = login("store1", "Store Manager"), login("store2", "Store Manager")
         self.committee, self.admin = login("committee1", "Committee"), login("admin", "Administrator")
         self.db.add_all([
             DonationCategory(id=1, code="C1", name="Ghee", type="Material", unit="Kg", tracking="Quantity",
@@ -81,8 +81,8 @@ class Expiry(Store):
         self.ghee(8, 5, ref="UNDATED")
         out = self.use(7)
         self.assertEqual(self.left(), {"LATE": 8.0, "SOON": 0.0, "UNDATED": 8.0})
-        self.assertIn("SOON 5", out["slip"]["batch_note"])
-        self.assertIn("LATE 2", out["slip"]["batch_note"])
+        self.assertIn("SOON: 5 Kg", out["slip"]["batch_note"])
+        self.assertIn("LATE: 2 Kg", out["slip"]["batch_note"])
         # a use before SOON arrived could only take from LATE
         self.db.query(ConsumableUse).delete(); self.db.commit()
         self.use(4, days_ago=15)
@@ -110,7 +110,7 @@ class Expiry(Store):
         self.ghee(2, 1, ref="UNDATED")
         out = self.use(4)
         self.assertEqual(self.left(), {"OLD": 10.0, "NEW": 1.0, "UNDATED": 2.0})
-        self.assertIn("NEW 4", out["slip"]["batch_note"])
+        self.assertIn("NEW: 4 Kg", out["slip"]["batch_note"])
         self.assertNotIn("OLD", out["slip"]["batch_note"])
         self.assertTrue(self.db.query(ConsumableUse).one().fresh_only)
         # 3 Kg is still usable (NEW 1 + UNDATED 2) though 13 Kg is in stock
@@ -206,7 +206,7 @@ class Bought(Store):
 
     def test_bill_date_and_who(self):
         self.assertIn("future", self.status(422, lambda: self.buy(bill_date=TODAY + timedelta(days=1))))
-        # Manual Entries: Stores Officer and Administrator only (2026-11-16)
+        # Manual Entries: Store Manager and Administrator only (2026-11-16)
         guard = next(d for rt in r.router.routes if rt.path == "/api/stores/manual" and "POST" in rt.methods
                      for d in rt.dependant.dependencies if d.name == "user").call
         for u in (login("counter1", "Counter Staff"), self.committee, login("acc", "Accountant")):

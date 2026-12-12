@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session, object_session
 
 from ..database import get_db
 from ..helpers import IST_OFFSET, ist_today, next_code_seq, validate_pagination
-from ..models import (ConsumableUse, Donation, DonationCategory, HundiCollection, HundiCollectionItem, ManualStockEntry,
+from ..models import (ConsumableUse, Donation, DonationCategory, HundiCollection, HundiCollectionItem, ManualStockEntry, OpenSale,
                       Setting, StockItem, StockMovement, StoreLocation, StoreReceipt, User)
 from ..security import RequireModule, RequireRole, log_action, client_ip, STORES_OFFICER, ADMIN_ROLES, get_current_user
 from ..helpers import clean_mobile  # mobile / email format (2026-11-26)
@@ -25,9 +25,9 @@ from ..committee import pick_member, check_approver, member_out as _member_out  
 
 router = APIRouter(prefix="/api/stores", tags=["stores"])
 read = RequireModule("Stores")
-# Every store entry (tag, place, move…) is the Stores Officer's; Counter Staff only view stock (client, 2026-11-27)
-write = RequireRole(STORES_OFFICER)            # Stores Officer + Administrator
-# Store Locations: only the Administrator adds or edits them; the Stores Officer only views the list
+# Every store entry (tag, place, move…) is the Store Manager's; Counter Staff only view stock (client, 2026-11-27)
+write = RequireRole(STORES_OFFICER)            # Store Manager + Administrator
+# Store Locations: only the Administrator adds or edits them; the Store Manager only views the list
 # (client, 2026-12-10 — the officer used to add and rename them too).
 LOC_ADMIN_ONLY = "Only the Administrator can add or change store locations."
 
@@ -41,7 +41,7 @@ def _admin_only_locations(user):
 def manage_locations(user=Depends(get_current_user)):
     return _admin_only_locations(user)
 
-# Awaiting Placement: tagged (ID + sticker) but not yet put on a shelf — the Stores Officer
+# Awaiting Placement: tagged (ID + sticker) but not yet put on a shelf — the Store Manager
 # (or Counter / Admin) places it in a location, which makes it In Store.
 AWAITING = "Awaiting Placement"
 # Issued: lent out on an issue slip (still the temple's stock), back In Store on return.
@@ -73,7 +73,7 @@ ACT_MISSING, ACT_FOUND = "Missing", "Found"            # stock check not found /
 ON_SHELF = ("In Store", "In Open Sale")
 # Used items (2026-11-15; was "Deity-Used"): any piece that went out on an issue slip and came
 # back is marked Used, with what it was used for in its history. Only a mark — no order at
-# auction. The Stores Officer can still mark / unmark by hand (the column stays `deity_used`).
+# auction. The Store Manager can still mark / unmark by hand (the column stays `deity_used`).
 DEITY_PURPOSES = ("alankaram", "festival")          # kept for old callers; every purpose marks now
 ACT_DEITY_ON, ACT_DEITY_OFF = "Marked as used", "Used mark removed"
 # Bought items have their own entry with the shop bill ("Add Bought Items", 2026-11-15); a manual
@@ -255,7 +255,7 @@ def _next_tag(db: Session, prefix: str) -> str:
 
 
 # ── Receive at store ─────────────────────────────────────────────────────────
-# A counter receipt (material donation) is counted in by the Stores Officer before its
+# A counter receipt (material donation) is counted in by the Store Manager before its
 # pieces are tagged, so a piece billed at the counter can never quietly fail to reach the
 # store. Receipts made before the step went live (id <= the cutoff setting) count as
 # received. No setting = the step is off (every receipt is taggable, as before).
@@ -1061,6 +1061,15 @@ def list_items(q: str = "", category_id: int | None = None, status: str = "", lo
                        else "Bought" if i.manual_entry_id in bought_ids else "Other")
     _attach_came_from(db, out, rows)
     _attach_issue_and_missing(db, out)
+    # A sold piece: the sale that sold it (2026-12-12). A piece left unsold at an auction and then sold in
+    # Open Sale still carries that auction's code — the register said "Sold in AUC-…" for it.
+    sold = [i.id for i in rows if i.status == "Sold"]
+    open_rcpt = dict(db.query(OpenSale.stock_item_id, OpenSale.receipt_no)
+                     .filter(OpenSale.stock_item_id.in_(sold)).all()) if sold else {}
+    for d in out:
+        if d["status"] == "Sold":
+            d["sold_via"] = "Open Sale" if d["id"] in open_rcpt else "Auction"
+            d["open_sale_receipt"] = open_rcpt.get(d["id"])
     return {"total": total, "page": page, "size": size, "items": out}
 
 
@@ -1087,20 +1096,15 @@ def _attach_came_from(db: Session, out: list[dict], rows: list[StockItem]) -> No
 
 
 @router.get("/items/by-type")
-def items_by_type(location_id: int | None = None, origin: str = "", db: Session = Depends(get_db), user=Depends(read)):
-    """Stock Register "By item" (2026-11-16): how many pieces of each item type are in store, issued,
-    in auction / Open Sale, missing — in hand in all — and how many have gone out; grams for gold / silver."""
-    q = db.query(StockItem.category_id, StockItem.item_name, StockItem.status, func.coalesce(func.sum(StockItem.pieces), 0),
-                 func.coalesce(func.sum(StockItem.weight_g), 0), func.coalesce(func.sum(StockItem.est_value), 0)).filter(StockItem.status != MERGED)
-    if location_id:
-        q = q.filter(StockItem.location_id == location_id)
-    bought = select(ManualStockEntry.id).where(ManualStockEntry.source == BOUGHT_SOURCE)
-    if origin == "Donated":
-        q = q.filter(StockItem.source_type.in_(("Donation", "Hundi")))
-    elif origin == "Bought":
-        q = q.filter(StockItem.manual_entry_id.in_(bought))
-    elif origin == "Other":
-        q = q.filter(StockItem.source_type == "Manual", StockItem.manual_entry_id.notin_(bought))
+def items_by_type(location_id: int | None = None, origin: str = "", db: Session = Depends(get_db), user=Depends(read),
+                  q: str = "", category_id: int | None = None, deity_used: bool | None = None):
+    """Stock Register "Count by item type" (2026-11-16): how many pieces of each item type are in store, issued,
+    in auction / Open Sale, missing — in hand in all — and how many have gone out; grams for gold / silver.
+    It takes the same filters as the list of pieces (search, item type, location, source, used for the
+    deity — 2026-12-12), so switching views keeps what is filtered."""
+    query = db.query(StockItem.category_id, StockItem.item_name, StockItem.status, func.coalesce(func.sum(StockItem.pieces), 0),
+                     func.coalesce(func.sum(StockItem.weight_g), 0), func.coalesce(func.sum(StockItem.est_value), 0)).filter(StockItem.status != MERGED)
+    q = _register_filters(query, q=q, category_id=category_id, location_id=location_id, deity_used=deity_used, origin=origin)
     rows = {}
     for cid, name, status, n, grams, value in q.group_by(StockItem.category_id, StockItem.item_name, StockItem.status).all():
         r = rows.setdefault(cid, {"category_id": cid, "name": name, "in_store": 0, "issued": 0, "on_sale": 0, "missing": 0,
@@ -1537,7 +1541,7 @@ def settle_bundle(db: Session, item: StockItem, user) -> None:
 def set_deity_used(iid: int, body: DeityUsedIn, request: Request, db: Session = Depends(get_db),
                    user=Depends(RequireRole(STORES_OFFICER))):
     """Mark / unmark a piece as Deity-Used by hand (pieces used before this was tracked, or a
-    mistake) — Stores Officer + Administrator, with the occasion / reason kept in its history."""
+    mistake) — Store Manager + Administrator, with the occasion / reason kept in its history."""
     item = db.query(StockItem).filter(StockItem.id == iid).with_for_update().first()
     if not item:
         raise HTTPException(404, "Item not found")
@@ -1594,7 +1598,7 @@ def awaiting_count(db: Session = Depends(get_db), user=Depends(read)):
 @router.post("/items/{iid}/write-off")
 def write_off(iid: int, body: WriteOffIn, request: Request, db: Session = Depends(get_db),
               user=Depends(RequireRole(STORES_OFFICER))):
-    """Ask to write a damaged piece off (Stores Officer / Administrator, reason mandatory, 2026-11-15).
+    """Ask to write a damaged piece off (Store Manager / Administrator, reason mandatory, 2026-11-15).
     Nobody writes a piece off alone: it waits as Write-off Requested until a Committee member — never
     the one who asked — approves (Missing Items › approve) or rejects it (back In Store). A piece in
     Open Sale goes back to the store first (the Committee does that)."""
@@ -1691,7 +1695,7 @@ BACKDATE_DAYS = 30
 @router.post("/manual", status_code=201)
 def create_manual(body: ManualIn, request: Request, db: Session = Depends(get_db),
                   user=Depends(RequireRole(STORES_OFFICER))):
-    """One screen for stock that did not come from a donation (Stores Officer / Administrator,
+    """One screen for stock that did not come from a donation (Store Manager / Administrator,
     2026-11-16). Bought from a shop WITH a bill no. counts at once — the bill is the proof; anything
     without a bill (opening balance, old stock, a purchase with no bill…) waits for one Committee
     member to verify it."""

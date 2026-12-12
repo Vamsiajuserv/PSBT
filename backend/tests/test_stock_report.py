@@ -225,7 +225,7 @@ class Report(unittest.TestCase):
         self.assertEqual(rep.stock_report(*rng, location_id=1)["quantity"], whole)     # no location split
 
     def test_stock_check(self):
-        u = login("store1", "Stores Officer")
+        u = login("store1", "Store Manager")
         exp = rep.expected_pieces(1, self.db, u)["items"]
         self.assertEqual([i["tag_id"] for i in exp], ["PAN-00003"])                # only In Store pieces
         self.status(422, lambda: rep.record_check(rep.CheckIn(location_id=1, found_ids=[1]), self.req, self.db, u))

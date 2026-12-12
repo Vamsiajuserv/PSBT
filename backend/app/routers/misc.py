@@ -334,7 +334,7 @@ def list_hundi(q: str = "", verification: str = "", deposit: str = "",
         data["cash_amount"] = float(cash)
         data["valuables_amount"] = float(valuables_amt)
         data["challan_shared_with"] = [c for c in shared.get(r.bank_ref, []) if c != r.code] if r.bank_ref else []
-        # Receive at store: has the Stores Officer counted the valuables in yet?
+        # Receive at store: has the Store Manager counted the valuables in yet?
         sr = receipts.get(r.id)
         data["store_receive"] = (None if not (r.store_receive_required and r.valuables_status == "In Store")
                                  else {"state": sr.status if sr else "To receive", "short_code": sr.short_code if sr else None,
@@ -680,7 +680,7 @@ def store_hundi_valuables(hid: int, body: HundiStoreIn, request: Request, db: Se
     h.custody_receipt = body.custody_receipt
     h.valuables_status = "In Store"
     # The store tags the valuables straight away (Receive & Tag); if fewer reached the store
-    # than were counted, the Stores Officer records it there and the Committee closes it.
+    # than were counted, the Store Manager records it there and the Committee closes it.
     h.store_receive_required = True
     # Update status based on deposit_status
     if h.deposit_status in ("N/A", "Deposited"):

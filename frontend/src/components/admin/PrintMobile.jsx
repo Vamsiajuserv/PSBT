@@ -15,7 +15,7 @@ const EVENT = 'psbt:print-mobile'
 export const canPrintMobile = (user) => ['Admin', 'Administrator'].includes(user?.role)
 // Who sees full mobile numbers ON SCREEN (unchanged — backend FULL_MOBILE_ROLES)
 // On screen and in search: every role that deals with devotees / buyers (mirrors app/privacy.py, 2026-12-10)
-export const canSeeMobile = (user) => ['Admin', 'Administrator', 'Counter Staff', 'Committee', 'Stores Officer', 'Accountant'].includes(user?.role)
+export const canSeeMobile = (user) => ['Admin', 'Administrator', 'Counter Staff', 'Committee', 'Store Manager', 'Accountant'].includes(user?.role)
 // THE check for every download / print path: an admin who ticked "Include mobile numbers"
 export const includeMobile = (user) => printMobileOn(user)
 

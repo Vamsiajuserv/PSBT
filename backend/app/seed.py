@@ -62,8 +62,9 @@ ROLES_SEED = [
      ["Bookings", "Donations", "Hundi", "Auction", "Annadanam", "Counter", "Stores", "Reports"], True),
     ("COMMITTEE", "Committee", "Hundi verification, auction decisions and committee oversight",
      ["Hundi", "Auction", "Reports", "Stores"], True),
-    ("STORES_OFFICER", "Stores Officer", "Manages stock, tagging, consumables, store locations and stock checks",
+    ("STORES_OFFICER", "Store Manager", "Manages stock, tagging, consumables, store locations and stock checks",
      ["Stores"], True),
+    ("OFFICER", "Officer", "Named on hundi counts and auctions for the audit — no login, sees nothing", [], True),
 ]
 # Demo staff users — (name, role name, active)
 DEMO_USERS = [
@@ -282,7 +283,7 @@ USERS = [
     dict(name="P. Rao (Committee)", username="committee1", email="committee1@psbt.org", employee_id="EMP005",
          role="Committee", modules=["Hundi", "Auction", "Reports", "Stores"], password="Committee@123"),
     dict(name="S. Officer (Stores)", username="store1", email="store1@psbt.org", employee_id="EMP006",
-         role="Stores Officer", modules=["Stores"], password="Store@123"),
+         role="Store Manager", modules=["Stores"], password="Store@123"),
 ]
 
 DEVOTEES = [

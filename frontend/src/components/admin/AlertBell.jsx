@@ -2,7 +2,7 @@
 // backend app/staff_alerts.py) within about a second: the badge count goes up, a toast pops up
 // at the bottom right with a short chime, and the dropdown lists the latest ones.
 // Who gets what is decided on the server (Medical → Admin + Accountant, Gold / Silver →
-// Stores Officer + Admin, other material → Stores Officer, sponsorship / annadanam / big cash →
+// Store Manager + Admin, other material → Store Manager, sponsorship / annadanam / big cash →
 // Admin). If the live stream cannot connect, the bell re-reads the list every 30 seconds.
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'

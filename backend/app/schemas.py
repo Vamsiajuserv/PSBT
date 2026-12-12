@@ -150,7 +150,7 @@ class UserCreate(BaseModel):
     employee_id: Optional[str] = None
     role: str
     modules: list[str] = []
-    password: str = Field(..., min_length=6)
+    password: Optional[str] = None   # required for every role but Officer (no login, 2026-12-12) — checked in create_user
     is_active: bool = True
     twofa_enabled: bool = False
     poojari_id: Optional[int] = None   # Poojari role: link to the Poojari Master ("My Poojas")
@@ -162,6 +162,8 @@ class UserCreate(BaseModel):
     def validate_password(cls, v):
         """DEF-011: Password must have letters and numbers, not just special characters."""
         import re
+        if v is None or v == "":
+            return None                  # an Officer has none; other roles are refused in create_user
         if len(v) < 6:
             raise ValueError('Password must be at least 6 characters long')
         if not re.search(r'[A-Za-z]', v):

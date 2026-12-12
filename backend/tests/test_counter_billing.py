@@ -437,7 +437,7 @@ class AdvanceBooking(CounterBilling):
         self.assertIs(rb.bill(admin), admin)
         for role, modules in [("Accountant", "Bookings,Donations,Hundi,Auction,Annadanam,Counter,Stores,Reports"),
                               ("Committee", "Hundi,Auction,Reports,Stores,Counter"),
-                              ("Poojari", "Sevas,Bookings"), ("Stores Officer", "Stores")]:
+                              ("Poojari", "Sevas,Bookings"), ("Store Manager", "Stores")]:
             with self.assertRaises(HTTPException) as cm:
                 rb.bill(login(role, modules))
             self.assertEqual(cm.exception.status_code, 403, role)

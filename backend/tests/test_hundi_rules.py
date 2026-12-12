@@ -94,13 +94,13 @@ class HundiRules(unittest.TestCase):
         self.db.add(User(id=9003, employee_id="E-9003", username="cs", name="Counter Person", role="Counter Staff",
                          modules="Hundi", password_hash="x", is_active=True)); self.db.commit()
         self.assertIn("officer present", self.refused(422, lambda: self.create(officer_id=None)))
-        self.assertIn("Officers list", self.refused(422, lambda: self.create(officer_id=None, officer="Somebody Typed")))
-        self.assertIn("Officers list", self.refused(422, lambda: self.create(officer_id=99)))
-        self.assertIn("Officers list", self.refused(422, lambda: self.create(officer_id=9003)))   # a login id, not an officer
+        self.assertIn("Choose the officer from the list", self.refused(422, lambda: self.create(officer_id=None, officer="Somebody Typed")))
+        self.assertIn("Choose the officer from the list", self.refused(422, lambda: self.create(officer_id=99)))
+        self.assertIn("Choose the officer from the list", self.refused(422, lambda: self.create(officer_id=9003)))   # a login id, not an officer
         self.assertIn("officer present", self.refused(422, lambda: self.create(officer_id=None, officer=None)))
         self.assertIn("switched off", self.refused(422, lambda: self.create(officer_id=9002)))
         self.assertIn("switched off", self.refused(422, lambda: self.create(officer_id=None, officer="retired officer")))
-        self.assertIn("Officers list", self.refused(422, lambda: self.create(officer_id=None, officer="Member 1")))  # a member, not an officer
+        self.assertIn("Choose the officer from the list", self.refused(422, lambda: self.create(officer_id=None, officer="Member 1")))  # a member, not an officer
         self.assertEqual(self.create(officer_id=OFFICER_ID).officer, "Officer Rao")         # stored by name, as before
         self.assertEqual(self.create(officer_id=None, officer=" officer rao ").officer, "Officer Rao")   # older screens
         self.assertEqual(self.create(officer_id=OFFICER_ID, officer="Ignored").officer, "Officer Rao")  # the id wins

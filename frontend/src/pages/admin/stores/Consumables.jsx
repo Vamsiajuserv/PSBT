@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { X, MinusCircle, Ban, Printer, Receipt as ReceiptIcon, Trash2, Pencil, RotateCcw, ClipboardCheck, ArrowRightLeft, Clock, FileBarChart } from 'lucide-react'
-import { PageTitle, Pill, SearchInput, fmtDate, fmtStamp } from '../../../components/admin/ui.jsx'
+import { PageTitle, Pill, SearchInput, FilterField, fmtDate, fmtStamp } from '../../../components/admin/ui.jsx'
 import ExportButtons from '../../../components/common/ExportButtons.jsx'
 import { canAccessKey } from '../../../auth/access.js'
 import TabBar from '../../../components/common/TabBar.jsx'
@@ -25,7 +25,7 @@ import { useFocusRow, usePushKey } from '../../../hooks/useFocusRow.js'
 const PURPOSES = ['Nithya Pooja – Deepam', 'Abhishekam', 'Annadanam', 'Prasadam', 'Festival', 'Homam', 'Other']
 const KIND_TONE = { Donation: 'blue', 'Manual entry': 'amber', Use: 'red', Move: 'gray', 'Written off': 'orange' }
 // Where a consumable is kept (2026-11-27): "Oil Room 5 L · Kitchen 3 L"; stock from before then has no location
-const placeName = (name) => (name ? tr(name) : tr('No location'))
+const placeName = (name) => (name ? tr(name) : tr('Location not set'))   // stock from before locations (was "No location", 2026-12-12)
 const whereText = (locs, unit) => (locs || []).map((l) => `${placeName(l.location)} ${q3(l.left)} ${tr(unit || '')}`).join(' · ')
 const NONE = 'none'          // the select value for stock with no location
 // Where a receipt came from (item history "Source" filter and pill). "Opening & other" is the API's
@@ -63,7 +63,7 @@ const ledgerFileRows = (rows, unit, lang) => rows.map((e) => ({
   ref: e.donation_code ? `${e.donation_code} · ${e.ref}` : e.ref, detail: entryDetail(e, unit, lang),
   where: e.kind === 'Move' ? `${placeName(e.from)} → ${placeName(e.to)}` : e.location ? tr(e.location) : '',
   in: e.in != null ? q3(e.in) : e.waiting != null ? `(${q3(e.waiting)} ${tr('waiting')})` : '', out: e.out != null ? q3(e.out) : '',
-  balance: q3(e.balance), by: staffName(e.by),
+  balance: q3(e.balance), by: staffName(e.by_name || e.by),
 }))
 
 export function ExpiryPill({ b }) {
@@ -74,7 +74,7 @@ export default function Consumables() {
   const { user } = useAuth()
   const { lang } = useLang()
   const canWrite = canWriteStores(user)
-  const canManage = canManageStores(user)   // Administrator or Stores Officer: start date, cancel a use
+  const canManage = canManageStores(user)   // Administrator or Store Manager: start date, cancel a use
   const canReport = canAccessKey(user, 'stores/report/consumables')   // not Counter Staff
   // Balance tab = the stock in the store NOW (client, 2026-12-11): no period here — the figures for a period
   // are the Consumable Stock Report's ("Full report")
@@ -102,7 +102,7 @@ export default function Consumables() {
   // Print / download the item history as it is filtered on screen; the Audit Trail records it
   const [printHeading, setPrintHeading] = useState('')
   const ledgerFilters = () => (ledger ? [['Item', ledger.name], ['Search', lf.q], ['Show', lf.kind === 'in' ? 'Received' : lf.kind === 'out' ? 'Used' : ''],
-    ['Source', srcLabel(lf.source)], ['Location', lf.location === NONE ? 'No location' : lf.location]].filter(([, v]) => v) : [])
+    ['Source', srcLabel(lf.source)], ['Location', lf.location === NONE ? 'Location not set' : lf.location]].filter(([, v]) => v) : [])
   async function printLedger() {
     const heading = await guardExport({ screen: 'Consumable Item History', format: 'Print', start: lf.from || undefined, end: lf.to || undefined,
       filters: ledgerFilters(), count: ledgerView.rows.length, user })
@@ -327,19 +327,25 @@ export default function Consumables() {
       <ShortageApprovals onDone={load} />
       {tab === 'history' ? <ConsumableHistory items={items} tabs={subTabs} /> : tab === 'batches' ? <Batches canEdit={canManage} items={items} onWriteOff={writeOff} tabs={subTabs} /> : (
       <div className={`bg-white rounded-xl border border-gray-100 shadow-sm ${loading && data ? 'opacity-60' : ''}`}>
-        {/* one tool row (2026-12-11): tabs · search · show — Download at the right */}
-        <div className="px-4 py-3 border-b border-gray-100 flex flex-wrap items-center gap-3">
-          {subTabs}
-          <div className="w-full sm:w-56"><SearchInput value={search} onChange={setSearch} placeholder={tr('Search item')} aria-label={tr('Search')} /></div>
-          <TabBar size="sm" align="start" label={tr('Show')} value={only} onChange={setOnly}
-            items={[{ value: '', label: tr('All items') },
-              { value: 'low', label: tr('Low stock'), count: nLow || undefined, alert: true },
-              { value: 'expiring', label: tr('Expiring'), count: nExpiring || undefined, alert: true, title: tr('Expires within 30 days, or already expired') }]} />
-          {activeFilters.length > 0 && (
-            <button type="button" onClick={() => { setSearch(''); setOnly('') }} className="text-[0.8125rem] font-semibold text-maroon-700 hover:underline"><T>Clear filters</T></button>)}
-          <div className="sm:ml-auto">
-            {data && <ExportButtons label={tr('Download')} title={`${tr('Consumable Stock')} — ${fmtDate(todayISO())}${filterText ? ` — ${filterText}` : ''}`}
-              columns={fileCols} rows={fileRows} screen="Consumable Stock" noDates filters={activeFilters} />}
+        {/* the same two rows on Balance, History and Expiry (2026-12-12): the tabs with Download at the right,
+            then the labelled filters */}
+        <div className="px-4 py-3 border-b border-gray-100 space-y-3">
+          <div className="flex flex-wrap items-center gap-3">
+            {subTabs}
+            <div className="ml-auto">
+              {data && <ExportButtons label={tr('Download')} title={`${tr('Consumable Stock')} — ${fmtDate(todayISO())}${filterText ? ` — ${filterText}` : ''}`}
+                columns={fileCols} rows={fileRows} screen="Consumable Stock" noDates filters={activeFilters} />}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-end gap-3">
+            <FilterField label="Search item" className="w-full sm:w-56"><SearchInput value={search} onChange={setSearch} placeholder={tr('e.g. Ghee')} aria-label={tr('Search item')} /></FilterField>
+            <FilterField label="Show">
+              <TabBar size="sm" align="start" label={tr('Show')} value={only} onChange={setOnly}
+                items={[{ value: '', label: tr('All items') },
+                  { value: 'low', label: tr('Low stock'), count: nLow || undefined, alert: true },
+                  { value: 'expiring', label: tr('Expiring'), count: nExpiring || undefined, alert: true, title: tr('Expires within 30 days, or already expired') }]} /></FilterField>
+            {activeFilters.length > 0 && (
+              <button type="button" onClick={() => { setSearch(''); setOnly('') }} className="pb-2.5 text-[0.8125rem] font-semibold text-maroon-700 hover:underline"><T>Clear filters</T></button>)}
           </div>
         </div>
         <div className="overflow-x-auto">
@@ -366,7 +372,7 @@ export default function Consumables() {
                   <b className={`text-[1rem] ${i.low ? 'text-red-700' : i.remaining > 0 ? 'text-gray-900' : 'text-gray-400'}`}>{q3(i.remaining)}</b>
                   {' '}<span className="text-[0.8125rem] text-gray-500">{tr(i.unit || '')}</span></td>
                 <td className="px-4 py-3 text-[0.875rem] text-gray-700">{(i.locations || []).length
-                  ? (i.locations || []).map((l) => <div key={locKey(l)} className="whitespace-nowrap">{placeName(l.location)}: <span className="text-gray-500 tabular-nums">{q3(l.left)}</span></div>)
+                  ? (i.locations || []).map((l) => <div key={locKey(l)} className="whitespace-nowrap">{placeName(l.location)}: <span className="text-gray-500 tabular-nums">{q3(l.left)} {tr(i.unit || '')}</span></div>)
                   : <span className="text-gray-400">—</span>}</td>
                 <td className="px-4 py-3 whitespace-nowrap">{i.next_expiry ? <><ExpiryPill b={i.next_expiry} /><div className="text-[0.8125rem] text-gray-500 mt-0.5">{nextExpText(i)}</div></>
                   : <span className="text-[0.8125rem] text-gray-400">{i.track_expiry && i.remaining > 0 ? tr('No date entered') : '—'}</span>}</td>
@@ -510,7 +516,7 @@ export default function Consumables() {
               <div className="w-[10rem]"><label className="block text-[0.8125rem] text-gray-600 mb-1"><T>Location</T></label>
                 <Select className="input" value={lf.location} onChange={(e) => setLf({ ...lf, location: e.target.value })}>
                   <option value="">{tr('All')}</option>{ledgerPlaces.map((p) => <option key={p} value={p}>{tr(p)}</option>)}
-                  {ledgerHasNoPlace && <option value={NONE}>{tr('No location')}</option>}</Select></div>
+                  {ledgerHasNoPlace && <option value={NONE}>{tr('Location not set')}</option>}</Select></div>
               <div className="w-[9.5rem]"><label className="block text-[0.8125rem] text-gray-600 mb-1"><T>From</T></label>
                 <DateField value={lf.from} max={lf.to || undefined} onChange={(e) => setLf({ ...lf, from: e.target.value })} className="input" /></div>
               <div className="w-[9.5rem]"><label className="block text-[0.8125rem] text-gray-600 mb-1"><T>To</T></label>
@@ -540,7 +546,7 @@ export default function Consumables() {
                         {e.status === 'Waiting' && <div className="text-[0.8125rem] text-amber-700">{q3(e.waiting)} {tr(ledger.unit || '')} {tr('not received at the store yet')}</div>}
                         {e.kind !== 'Move' && e.location && <div className="text-[0.8125rem] text-gray-600">{e.kind === 'Use' ? tr('From') : tr('Kept in')}: {tr(e.location)}</div>}
                         {e.expiry_date && <div className="text-[0.8125rem] text-amber-700">{tr('Expiry date')} {fmtDate(e.expiry_date)}</div>}
-                        <div className="text-[0.8125rem] text-gray-500">{staffName(e.by)} · {fmtStamp(e.at)}</div></td>
+                        <div className="text-[0.8125rem] text-gray-500">{staffName(e.by_name || e.by)} · {fmtStamp(e.at)}</div></td>
                       <td className="px-4 py-2.5 text-right tabular-nums text-emerald-700">{e.in != null ? `+${q3(e.in)}` : ''}</td>
                       <td className={`px-4 py-2.5 text-right tabular-nums ${LEDGER_OFF[e.status] ? '' : 'text-red-600'}`}>{e.out != null ? `−${q3(e.out)}` : ''}</td>
                       <td className="px-4 py-2.5 text-right tabular-nums font-semibold">{q3(e.balance)}</td>
@@ -605,7 +611,7 @@ function IssueSlip({ slip, onClose }) {
 }
 
 // Expiry (was "Batches & Expiry", 2026-12-10): every lot (receipt) with stock left and its best-before date,
-// soonest first, for the next 7 / 30 / 90 days or all. The Stores Officer can add or correct a date
+// soonest first, for the next 7 / 30 / 90 days or all. The Store Manager can add or correct a date
 // (receipts made without one) and write off an expired lot's item right from its row.
 const WINDOWS = [['7', 'Next 7 days'], ['30', 'Next 30 days'], ['90', 'Next 90 days'], ['all', 'All with stock']]
 function Batches({ canEdit, items = [], onWriteOff, tabs }) {
@@ -658,14 +664,16 @@ function Batches({ canEdit, items = [], onWriteOff, tabs }) {
             filters={[['Expiring', winLabel], catName && ['Item', catName]].filter(Boolean)} />
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-3">
-        <TabBar size="sm" align="start" label={tr('Expiring')} value={win} onChange={setWin}
-          items={WINDOWS.map(([value, label]) => ({ value, label: tr(label), title: value === 'all' ? undefined : tr('Expired lots are always listed') }))} />
-        <div className="w-full sm:w-44">
-          <Select className="input !py-2 text-[0.875rem]" value={cat} onChange={(e) => setCat(e.target.value)} aria-label={tr('Item')}>
+      <div className="flex flex-wrap items-end gap-3">
+        <FilterField label="Item" className="w-full sm:w-48">
+          <Select className="input" value={cat} onChange={(e) => setCat(e.target.value)} aria-label={tr('Item')}>
             <option value="">{tr('All items')}</option>
             {items.map((i) => <option key={i.category_id} value={String(i.category_id)}>{tr(i.name)}</option>)}
-          </Select></div>
+          </Select></FilterField>
+        <FilterField label="Expiring">
+          <TabBar size="sm" align="start" label={tr('Expiring')} value={win} onChange={setWin}
+            items={WINDOWS.map(([value, label]) => ({ value, label: tr(label), title: value === 'all' ? undefined : tr('Expired lots are always listed') }))} /></FilterField>
+        {(cat || win !== '30') && <button type="button" onClick={() => { setCat(''); setWin('30') }} className="pb-2.5 text-[0.8125rem] font-semibold text-maroon-700 hover:underline"><T>Clear filters</T></button>}
       </div>
         <div className="text-[0.8125rem] text-gray-500">{tr('Uses take from the lot that expires first. Expired lots are always listed.')}</div>
       </div>

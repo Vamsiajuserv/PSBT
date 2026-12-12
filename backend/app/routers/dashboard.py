@@ -26,7 +26,7 @@ def _recent_friday(today: date) -> date:
 
 # The money dashboard is shown only to Administrator, Accountant and Committee
 # (frontend access.js: '' → roles Accountant, Committee). Counter Staff land on Counter,
-# Poojari on My Poojas and the Stores Officer on Stores Overview, so they never need it.
+# Poojari on My Poojas and the Store Manager on Stores Overview, so they never need it.
 dashboard_reader = RequireRole("Accountant", "Committee")
 
 

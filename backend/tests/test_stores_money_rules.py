@@ -102,7 +102,7 @@ class StockCheckList(unittest.TestCase):
         self.db.commit()
 
     def test_a_check_without_its_list_is_refused(self):
-        officer = SimpleNamespace(username="store1", name="Store1", role="Stores Officer")
+        officer = SimpleNamespace(username="store1", name="Store1", role="Store Manager")
         with self.assertRaises(HTTPException) as cm:
             sr.record_check(sr.CheckIn(location_id=1, found_ids=[]), self.req, self.db, officer)
         self.assertEqual(cm.exception.status_code, 422)

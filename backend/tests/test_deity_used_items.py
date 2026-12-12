@@ -1,6 +1,6 @@
 """Used items (was "Deity-Used Items" until 2026-11-15): pieces worn / used by the deity (alankaram, festival) are marked and offered
 first at auction. A piece back from an Alankaram / Festival issue slip is marked on return; the
-Stores Officer (or Administrator) can mark / unmark one by hand. Gold and silver stay tracked
+Store Manager (or Administrator) can mark / unmark one by hand. Gold and silver stay tracked
 only — marked, but never auctioned. Run from backend/:
     python -m unittest discover -s tests -t .
 """
@@ -31,7 +31,7 @@ class DeityUsedItems(unittest.TestCase):
             conn.execute(text("CREATE TABLE counters (name VARCHAR(40) PRIMARY KEY, value BIGINT NOT NULL)"))
         self.db = sessionmaker(bind=engine)()
         self.req = SimpleNamespace(headers={}, client=SimpleNamespace(host="127.0.0.1"))
-        self.officer, self.admin = login("store1", "Stores Officer"), login("admin", "Administrator")
+        self.officer, self.admin = login("store1", "Store Manager"), login("admin", "Administrator")
         self.counter, self.committee = login("counter1", "Counter Staff"), login("committee1", "Committee")
         self.db.add_all([
             DonationCategory(id=1, code="CAT-1", name="Cloth / Vastram", type="Material", unit="Nos", tracking="Tagged",

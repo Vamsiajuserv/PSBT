@@ -7,8 +7,8 @@ someone who was logged out sees them in the bell when they come back.
 Which donations alert whom (client decision 2026-11-13):
 
 * Medical donation (80G)          → Administrator + Accountant
-* Gold / Silver (material)        → Stores Officer + Administrator
-* Other material (oil, rice …)    → Stores Officer
+* Gold / Silver (material)        → Store Manager + Administrator
+* Other material (oil, rice …)    → Store Manager
 * Sponsorship                     → Administrator
 * Annadanam sponsorship           → Administrator
 * Cash of `alert_big_donation_amount` or more (Settings, default ₹10,000; 0 = off) → Administrator
@@ -67,7 +67,7 @@ log = logging.getLogger(__name__)
 
 ADMIN = "Administrator"
 ACCOUNTANT = "Accountant"
-STORES = "Stores Officer"
+STORES = "Store Manager"
 BIG_KEY = "alert_big_donation_amount"
 BIG_DEFAULT = Decimal(10000)
 KEEP_DAYS = 90            # alerts older than this are hidden and then deleted (client 2026-11-13)
@@ -626,7 +626,7 @@ def other_sale_alert(db: Session, s, stage: str, *, actor=None, reason: str | No
 # A Committee member approves what the store asks for: a write-off (damaged, or missing reported
 # lost), a change to a gold / silver piece (a lower weight, the weight found on return — no
 # purity since 2026-11-20, client) and a stock-count shortage. One member deciding clears it for every member; a rejection
-# tells the Stores Officer + Administrator with the reason. Called after the caller's own commit.
+# tells the Store Manager + Administrator with the reason. Called after the caller's own commit.
 STORES_TITLES = {
     "write_off": "Write-off waiting for approval",
     "change": "Gold / silver change waiting for approval",
@@ -649,13 +649,13 @@ def _stores_member(db: Session, entity: str, entity_id: int) -> int | None:
 def stores_alert(db: Session, stage: str, *, entity: str, entity_id: int, params: dict, actor=None) -> None:
     """stage: write_off | change | count | manual | shortage (→ the chosen committee member's login(s) +
     Administrator, 2026-12-10; no member on an older request → the whole Committee) · decided / settled
-    (clears it for them) · rejected (→ Stores Officer + Administrator). params: tag / code, item, what,
+    (clears it for them) · rejected (→ Store Manager + Administrator). params: tag / code, item, what,
     qty, unit, reason. Best effort."""
     try:
         by = (getattr(actor, "name", None) or getattr(actor, "username", None)) if actor else None
         p = {"stage": stage, **{k: v for k, v in params.items() if v is not None}, "by": by}
         # a count shortage is approved in Write-offs & Approvals with the rest (2026-12-07); its rejection
-        # goes back to the Stores Officer, who recounts in Consumables
+        # goes back to the Store Manager, who recounts in Consumables
         link = ("/admin/stores/consumables" if entity == "ConsumableUse" and stage == "rejected"
                 else STORES_LINKS.get(entity, "/admin/stores/missing"))
         if entity == "ManualStockEntry":     # opens the list on the entries it is about (2026-12-08)

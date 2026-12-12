@@ -48,37 +48,37 @@ const num3 = (n) => Number(n).toLocaleString('en-IN', { maximumFractionDigits: 3
 
 // Deity-Used Items: worn / used by the deity (alankaram, festival) — offered first at auction.
 export const DeityBadge = ({ item }) => (item?.deity_used
-  ? <span title={item.deity_used_note ? `${tr('Used for')} ${tr(item.deity_used_note)}` : ''} className="inline-flex items-center px-2 py-0.5 rounded-full text-[0.625rem] font-semibold bg-amber-100 text-amber-800 border border-amber-300 whitespace-nowrap">{tr('Used')}</span>
+  ? <span title={item.deity_used_note ? `${tr('Used for')} ${tr(item.deity_used_note)}` : ''} className="inline-flex items-center px-2 py-0.5 rounded-full text-[0.625rem] font-semibold bg-amber-100 text-amber-800 border border-amber-300 whitespace-nowrap">{tr('Used for deity')}</span>
   : null)
 
-// Tagging, moving, recording use: Stores Officer and Administrator. Counter Staff, Committee and Accountant
+// Tagging, moving, recording use: Store Manager and Administrator. Counter Staff, Committee and Accountant
 // only view stock (client, 2026-11-27); the Committee verifies manual entries.
-export const canWriteStores = (user) => ['Admin', 'Administrator', 'Stores Officer'].includes(user?.role)
+export const canWriteStores = (user) => ['Admin', 'Administrator', 'Store Manager'].includes(user?.role)
 export const isAdminUser = (user) => ['Admin', 'Administrator'].includes(user?.role)
 // Print a lost sticker again (same ID): store work — not the counter (client, 2026-11-27)
 export const canPrintStickers = (user) => user?.role !== 'Counter Staff'
-export const isStoresOfficer = (user) => user?.role === 'Stores Officer'
-// Cancel a consumable use, change the consumables start date: Administrator or Stores Officer
+export const isStoresOfficer = (user) => user?.role === 'Store Manager'
+// Cancel a consumable use, change the consumables start date: Administrator or Store Manager
 export const canManageStores = (user) => isAdminUser(user) || isStoresOfficer(user)
 // Open Sale: the Committee alone fixes the price; Counter Staff / Administrator sell (money).
 export const isCommitteeUser = (user) => user?.role === 'Committee'
 export const canSellOrDamage = (user) => ['Admin', 'Administrator', 'Counter Staff'].includes(user?.role)
-// Ask to write a damaged piece off: Stores Officer + Administrator; a Committee member approves (2026-11-15)
+// Ask to write a damaged piece off: Store Manager + Administrator; a Committee member approves (2026-11-15)
 export const canDamageStock = (user) => canManageStores(user)
-// Issue & Return: custody of the store — Stores Officer and Administrator only
+// Issue & Return: custody of the store — Store Manager and Administrator only
 export const canIssueStock = (user) => canManageStores(user)
-// Missing Items: mark found / report lost — Stores Officer, Administrator;
+// Missing Items: mark found / report lost — Store Manager, Administrator;
 // approve or reject a lost write-off — Committee and Administrator (never who reported it)
-export const canFollowMissing = (user) => ['Admin', 'Administrator', 'Stores Officer'].includes(user?.role)
+export const canFollowMissing = (user) => ['Admin', 'Administrator', 'Store Manager'].includes(user?.role)
 export const canDecideLost = (user) => isAdminUser(user) || user?.role === 'Committee'
-// Receive at store: the Stores Officer (or Admin) counts a counter receipt in; the Committee
+// Receive at store: the Store Manager (or Admin) counts a counter receipt in; the Committee
 // (or Admin) closes a shortage — never whoever counted it
 export const canReceiveStock = (user) => canManageStores(user)
 export const canCloseShortage = (user) => isAdminUser(user) || user?.role === 'Committee'
-// Place an Awaiting Placement piece in a location: Stores Officer, Administrator
-export const canPlaceStock = (user) => ['Admin', 'Administrator', 'Stores Officer'].includes(user?.role)
-// Purchase requests: the Stores Officer (or Admin) raises / marks received; the Committee (or
-// Admin) approves — never whoever raised it. Festival kits: Stores Officer + Admin.
+// Place an Awaiting Placement piece in a location: Store Manager, Administrator
+export const canPlaceStock = (user) => ['Admin', 'Administrator', 'Store Manager'].includes(user?.role)
+// Purchase requests: the Store Manager (or Admin) raises / marks received; the Committee (or
+// Admin) approves — never whoever raised it. Festival kits: Store Manager + Admin.
 export const canApprovePurchase = (user) => isAdminUser(user) || user?.role === 'Committee'
 
 const errText = (ex, fallback) => tr(getErrorMessage(ex, fallback)).replace(/^Value error, /, '')
@@ -155,15 +155,18 @@ export function useStoresMeta() {
   return { categories, locations, activeLocations }
 }
 
-// ── Bundle badge (2026-11-27): one tag for several pieces — "Bundle · 5 of 8 in store" ──
+// ── Bundle badge (2026-11-27): one tag for several pieces ──
+// Bundle wording (2026-12-12): "Bundle of 10" while all are on the tag, "Bundle of 10 · 4 left" after some went
+// (the old "Bundle · 0 of 10 in store" read as if pieces were lost); a part taken out of a bundle says so
 export function BundleBadge({ item }) {
   if (!item) return null
+  const cls = 'inline-flex items-center px-2 py-0.5 rounded-full text-[0.625rem] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 whitespace-nowrap'
   if (item.bundle) {
     const all = item.pieces === item.tagged_pieces
-    return <span title={tr('One tag for several pieces')} className="inline-flex items-center px-2 py-0.5 rounded-full text-[0.625rem] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 whitespace-nowrap">
-      {tr('Bundle')} · {all ? `${item.tagged_pieces} ${tr('pieces')}` : `${item.pieces} ${tr('of')} ${item.tagged_pieces} ${tr('in store')}`}</span>
+    return <span title={tr('One tag for several pieces')} className={cls}>
+      {tr('Bundle of')} {item.tagged_pieces}{all ? '' : ` · ${item.pieces} ${tr('left')}`}</span>
   }
-  if (item.bundle_id && item.pieces > 1) return <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[0.625rem] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 whitespace-nowrap">{item.pieces} {tr('pieces')}</span>
+  if (item.bundle_id && item.pieces > 1) return <span title={tr('Taken out of a bundle')} className={cls}>{item.pieces} {tr('pieces')} · {tr('from a bundle')}</span>
   return null
 }
 

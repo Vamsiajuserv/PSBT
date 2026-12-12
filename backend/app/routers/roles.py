@@ -41,7 +41,8 @@ def _mods(role: Role):
 
 # Role name → role code, for the canonical module sets in migrate._ROLE_CANON
 ROLE_CODES = {"Administrator": "ADMINISTRATOR", "Counter Staff": "COUNTER_STAFF", "Poojari": "POOJARI",
-              "Accountant": "ACCOUNTANT", "Committee": "COMMITTEE", "Stores Officer": "STORES_OFFICER"}
+              "Accountant": "ACCOUNTANT", "Committee": "COMMITTEE", "Store Manager": "STORES_OFFICER",
+              "Officer": "OFFICER"}
 
 
 def role_modules(db, role_name: str) -> str:
@@ -68,6 +69,7 @@ def _role_dict(db, r: Role, detail=False):
     d = {"id": r.id, "code": r.code, "name": r.name, "description": r.description,
          "modules": _mods(r), "active": r.active, "assigned_users": _assigned_count(db, r),
          "full_access": r.name in ADMIN_ROLES,
+         "no_login": r.name == "Officer",      # shown for clarity: named on records, never signs in (2026-12-12)
          "created_by": r.created_by, "updated_by": r.updated_by,
          "created_at": fmt_ist_datetime(r.created_at) if r.created_at else None,
          "updated_at": fmt_ist_datetime(r.updated_at) if r.updated_at else None}
@@ -122,6 +124,8 @@ def update_role(rid: int, body: RoleUpdateIn, request: Request, db: Session = De
         raise HTTPException(422, "The roles are fixed — a role cannot be switched off.")
     if r.name in ADMIN_ROLES and body.modules is not None:
         raise HTTPException(422, "The Administrator always has full access — its modules cannot be changed.")
+    if r.name == "Officer" and body.modules:
+        raise HTTPException(422, "Officers have no login — the Officer role cannot be given modules.")
     if body.modules is not None:
         r.modules = ",".join([m for m in body.modules if m in ALL_KEYS])
         # Access is enforced from user.modules — propagate the role's new module set

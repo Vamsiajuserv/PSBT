@@ -14,8 +14,6 @@ import { T, tr, personName, loginId, initialsOf, useLang } from '../../i18n/Lang
 import { sanitizeName, sanitizePhone, validateName, validatePhone, validateEmail, validatePassword, getPasswordStrength } from '../../lib/validation.js'
 import { useFilterParams } from '../../hooks/useUrlState.js'
 import ResetButton from '../../components/common/ResetButton.jsx'
-import TabBar from '../../components/common/TabBar.jsx'
-import Officers from './Officers.jsx'
 
 const AVATAR_TONES = ['bg-maroon-700', 'bg-blue-600', 'bg-emerald-600', 'bg-violet-600', 'bg-amber-600', 'bg-rose-600']
 const initials = (n) => initialsOf(n)
@@ -23,6 +21,9 @@ const tone = (n) => AVATAR_TONES[(n || '').length % AVATAR_TONES.length]
 const emptyUser = () => ({ name: '', email: '', mobile: '', role: '', is_active: true, password: '', confirm: '', poojari_id: '', designation: '' })
 // Offered for a Committee user; any other title can be typed (2026-12-11). The server sends the same list.
 const DESIGNATIONS = ['Chairman', 'Vice Chairman', 'Secretary', 'Joint Secretary', 'Treasurer', 'Trustee', 'Member']
+// Officers are users of the Officer role with NO login (2026-12-12 — the separate Officers tab went): no e-mail,
+// password or 2FA; the mobile is optional. They are the "Officer" picked on hundi counts and auctions.
+const OFFICER = 'Officer'
 
 export default function Users() {
   const { lang } = useLang()
@@ -44,9 +45,9 @@ export default function Users() {
 
   // filters - persisted in URL for state preservation across navigation
   const {
-    q, setQ, role, setRole, status, setStatus, page, setPage, tab, setTab,
+    q, setQ, role, setRole, status, setStatus, page, setPage,
   } = useFilterParams({
-    q: '', role: '', status: '', page: 1, tab: '',
+    q: '', role: '', status: '', page: 1,
   })
   const [perPage, setPerPage] = useState(10)
   // Poojari Master records — a Poojari login is linked to one so "My Poojas" can show its bookings.
@@ -151,17 +152,18 @@ export default function Users() {
     const nameResult = validateName(d.name)
     if (!nameResult.valid) errors.name = nameResult.error
 
+    const officer = d.role === OFFICER
     const phoneResult = validatePhone(d.mobile)
-    if (!phoneResult.valid) errors.mobile = phoneResult.error
+    if (!phoneResult.valid && !(officer && !(d.mobile || '').trim())) errors.mobile = phoneResult.error   // optional for an officer
 
     // Email is optional - only validate format if entered
-    if (d.email && d.email.trim()) {
+    if (!officer && d.email && d.email.trim()) {
       const emailResult = validateEmail(d.email)
       if (!emailResult.valid) errors.email = emailResult.error
     }
 
     // Password validation (DEF-011: must have letters AND numbers)
-    if (drawer.mode === 'create' || d.password) {
+    if (!officer && (drawer.mode === 'create' || d.password)) {
       const pwdResult = validatePassword(d.password, { required: drawer.mode === 'create' })
       if (!pwdResult.valid) errors.password = pwdResult.error
     }
@@ -173,26 +175,31 @@ export default function Users() {
     }
     setFieldErrors({})
 
-    if ((drawer.mode === 'create' || d.password) && d.password !== d.confirm) { setErr(tr('Passwords do not match.')); return }
+    if (!officer && (drawer.mode === 'create' || d.password) && d.password !== d.confirm) { setErr(tr('Passwords do not match.')); return }
     // the linked master record the server requires (FORM-RULES 2026-12-09)
     if (d.role === 'Poojari' && !d.poojari_id) { setErr(tr('Select the Poojari Master record this login belongs to (Linked Poojari).')); return }
     savingRef.current = true; setSaving(true)
     try {
       // Access comes from the role (Role & Access) — there are no per-user module ticks (2026-12-11)
-      const payload = { name: d.name, name_te: d.name_te?.trim() || null, email: d.email?.trim() || null, mobile: d.mobile?.trim() || null, role: d.role, is_active: d.is_active,
+      const payload = { name: d.name, name_te: d.name_te?.trim() || null, email: officer ? null : d.email?.trim() || null, mobile: d.mobile?.trim() || null, role: d.role, is_active: d.is_active,
         poojari_id: d.role === 'Poojari' && d.poojari_id ? Number(d.poojari_id) : null,
         designation: d.role === 'Committee' ? (d.designation || '').trim() || null : null }
       if (drawer.mode === 'create') {
-        const u = await UsersAPI.create({ ...payload, password: d.password })
+        const u = await UsersAPI.create(officer ? payload : { ...payload, password: d.password })
         setDrawer(null); load()
         // Receipt after save (FORM-RULES): the login name is made from the full name, so show it
-        alertDialog({
+        if (officer) alertDialog({
+          title: tr('Officer added'),
+          message: tr('An officer has no login. They can now be chosen as the Officer on hundi counts and auctions.'),
+          mono: `${tr('Name:')} ${u.name}\n${tr('Role:')} ${tr(u.role)}\n${tr('Employee ID:')} ${u.employee_id}`,
+        })
+        else alertDialog({
           title: tr('User created'),
           message: tr('Give these sign-in details to the user. They must set a new password at the first sign-in.'),
           mono: `${tr('Name:')} ${u.name}\n${tr('Role:')} ${tr(u.role)}${u.designation ? ` (${tr(u.designation)})` : ''}\n${tr('Login ID:')} ${u.username}\n${tr('Employee ID:')} ${u.employee_id}`,
         })
       } else {
-        await UsersAPI.update(d.id, { ...payload, ...(d.password ? { password: d.password } : {}) })
+        await UsersAPI.update(d.id, { ...payload, ...(d.password && !officer ? { password: d.password } : {}) })
         setDrawer(null); load(); toast(tr('User saved.'))
       }
     } catch (ex) {
@@ -208,17 +215,12 @@ export default function Users() {
       setErr(errMsg)
     } finally { savingRef.current = false; setSaving(false) }
   }
-  async function remove(u) { if (await confirmDialog({ title: tr('Delete user') + ` "${personName(u, lang)}"?`, message: tr('They will no longer be able to sign in.'), tone: 'danger', confirmLabel: tr('Delete') })) { try { await UsersAPI.remove(u.id); toast(tr('User deleted.')); load() } catch (ex) { toast(getErrorMessage(ex, tr('Failed')), 'error') } } }
+  async function remove(u) { if (await confirmDialog({ title: tr('Delete user') + ` "${personName(u, lang)}"?`, message: u.role === OFFICER ? tr('Hundi counts and auctions that name this officer keep the name.') : tr('They will no longer be able to sign in.'), tone: 'danger', confirmLabel: tr('Delete') })) { try { await UsersAPI.remove(u.id); toast(tr('User deleted.')); load() } catch (ex) { toast(getErrorMessage(ex, tr('Failed')), 'error') } } }
 
   return (
     <div>
       <PageTitle title={tr("User Management")} subtitle={tr("Manage system users, roles and access.")} />
 
-      {/* Officers (2026-12-11): named on hundi counts and auctions — not logins */}
-      {isAdmin && <TabBar label={tr('User Management')} value={tab || 'users'} onChange={(v) => setTab(v === 'users' ? '' : v)}
-        items={[{ value: 'users', label: tr('Users') }, { value: 'officers', label: tr('Officers') }]} />}
-
-      {tab === 'officers' && isAdmin ? <Officers /> : <>
 
       {/* user counts are the status filter (2026-11-15) */}
       <KpiGrid variant="chips" label={tr('Users by status')}>
@@ -281,14 +283,15 @@ export default function Users() {
                       <div className="min-w-0">
                         <span className="font-semibold text-gray-800">{personName(u, lang)}</span>
                         {u.role === 'Administrator' && <span className="ml-1.5 text-[0.625rem] font-semibold text-maroon-700 bg-maroon-50 rounded px-1.5 py-0.5"><T>Admin</T></span>}
-                        <div className="font-mono text-[0.75rem] text-gray-500">{loginId(u.username)}</div>
+                        {u.role === OFFICER ? <div className="text-[0.75rem] text-gray-400 italic"><T>No login</T></div>
+                          : <div className="font-mono text-[0.75rem] text-gray-500">{loginId(u.username)}</div>}
                       </div>
                     </div>
                   </td>
                   <td className="px-4 py-3"><div className="text-gray-700 text-[0.8125rem] break-all">{u.email}</div><div className="text-[0.6875rem] text-gray-400">{u.mobile || '—'}</div></td>
                   <td className="px-4 py-3 text-gray-600">{tr(u.role)}{u.role === 'Committee' && u.designation && <div className="text-[0.6875rem] text-gray-400">{tr(u.designation)}</div>}</td>
                   <td className="px-4 py-3"><Pill tone={u.is_active ? 'green' : 'red'}>{u.is_active ? tr('Active') : tr('Inactive')}</Pill></td>
-                  <td className="px-4 py-3 text-gray-500 text-[0.8125rem]">{fmtStamp(u.last_login)}</td>
+                  <td className="px-4 py-3 text-gray-500 text-[0.8125rem]">{u.role === OFFICER ? '—' : fmtStamp(u.last_login)}</td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2 relative">
                       {isAdmin && <button onClick={() => openEdit(u)} title={tr("Edit")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-maroon-600 hover:bg-maroon-50"><Pencil size={15} /></button>}
@@ -328,7 +331,6 @@ export default function Users() {
           </div>
         </div>
       </div>
-      </>}
 
       {drawer && (
         <div className="fixed inset-0 z-50 flex justify-end">
@@ -341,7 +343,7 @@ export default function Users() {
             <div className="px-6 py-5 space-y-4 flex-1">
               {drawer.mode === 'edit' && (
                 <div className="grid grid-cols-2 gap-3 text-[0.8125rem] bg-gray-50 border border-gray-100 rounded-lg px-3 py-2">
-                  <div><div className="text-[0.6875rem] text-gray-400"><T>Login ID</T></div><div className="font-mono text-gray-800">{drawer.data.username}</div></div>
+                  <div><div className="text-[0.6875rem] text-gray-400"><T>Login ID</T></div>{drawer.data.role === OFFICER ? <div className="text-gray-500 italic"><T>No login</T></div> : <div className="font-mono text-gray-800">{drawer.data.username}</div>}</div>
                   <div><div className="text-[0.6875rem] text-gray-400"><T>Employee ID</T></div><div className="font-mono text-gray-800">{drawer.data.employee_id}</div></div>
                 </div>
               )}
@@ -352,14 +354,14 @@ export default function Users() {
                     {fieldErrors.name && <div className="text-[0.7rem] text-red-500 mt-0.5">{fieldErrors.name}</div>}
                   </div>
                   <div><label className="label"><T>Full Name (Telugu)</T></label><input maxLength={160} className="input font-telugu" placeholder={tr("Full Name (Telugu)")} value={drawer.data.name_te || ''} onChange={(e) => setD({ name_te: sanitizeName(e.target.value) })} /><div className="text-[0.6875rem] text-gray-400 mt-1"><T>Shown when the user selects తెలుగు. Leave blank to keep the English spelling.</T></div></div>
-                  <div>
+                  {drawer.data.role !== OFFICER && <div>
                     <label className="label"><T>Email ID</T></label>
                     <input type="text" inputMode="email" autoComplete="email" maxLength={160} className={`input ${fieldErrors.email ? 'border-red-400' : ''}`} placeholder={tr("Enter email address (optional)")} value={drawer.data.email} onChange={(e) => { setFieldErrors((p) => ({ ...p, email: null })); setD({ email: e.target.value }) }} />
                     {fieldErrors.email && <div className="text-[0.7rem] text-red-500 mt-0.5">{fieldErrors.email}</div>}
-                  </div>
+                  </div>}
                   <div>
-                    <label className="label"><T>Mobile Number *</T></label>
-                    <div className="flex"><CountryCodeSelect value={drawer.data.country_code || '+91'} onChange={(e) => { setD({ country_code: e.target.value }); setFieldErrors((p) => ({ ...p, mobile: null })) }} /><input required className={`input flex-1 !rounded-l-none ${fieldErrors.mobile ? 'border-red-400' : ''}`} placeholder={tr("Mobile Number")} maxLength={getCountryDigits(drawer.data.country_code || '+91')} value={drawer.data.mobile} onChange={(e) => {
+                    <label className="label">{drawer.data.role === OFFICER ? tr('Mobile Number') : tr('Mobile Number *')}</label>
+                    <div className="flex"><CountryCodeSelect value={drawer.data.country_code || '+91'} onChange={(e) => { setD({ country_code: e.target.value }); setFieldErrors((p) => ({ ...p, mobile: null })) }} /><input required={drawer.data.role !== OFFICER} className={`input flex-1 !rounded-l-none ${fieldErrors.mobile ? 'border-red-400' : ''}`} placeholder={tr("Mobile Number")} maxLength={getCountryDigits(drawer.data.country_code || '+91')} value={drawer.data.mobile} onChange={(e) => {
                       const cleaned = sanitizePhone(e.target.value)
                       setD({ mobile: cleaned })
                       if ((drawer.data.country_code || '+91') === '+91') {
@@ -377,8 +379,12 @@ export default function Users() {
                     }} /></div>
                     {fieldErrors.mobile && <div className="text-[0.7rem] text-red-500 mt-0.5">{fieldErrors.mobile}</div>}
                   </div>
-                  <div><label className="label"><T>Role *</T></label><Select required className="input" value={drawer.data.role} onChange={(e) => setD({ role: e.target.value })}><option value="">{tr("Select Role")}</option>{roles.map((r) => <option key={r} value={r}>{tr(r)}</option>)}</Select>
-                    <div className="text-[0.6875rem] text-gray-400 mt-1"><T>What this user can open comes from the role (Role & Access).</T></div></div>
+                  <div><label className="label"><T>Role *</T></label><Select required className="input" value={drawer.data.role} onChange={(e) => setD({ role: e.target.value })}><option value="">{tr("Select Role")}</option>
+                      {/* a saved user cannot move into or out of Officer (no login) — add a new user instead */}
+                      {roles.filter((r) => drawer.mode === 'create' || (drawer.original?.role === OFFICER) === (r === OFFICER)).map((r) => <option key={r} value={r}>{tr(r)}</option>)}</Select>
+                    <div className="text-[0.6875rem] text-gray-400 mt-1">{drawer.data.role === OFFICER
+                      ? tr('An officer has no login — no email or password. Officers are chosen as the Officer on hundi counts and auctions.')
+                      : tr('What this user can open comes from the role (Role & Access).')}</div></div>
                   {drawer.data.role === 'Poojari' && (
                     <div><label className="label"><T>Linked Poojari *</T></label>
                       <Select required className="input" value={drawer.data.poojari_id} onChange={(e) => setD({ poojari_id: e.target.value })}>
@@ -396,6 +402,7 @@ export default function Users() {
                     </div>
                   )}
                   <div><label className="label"><T>Status *</T></label><Select className="input" value={drawer.data.is_active ? 'Active' : 'Inactive'} onChange={(e) => setD({ is_active: e.target.value === 'Active' })}><option value="Active">{tr("Active")}</option><option value="Inactive">{tr("Inactive")}</option></Select></div>
+                  {drawer.data.role !== OFFICER && <>
                   <div><label className="label">{tr("Password")} {drawer.mode === 'create' && '*'}</label>
                     <div className="relative"><input required={drawer.mode === 'create'} type={showPw ? 'text' : 'password'} className={`input pr-9 ${fieldErrors.password ? 'border-red-400' : ''}`} placeholder={drawer.mode === 'edit' ? tr('Leave blank to keep unchanged') : tr('Enter password')} value={drawer.data.password} onChange={(e) => { setFieldErrors((p) => ({ ...p, password: null })); setD({ password: e.target.value }) }} />
                       <button type="button" onClick={() => setShowPw(!showPw)} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400">{showPw ? <EyeOff size={15} /> : <Eye size={15} />}</button></div>
@@ -407,6 +414,7 @@ export default function Users() {
                     <div className="relative"><input required={drawer.mode === 'create'} type={showPw ? 'text' : 'password'} className="input pr-9" placeholder={tr("Confirm password")} value={drawer.data.confirm} onChange={(e) => setD({ confirm: e.target.value })} />
                       <Eye size={15} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-300" /></div>
                   </div>
+                  </>}
                 </>
               {err && <div className="text-[0.8125rem] text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">{err}</div>}
             </div>

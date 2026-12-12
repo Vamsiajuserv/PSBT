@@ -4,7 +4,7 @@ Issue & Return: tagged pieces lent out of the store for a while (a silver lamp f
 abhishekam, an ornament for alankaram) on an issue slip — who took them, for what, and by
 when they must come back. An Issued piece is still the temple's stock but not on a shelf;
 on return it goes back to the shelf it left (or another), in Good or Damaged condition.
-Only the Stores Officer and the Administrator issue and take returns.
+Only the Store Manager and the Administrator issue and take returns.
 
 Missing Items: a stock check that does not find a piece makes it Missing and opens a case.
 The case ends when the piece is found again (back In Store), or when a lost write-off —
@@ -28,8 +28,8 @@ from .stores import (ISSUED, KEPT, MISSING, WRITEOFF_REQ, ACT_ISSUED, ACT_KEPT, 
 
 router = APIRouter(prefix="/api/stores", tags=["stores-issue-missing"])
 read = RequireModule("Stores")
-custody = RequireRole(STORES_OFFICER)                      # issue / return: Stores Officer + Administrator
-finder = RequireRole(STORES_OFFICER)                      # mark found, report lost: Stores Officer + Administrator
+custody = RequireRole(STORES_OFFICER)                      # issue / return: Store Manager + Administrator
+finder = RequireRole(STORES_OFFICER)                      # mark found, report lost: Store Manager + Administrator
 committee = RequireRole("Committee")                       # approve / reject a lost write-off (+ Administrator)
 
 PURPOSES = ("Nithya pooja", "Abhishekam", "Alankaram", "Festival", "Procession", "Repair / Polish", "Other")
@@ -345,7 +345,7 @@ def _case_dict(c: MissingCase, item: StockItem | None, names: dict) -> dict:
 def _alert(db: Session, stage: str, c: MissingCase, item: StockItem | None, user, what: str | None = None,
            reason: str | None = None) -> None:
     """Stores approvals in the bell (2026-11-15): asked → Committee; decided → cleared for every member;
-    rejected → Stores Officer + Administrator."""
+    rejected → Store Manager + Administrator."""
     from ..staff_alerts import stores_alert
     stores_alert(db, stage, entity="MissingCase", entity_id=c.id, actor=user,
                  params={"tag": c.tag_id, "item": (item.description or item.item_name) if item else None,

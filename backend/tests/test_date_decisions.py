@@ -50,7 +50,7 @@ def login(username, role, modules=""):
 
 ADMIN = login("admin", "Administrator")
 COUNTER = login("counter1", "Counter Staff", "Counter,Donations,Annadanam")
-OFFICER = login("store1", "Stores Officer", "Stores")
+OFFICER = login("store1", "Store Manager", "Stores")
 MANAGER = login("manager1", "Temple Manager", "Bookings,Masters")       # any role other than the Administrator
 
 

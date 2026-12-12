@@ -32,7 +32,7 @@ const DENOM_LABEL = { Notes: 'Currency Notes' }
 const VER_TONE = { Verified: 'green', 'Pending Verification': 'blue', Rejected: 'red' }
 const DEP_TONE = { Deposited: 'green', 'Pending Deposit': 'amber', 'N/A': 'gray' }
 const VAL_TONE = { 'In Store': 'green', 'Pending Custody': 'violet' }
-// Receive at store: after custody, the Stores Officer counts the valuables in
+// Receive at store: after custody, the Store Manager counts the valuables in
 const StoreReceive = ({ r }) => (!r ? null : r.state === 'Received'
   ? <div className="text-[0.6875rem] text-emerald-700 mt-1 whitespace-nowrap">✔ {tr('Received at store')}</div>
   : r.state === 'To receive'

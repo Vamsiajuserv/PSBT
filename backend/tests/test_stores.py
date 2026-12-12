@@ -177,8 +177,8 @@ class Stores(unittest.TestCase):
         self.assertEqual(r.pending_tagging(self.db, self.counter)["total"], 0)
 
     def test_manual_entry_needs_committee(self):
-        # Manual entries: Stores Officer / Administrator since 2026-11-16 (Counter Staff no longer)
-        self.officer = SimpleNamespace(username="store1", name="Store1", role="Stores Officer", modules="Stores")
+        # Manual entries: Store Manager / Administrator since 2026-11-16 (Counter Staff no longer)
+        self.officer = SimpleNamespace(username="store1", name="Store1", role="Store Manager", modules="Stores")
         body = r.ManualIn(category_id=1, quantity=2, source="Old stock in store", location_id=1,
                           reason="Found in October audit", committee_member_id=approver(self.db, self.committee))
         m = r.create_manual(body, self.req, self.db, self.officer)
@@ -261,9 +261,9 @@ class Stores(unittest.TestCase):
 
     def test_only_the_administrator_adds_or_edits_locations(self):
         """Client, 2026-12-10 (was 2026-11-27: the officer added and renamed, only Active / Inactive was the
-        Administrator's): the Stores Officer only views Store Locations; the Administrator adds and edits."""
+        Administrator's): the Store Manager only views Store Locations; the Administrator adds and edits."""
         from app.models import StoreLocation
-        officer = login("store1", "Stores Officer")
+        officer = login("store1", "Store Manager")
         # the officer may not add — active or not — and nothing is saved
         for active in (True, False):
             self.assertIn("Only the Administrator", self.status(403, lambda: r.create_location(

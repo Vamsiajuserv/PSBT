@@ -37,7 +37,7 @@ class HundiAlerts(unittest.TestCase):
         self.u = {}
         for i, (uname, role, member) in enumerate([
                 ("admin", "Administrator", None), ("acc", "Accountant", None), ("counter1", "Counter Staff", None),
-                ("store", "Stores Officer", None), ("m1", "Committee", 1), ("m2", "Committee", 2),
+                ("store", "Store Manager", None), ("m1", "Committee", 1), ("m2", "Committee", 2),
                 ("m3", "Committee", 3), ("cm", "Committee", None)], start=1):
             self.u[uname] = User(id=i, employee_id=f"E{i}", username=uname, name=uname.upper(), role=role,
                                  modules="Hundi", password_hash="x", is_active=True, committee_member_id=member)

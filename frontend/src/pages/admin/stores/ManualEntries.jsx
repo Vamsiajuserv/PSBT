@@ -33,7 +33,7 @@ const empty = () => ({ category_id: '', quantity: '', source: SOURCES[0], donor_
 export default function ManualEntries() {
   const { user } = useAuth()
   const { lang } = useLang()
-  const canWrite = canManageStores(user)   // Stores Officer + Administrator (2026-11-16)
+  const canWrite = canManageStores(user)   // Store Manager + Administrator (2026-11-16)
   const isCommittee = user?.role === 'Committee' || ['Admin', 'Administrator'].includes(user?.role)
   const rowActs = isCommittee || canWrite         // no empty Actions column for a view-only role (2026-12-08)
   const { categories, activeLocations } = useStoresMeta()

@@ -44,7 +44,7 @@ class Placement(unittest.TestCase):
         self.db = sessionmaker(bind=engine)()
         self.req = SimpleNamespace(headers={}, client=SimpleNamespace(host="127.0.0.1"))
         self.counter = login("counter1", "Counter Staff")
-        self.officer = login("store1", "Stores Officer")
+        self.officer = login("store1", "Store Manager")
         self.db.add_all([
             DonationCategory(id=1, code="CAT-1", name="Cloth / Vastram", type="Material", unit="Nos",
                              tracking="Tagged", id_prefix="PAN", default_value=500, auctionable=True),
@@ -145,7 +145,7 @@ class Placement(unittest.TestCase):
     def test_place_guard(self):
         guard = next(d for rt in r.router.routes if rt.path == "/api/stores/items/place"
                      for d in rt.dependant.dependencies if d.name == "user").call
-        for role in ("Stores Officer", "Administrator"):
+        for role in ("Store Manager", "Administrator"):
             guard(user=login("u", role))
         for role in ("Counter Staff", "Committee", "Accountant", "Poojari"):     # Counter only views (2026-11-27)
             with self.assertRaises(HTTPException):

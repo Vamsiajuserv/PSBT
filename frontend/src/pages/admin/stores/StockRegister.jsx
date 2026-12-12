@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
-import { Boxes, Store, Gavel, BadgeIndianRupee, Archive, Search, RotateCcw, PackageOpen, XCircle, Tags, AlertTriangle, MapPin, Send, SearchX, MoreHorizontal, List, LayoutGrid, X } from 'lucide-react'
-import { PageTitle, StatTile, KpiGrid, FilterPanel, Pill, Pager, inr, num, fmtDate } from '../../../components/admin/ui.jsx'
+import { Link } from 'react-router-dom'
+import { Boxes, Store, Gavel, BadgeIndianRupee, Archive, Search, PackageOpen, XCircle, Tags, AlertTriangle, MapPin, Send, SearchX, MoreHorizontal, List, LayoutGrid, X } from 'lucide-react'
+import { PageTitle, StatTile, KpiGrid, FilterPanel, FilterField, FilterActions, Pill, Pager, inr, num, fmtDate } from '../../../components/admin/ui.jsx'
+import { useFilterParams } from '../../../hooks/useUrlState.js'
 import TabBar from '../../../components/common/TabBar.jsx'
 import { StoresAPI, getErrorMessage } from '../../../api/client.js'
 import { canAccessKey } from '../../../auth/access.js'
@@ -23,6 +24,11 @@ const CHIP = { 'In Store': [Store, '#059669'], [ISSUED]: [Send, '#8a1c1c'], 'In 
   Sold: [BadgeIndianRupee, '#2563eb'], 'Written Off': [Archive, '#6b7280'], [KEPT]: [Send, '#6b7280'],
   'Used Up': [Archive, '#6b7280'] }   // a bundle used up — without it the chip row crashed the page (2026-12-07)
 const ALWAYS = ['In Store', ISSUED, MISSING, 'Sold', 'Written Off']
+// Plain names on this screen (2026-12-12): "Issued" is "Lent out" (the menu says Items Lent Out); a piece with no
+// location yet is "Not placed yet" — the stored status values do not change
+const statusLabel = (st) => (st === ISSUED ? 'Lent out' : st === AWAITING ? 'Not placed yet' : st)
+// Source words as on Stock Reports and the menu ("Purchased Items") — 2026-12-12; the stored values stay Bought / Other
+const ORIGIN_LABEL = { Donated: 'Donated', Bought: 'Purchased', Other: 'Opening stock' }
 
 // Where a piece came from, with its proof — two short lines
 function cameFrom(r, lang) {
@@ -30,7 +36,7 @@ function cameFrom(r, lang) {
   const date = r.received_on ? fmtDate(r.received_on) : ''
   if (c.kind === 'Donated') return [`${tr('Donated')}${c.who ? ` · ${personName({ name: c.who }, lang)}` : ''}`, [sourceRef(r), date]]
   if (c.kind === 'Hundi') return [tr('Hundi'), [c.ref, date]]
-  if (c.kind === 'Bought') return [`${tr('Bought')}${c.who ? ` · ${c.who}` : ''}`, [c.bill ? `${tr('Bill')} ${c.bill}` : c.ref, date]]
+  if (c.kind === 'Bought') return [`${tr('Purchased')}${c.who ? ` · ${c.who}` : ''}`, [c.bill ? `${tr('Bill')} ${c.bill}` : c.ref, date]]
   return [tr(!c.kind || c.kind === 'Manual entry' ? 'Purchased item' : c.kind), [c.ref, c.verified_by && `${tr('verified by')} ${staffName(c.verified_by)}`]]
 }
 
@@ -66,9 +72,9 @@ export default function StockRegister() {
   const { user } = useAuth()
   const { lang } = useLang()
   const canWrite = canWriteStores(user)
-  const canDamage = canDamageStock(user)   // ask to write off: Stores Officer + Administrator (Committee approves)
-  const canPlace = canPlaceStock(user)     // Stores Officer + Administrator
-  const canIssue = canIssueStock(user)     // Stores Officer + Administrator
+  const canDamage = canDamageStock(user)   // ask to write off: Store Manager + Administrator (Committee approves)
+  const canPlace = canPlaceStock(user)     // Store Manager + Administrator
+  const canIssue = canIssueStock(user)     // Store Manager + Administrator
   const canPrint = canPrintStickers(user)  // print a sticker again: not Counter Staff (2026-11-27)
   // Issue from the register again (client, 2026-12-07): a row's Issue, or tick In Store pieces → Issue selected.
   // Items Lent Out keeps the slips and the returns.
@@ -77,21 +83,29 @@ export default function StockRegister() {
   const { categories, locations, activeLocations } = useStoresMeta()
   const tagged = categories.filter((c) => c.tracking === 'Tagged')
 
-  // ?status=In Store (from the Stores Overview), ?q=DON-… (a donation's items), ?deity_used=true (Used items) or
-  // ?origin=Bought opens the register already filtered
-  const [params] = useSearchParams()
-  const initialStatus = STATUSES.includes(params.get('status')) ? params.get('status') : ''
-  const initialDeity = ['true', 'false'].includes(params.get('deity_used')) ? params.get('deity_used') : ''
-  const initialOrigin = ['Donated', 'Bought', 'Other'].includes(params.get('origin')) ? params.get('origin') : ''
-  const NO_FILTER = { q: '', category_id: '', status: '', location_id: '', deity_used: '', origin: '', held: 'in' }
-  // a link to a donation's pieces (?q=DON-…) shows them wherever they are now; ?status=Sold opens "Gone out"
-  const initialHeld = GONE_OUT.includes(initialStatus) ? 'out' : params.get('q') ? '' : 'in'
-  const initialLocation = /^\d+$/.test(params.get('location_id') || '') ? params.get('location_id') : ''   // from Store Locations (2026-12-07)
-  const [f, setF] = useState({ ...NO_FILTER, q: params.get('q') || '', status: initialStatus, deity_used: initialDeity, origin: initialOrigin, held: initialHeld, location_id: initialLocation })
-  const [view, setView] = useState('pieces')     // pieces | byitem
+  // Clean-up (user, 2026-12-12) — the screen follows the app's list template:
+  //  • ONE row of status chips (In hand and its statuses · Gone out and its statuses) instead of the In hand /
+  //    Gone out tabs plus a second chip row;
+  //  • ONE labelled filter bar, the same for "List of pieces" and "Count by item type", with Apply + Clear like
+  //    every other register (the boxes are a draft until Apply — FilterActions marks unapplied changes);
+  //  • the filters live in the URL (survive Back / refresh). Links still open it filtered: ?status=In Store,
+  //    ?q=DON-…, ?deity_used=true, ?origin=Bought, ?location_id=3.
+  // held: '' (automatic: In hand, or everything while searching) · in · out · all
+  const {
+    q, setQ, category_id: categoryId, setCategory_id: setCategoryId, location_id: locationId, setLocation_id: setLocationId,
+    origin, setOrigin, deity_used: deityUsed, setDeity_used: setDeityUsed, applied: A, appliedKey, apply, pending, setFilters,
+  } = useFilterParams({ q: '', category_id: '', location_id: '', origin: '', deity_used: '', status: '', held: '', view: 'pieces', page: 1 },
+    { draft: ['q', 'category_id', 'location_id', 'origin', 'deity_used'] })
+  const status = STATUSES.includes(A.status) ? A.status : ''
+  const view = A.view === 'byitem' ? 'byitem' : 'pieces'
+  const held = status ? (GONE_OUT.includes(status) ? 'out' : 'in')
+    : ['in', 'out', 'all'].includes(A.held) ? A.held : (A.q ? 'all' : 'in')   // a search looks at every piece (2026-12-08)
+  const page = Math.max(1, Number(A.page) || 1)
+  const boxes = { q: A.q, category_id: /^\d+$/.test(A.category_id) ? A.category_id : '', location_id: /^\d+$/.test(A.location_id) ? A.location_id : '',
+    origin: ['Donated', 'Bought', 'Other'].includes(A.origin) ? A.origin : '', deity_used: ['true', 'false'].includes(A.deity_used) ? A.deity_used : '' }
+  const boxParams = Object.fromEntries(Object.entries(boxes).filter(([, v]) => v))
+
   const [byItem, setByItem] = useState(null)
-  const [applied, setApplied] = useState(f)
-  const [page, setPage] = useState(1)
   const [rows, setRows] = useState([])
   const [total, setTotal] = useState(0)
   const [sum, setSum] = useState(null)
@@ -106,49 +120,68 @@ export default function StockRegister() {
   const busy = useRef(false)                               // one click saves once
   const [issueFor, setIssueFor] = useState(null)   // pieces to issue
 
+  const listKey = `${appliedKey}|${status}|${held}|${page}`
   const load = useCallback(async () => {
     setLoading(true); setLoadErr('')
-    const params = Object.fromEntries(Object.entries(applied).filter(([, v]) => v !== ''))
     try {
       const [d, s] = await Promise.all([
-        StoresAPI.items({ ...params, page, size: SIZE }),
-        // the chips count what the filters show (all but the status and the In hand / Gone out tab) — 2026-12-07
-        StoresAPI.summary(Object.fromEntries(Object.entries(params).filter(([k]) => !['status', 'held'].includes(k)))),
+        StoresAPI.items({ ...boxParams, ...(status ? { status } : {}), ...(held !== 'all' ? { held } : {}), page, size: SIZE }),
+        // the chips count what the filter boxes show (not the chip itself) — 2026-12-07
+        StoresAPI.summary(boxParams),
       ])
       setRows(d.items); setTotal(d.total); setSum(s)
     } catch (ex) {
       setLoadErr(errText(ex, "Couldn't load the stock register — check your connection and retry."))
       setRows([])
     } finally { setLoading(false) }
-  }, [applied, page])
+  }, [listKey]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { load() }, [load])
   useEffect(() => {
     if (view !== 'byitem') return
     setByItem(null)
-    StoresAPI.itemsByType(Object.fromEntries(Object.entries({ location_id: applied.location_id, origin: applied.origin }).filter(([, v]) => v)))
+    StoresAPI.itemsByType(boxParams)
       .then((d) => setByItem(d.items)).catch((ex) => { setByItem([]); toast(errText(ex, 'Could not load the summary.'), 'error') })
-  }, [view, applied])
+  }, [view, appliedKey]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { StoresAPI.pending().then((r) => setPendingCount(r.total)).catch(() => setPendingCount(null)) }, [])
+  useEffect(() => { setPicked({}) }, [listKey])
 
   const by = sum?.by_status || {}
   const c = (s) => by[s]?.count ?? 0
   const pickedRows = rows.filter((r) => picked[r.id])
   const pickedAwaiting = pickedRows.filter((r) => r.status === AWAITING)
-  const issuable = (r) => r.status === 'In Store' && !(r.bundle && r.pieces < 1)
+  const emptyBundle = (r) => r.bundle && r.pieces < 1   // every piece is out in its parts (PAN-00051/2 …)
+  const issuable = (r) => r.status === 'In Store' && !emptyBundle(r)
   const pickedInStore = pickedRows.filter(issuable)
-  const showStatus = (s) => { const z = { ...f, status: s }; setF(z); setPage(1); setApplied(z) }
-  const showTab = (held) => { const z = { ...f, held, status: '' }; setF(z); setPage(1); setApplied(z); setView('pieces') }
-  const tabStatuses = applied.held === 'out' ? GONE_OUT : applied.held === 'in' ? IN_HAND : [...IN_HAND, ...GONE_OUT]
-  const tabTotal = (list) => list.reduce((n, st) => n + c(st), 0)
-  // a search looks at every piece — In hand and Gone out — so a sold or lent-out piece's ID is found too (2026-12-08)
-  const apply = () => { const z = f.q.trim() ? { ...f, held: '' } : { ...f, held: f.held || 'in' }; setF(z); setPage(1); setApplied(z) }
-  const clear = () => { const z = { ...NO_FILTER, held: applied.held || 'in' }; setF(z); setPage(1); setApplied(z) }
+  const groupTotal = (list) => list.reduce((n, st) => n + c(st), 0)
+  // the chips count PIECES, the list has one row per tag — a bundle is one row with several pieces, so the
+  // two differ; say both when they do (the chip said 56, the list "48 pieces" — 2026-12-12)
+  const shownPieces = status ? c(status) : groupTotal(held === 'out' ? GONE_OUT : held === 'all' ? [...IN_HAND, ...GONE_OUT] : IN_HAND)
+  const bundled = sum && total !== shownPieces
+  const showStatus = (st) => setFilters({ status: st, held: '', page: 1 })
+  const showGroup = (h) => setFilters({ status: '', held: h, page: 1 })
+  const doApply = () => apply({ page: 1, ...(q.trim() ? { held: 'all', status: '' } : held === 'all' && !status ? { held: '' } : {}) })
+  const clear = () => setFilters({ q: '', category_id: '', location_id: '', origin: '', deity_used: '', page: 1, ...(held === 'all' ? { held: '' } : {}) })
+  const catName = tagged.find((x) => String(x.id) === boxes.category_id)?.name
+  const locName = locations.find((l) => String(l.id) === boxes.location_id)?.name
+  // what the boxes filter now, in words — under the bar, with "Clear filters"
+  const activeText = [boxes.q && `${tr('Search')}: "${boxes.q}"`, catName && `${tr('Item type')}: ${tr(catName)}`, boxes.location_id && `${tr('Location')}: ${locName ? tr(locName) : '…'}`,
+    boxes.origin && `${tr('Source')}: ${tr(ORIGIN_LABEL[boxes.origin])}`,
+    boxes.deity_used && `${tr('Used for the deity')}: ${tr(boxes.deity_used === 'true' ? 'Yes' : 'No')}`].filter(Boolean)
   const rowActions = (r) => [
-    canIssue && issuable(r) && [tr('Issue'), Send, () => setIssueFor([r]), 'text-maroon-700'],
-    canWrite && ['In Store', 'In Open Sale'].includes(r.status) && [tr('Move to another location'), PackageOpen, () => setMoveFor({ item: r, location_id: '' }), 'text-blue-700'],
-    canPlace && r.status === AWAITING && [tr('Place in a location'), MapPin, () => setPlaceFor({ items: [r], location_id: '', note: '' }), 'text-orange-700'],
-    canDamage && ['In Store', AWAITING].includes(r.status) && [tr('Ask to write off'), XCircle, () => writeOff(r), 'text-red-600'],
+    // [menu label, icon, action, colour, short label for the row's button]
+    canIssue && issuable(r) && [tr('Issue'), Send, () => setIssueFor([r]), 'text-maroon-700', tr('Issue')],
+    canPlace && r.status === AWAITING && [tr('Place in a location'), MapPin, () => setPlaceFor({ items: [r], location_id: '', note: '' }), 'text-orange-700', tr('Place')],
+    canWrite && ['In Store', 'In Open Sale'].includes(r.status) && !emptyBundle(r) && [tr('Move to another location'), PackageOpen, () => setMoveFor({ item: r, location_id: '' }), 'text-blue-700', tr('Move')],
+    canDamage && ['In Store', AWAITING].includes(r.status) && !emptyBundle(r) && [tr('Ask to write off'), XCircle, () => writeOff(r), 'text-red-600', tr('Write off')],
   ].filter(Boolean)
+  // the notices that used to be loose links over the filters — one small box (2026-12-12)
+  const notices = sum ? [
+    canTag && pendingCount > 0 && { key: 'tag', text: `${num(pendingCount)} ${tr('donation receipt(s) are waiting to be tagged')}`, to: '/admin/stores/pending', go: tr('Tag now') },
+    sum.deity_used_in_store > 0 && { key: 'deity', text: `${num(sum.deity_used_in_store)} ${tr('piece(s) used for the deity are back in the store')}`, go: tr('Show them'),
+      run: () => setFilters({ q: '', category_id: '', location_id: '', origin: '', deity_used: 'true', status: 'In Store', held: '', view: 'pieces', page: 1 }) },
+    canAccessKey(user, 'stores/manual') && sum.pending_manual > 0 && { key: 'manual', text: `${num(sum.pending_manual)} ${tr('purchased item(s) waiting for committee')}`,
+      to: '/admin/stores/manual?status=Pending%20Verification', go: tr('Open') },
+  ].filter(Boolean) : []
 
   async function writeOff(item) {
     const res = await promptDialog({
@@ -193,6 +226,11 @@ export default function StockRegister() {
     finally { busy.current = false; setPlacing(false) }
   }
 
+  const chip = (st) => (
+    <StatTile key={st} icon={(CHIP[st] || [Boxes])[0]} color={(CHIP[st] || [, '#6b7280'])[1]} title={tr(statusLabel(st))} value={sum ? num(c(st)) : '—'}
+      active={status === st} onClick={() => showStatus(st)} />)
+  const shownIn = (list) => list.filter((st) => !sum || c(st) > 0 || ALWAYS.includes(st))
+
   return (
     <div>
       {/* 2026-12-08 (client): the "Track item" box went — the search below finds a piece by its ID (or a sticker
@@ -208,129 +246,149 @@ export default function StockRegister() {
             {pickedInStore.length ? `${tr('Issue selected')} (${pickedInStore.length})` : tr('Issue items')}</button>}
         </span>} />
 
-      {/* In hand / Gone out (2026-11-16); the chips are that tab's statuses — click one to list just those pieces.
-          Both small bars are the shared TabBar: In hand / Gone out at the left, Pieces / By item at the right
-          (2026-12-11 — they floated in the middle of the page before) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-        <TabBar size="sm" align="start" label={tr('Show')} value={view === 'pieces' ? applied.held : null} onChange={showTab}
-          items={[['in', tr('In hand'), IN_HAND], ['out', tr('Gone out'), GONE_OUT]].map(([k, label, list]) => ({ value: k, label, count: sum ? num(tabTotal(list)) : '—' }))} />
-        <TabBar size="sm" align="start" iconOnlyOnPhone label={tr('View')} value={view} onChange={setView}
-          items={[['pieces', tr('Pieces'), List], ['byitem', tr('By item'), LayoutGrid]].map(([k, label, Icon]) => ({ value: k, label, icon: Icon }))} />
-      </div>
-      {view === 'pieces' && <KpiGrid variant="chips" label={tr('Pieces by status')}>
-        <StatTile icon={Boxes} color="#8a1c1c" title={tr('All')} value={sum ? num(tabTotal(tabStatuses)) : '—'} active={!applied.status} onClick={() => showStatus('')} />
-        {tabStatuses.filter((st) => !sum || c(st) > 0 || ALWAYS.includes(st)).map((st) => (
-          <StatTile key={st} icon={(CHIP[st] || [Boxes])[0]} color={(CHIP[st] || [, '#6b7280'])[1]} title={tr(st)} value={sum ? num(c(st)) : '—'}
-            active={applied.status === st} onClick={() => showStatus(st)} />))}
-      </KpiGrid>}
-
-      {/* 2026-12-08: the "Register balances" bar shows only when the numbers do not add up; the "waiting" links
-          are a small line, only when there is something waiting */}
+      {/* 2026-12-08: the "Register balances" bar shows only when the numbers do not add up */}
       {sum && !sum.balanced && (
         <div className="mb-3 inline-flex items-center gap-1.5 text-[0.8125rem] font-semibold rounded-lg px-4 py-2 border bg-red-50 border-red-200 text-red-700">
-          <AlertTriangle size={15} />{tr('Received')} {num(sum.received)} ≠ {STATUSES.map((st) => `${tr(st)} ${num(c(st))}`).join(' + ')}</div>)}
-      {sum && ((canTag && pendingCount > 0) || sum.deity_used_in_store > 0 || (canAccessKey(user, 'stores/manual') && sum.pending_manual > 0)) && (
-        <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[0.8125rem]">
-          {canTag && pendingCount > 0 && <Link to="/admin/stores/pending" className="text-amber-800 font-semibold hover:underline">{num(pendingCount)} {tr('receipt(s) waiting to be tagged')} →</Link>}
-          {sum.deity_used_in_store > 0 && <button onClick={() => { const z = { ...NO_FILTER, deity_used: 'true', status: 'In Store' }; setF(z); setPage(1); setApplied(z) }} className="text-amber-800 font-semibold hover:underline">{num(sum.deity_used_in_store)} {tr('used item(s) in store')} →</button>}
-          {canAccessKey(user, 'stores/manual') && sum.pending_manual > 0 && <Link to="/admin/stores/manual?status=Pending%20Verification" className="text-amber-800 font-semibold hover:underline">{num(sum.pending_manual)} {tr('purchased item(s) waiting for committee')} →</Link>}
-        </div>
-      )}
+          <AlertTriangle size={15} />{tr('Received')} {num(sum.received)} ≠ {STATUSES.map((st) => `${tr(statusLabel(st))} ${num(c(st))}`).join(' + ')}</div>)}
+      {notices.length > 0 && (
+        <div role="status" className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-[0.8125rem] text-amber-900 space-y-1">
+          {notices.map((n) => (
+            <div key={n.key} className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <AlertTriangle size={14} className="text-amber-600 shrink-0" aria-hidden="true" /><span>{n.text}</span>
+              {n.to ? <Link to={n.to} className="font-semibold text-maroon-700 hover:underline">{n.go} →</Link>
+                : <button type="button" onClick={n.run} className="font-semibold text-maroon-700 hover:underline">{n.go} →</button>}
+            </div>))}
+        </div>)}
+
+      {/* ONE row of status chips (2026-12-12): what the temple holds, then what has left for good */}
+      {view === 'pieces' && <KpiGrid variant="chips" label={tr('Pieces by status')} className="mb-3 items-center">
+        <StatTile icon={Boxes} color="#8a1c1c" title={tr('All')} value={sum ? num(groupTotal([...IN_HAND, ...GONE_OUT])) : '—'}
+          active={!status && held === 'all'} onClick={() => showGroup('all')} />
+        {/* each group stays together when the row wraps: In hand and its statuses, then Gone out and its statuses */}
+        <span className="inline-flex flex-wrap sm:flex-wrap max-sm:flex-nowrap gap-2 shrink-0 sm:pl-2 sm:border-l sm:border-gray-200">
+          <StatTile icon={Store} color="#059669" title={tr('In hand')} sub={tr('Everything the temple still holds')} value={sum ? num(groupTotal(IN_HAND)) : '—'}
+            active={!status && held === 'in'} onClick={() => showGroup('in')} />
+          {shownIn(IN_HAND).map(chip)}
+        </span>
+        <span className="inline-flex flex-wrap sm:flex-wrap max-sm:flex-nowrap gap-2 shrink-0 sm:pl-2 sm:border-l sm:border-gray-200">
+          <StatTile icon={Archive} color="#6b7280" title={tr('Gone out')} sub={tr('Sold, written off or kept — no longer with the temple')} value={sum ? num(groupTotal(GONE_OUT)) : '—'}
+            active={!status && held === 'out'} onClick={() => showGroup('out')} />
+          {shownIn(GONE_OUT).map(chip)}
+        </span>
+      </KpiGrid>}
 
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
-        <FilterPanel active={[applied.q, applied.category_id, applied.location_id, applied.deity_used, applied.origin].filter(Boolean).length}>
+        {/* the view first, like Balance · History · Expiry on Consumable Stock */}
+        <div className="px-5 pt-4 flex flex-wrap items-center justify-between gap-2">
+          <TabBar size="sm" align="start" iconOnlyOnPhone label={tr('View')} value={view} onChange={(v) => setFilters({ view: v, page: 1 })}
+            items={[['pieces', tr('List of pieces'), List], ['byitem', tr('Count by item type'), LayoutGrid]].map(([k, label, Icon]) => ({ value: k, label, icon: Icon }))} />
+          {view === 'pieces' && !loading && !loadErr && <span className="text-[0.8125rem] text-gray-500" title={bundled ? tr('A bundle is one entry with several pieces') : undefined}>{bundled ? `${num(total)} ${tr('entries')} · ${num(shownPieces)} ${tr('pieces')}` : `${num(total)} ${tr(total === 1 ? 'piece' : 'pieces')}`}</span>}
+        </div>
+        <FilterPanel active={activeText.length}>
         <div className="px-5 py-4 flex flex-wrap items-end gap-3">
-          {view === 'pieces' && <div className="flex-1 min-w-[12rem]"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Search ID, donor, receipt or bill</T></label>
+          <FilterField label="Search ID, donor, receipt or bill" className="flex-1 min-w-[12rem]">
             <div className="relative"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-              <input className="input !pl-9" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} onKeyDown={(e) => e.key === 'Enter' && apply()} placeholder={tr('PAN-00003, donor name, DON-… or RCPT-…')} /></div></div>}
-          {view === 'pieces' && <div className="w-[9rem]"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Item type</T></label>
-            <Select className="input" value={f.category_id} onChange={(e) => setF({ ...f, category_id: e.target.value })}><option value="">{tr('All')}</option>{tagged.map((x) => <option key={x.id} value={x.id}>{tr(x.name)}</option>)}</Select></div>}
-          <div className="w-[9rem]"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Location</T></label>
-            <Select className="input" value={f.location_id} onChange={(e) => setF({ ...f, location_id: e.target.value })}><option value="">{tr('All')}</option>{locations.map((l) => <option key={l.id} value={l.id}>{tr(l.name)}</option>)}</Select></div>
-          <div className="w-[8.5rem]"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Source</T></label>
-            <Select className="input" value={f.origin} onChange={(e) => setF({ ...f, origin: e.target.value })}><option value="">{tr('All')}</option>
-              <option value="Donated">{tr('Donated')}</option><option value="Bought">{tr('Bought')}</option><option value="Other">{tr('Opening / old stock')}</option></Select></div>
-          {view === 'pieces' && <div className="w-[7rem]"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Used</T></label>
-            <Select className="input" value={f.deity_used} onChange={(e) => setF({ ...f, deity_used: e.target.value })}><option value="">{tr('All')}</option>
-              <option value="true">{tr('Used')}</option><option value="false">{tr('Not used')}</option></Select></div>}
-          <div className="flex gap-2 shrink-0">
-            <button onClick={apply} className="btn-maroon !py-2.5"><Search size={14} />{' '}<T>Apply</T></button>
-            <button onClick={clear} className="btn-outline !py-2.5"><RotateCcw size={14} />{' '}<T>Clear</T></button>
-          </div>
+              <input className="input !pl-9" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && doApply()} placeholder={tr('e.g. PAN-00003 or a name')} /></div></FilterField>
+          <FilterField label="Item type" className="w-[10rem]">
+            <Select className="input" value={categoryId} onChange={(e) => setCategoryId(e.target.value)}><option value="">{tr('All')}</option>{tagged.map((x) => <option key={x.id} value={x.id}>{tr(x.name)}</option>)}</Select></FilterField>
+          <FilterField label="Location" className="w-[9rem]">
+            <Select className="input" value={locationId} onChange={(e) => setLocationId(e.target.value)}><option value="">{tr('All')}</option>{locations.map((l) => <option key={l.id} value={l.id}>{tr(l.name)}</option>)}</Select></FilterField>
+          <FilterField label="Source" className="w-[9rem]">
+            <Select className="input" value={origin} onChange={(e) => setOrigin(e.target.value)}><option value="">{tr('All')}</option>
+              {Object.entries(ORIGIN_LABEL).map(([v, l]) => <option key={v} value={v}>{tr(l)}</option>)}</Select></FilterField>
+          <FilterField label="Used for the deity" className="w-[9rem]">
+            <Select className="input" value={deityUsed} onChange={(e) => setDeityUsed(e.target.value)}><option value="">{tr('All')}</option>
+              <option value="true">{tr('Yes')}</option><option value="false">{tr('No')}</option></Select></FilterField>
+          <FilterActions onApply={doApply} onClear={clear} pending={pending} />
         </div>
         </FilterPanel>
+        {activeText.length > 0 && (
+          <div className="px-5 pb-3 -mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.8125rem] text-gray-600">
+            <span className="font-semibold text-gray-700">{tr('Filtered by')}:</span><span>{activeText.join(' · ')}</span>
+            <button type="button" onClick={clear} className="font-semibold text-maroon-700 hover:underline"><T>Clear filters</T></button>
+          </div>)}
         {view === 'byitem' ? (
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto border-t border-gray-100">
           <table className="w-full text-sm">
             <thead><tr className="bg-gray-50/70 text-left text-[0.6875rem] uppercase tracking-wide text-gray-700">
               <th className="px-4 py-3 font-semibold">{tr('Item type')}</th>
-              {[tr('In Store'), tr('Issued'), tr('In auction / sale'), tr('Missing'), tr('In hand'), tr('Gone out')].map((h) => <th key={h} className="px-4 py-3 font-semibold text-right whitespace-nowrap">{h}</th>)}
+              {[tr('In Store'), tr('Lent out'), tr('In auction / sale'), tr('Missing'), tr('In hand'), tr('Gone out')].map((h) => <th key={h} className="px-4 py-3 font-semibold text-right whitespace-nowrap">{h}</th>)}
             </tr></thead>
             <tbody className="divide-y divide-gray-100">
               {(byItem || []).map((x) => (
                 <tr key={x.category_id} className="hover:bg-gray-50/60 cursor-pointer" title={tr('Show these pieces')}
-                  onClick={() => { const z = { ...NO_FILTER, category_id: String(x.category_id), location_id: applied.location_id, origin: applied.origin, held: 'in' }; setF(z); setPage(1); setApplied(z); setView('pieces') }}>
+                  onClick={() => setFilters({ category_id: String(x.category_id), view: 'pieces', status: '', held: '', page: 1 })}>
                   <td className="px-4 py-3 font-semibold text-maroon-800">{tr(x.name)}</td>
                   {[x.in_store, x.issued, x.on_sale, x.missing].map((n, i) => <td key={i} className={`px-4 py-3 text-right tabular-nums ${n ? (i === 3 ? 'text-red-700 font-semibold' : 'text-gray-800') : 'text-gray-300'}`}>{num(n)}</td>)}
                   <td className="px-4 py-3 text-right tabular-nums font-bold text-gray-900">{num(x.in_hand)}
                     {x.weighed && x.grams_in_hand > 0 && <span className="block text-[0.6875rem] font-normal text-gray-500">{num(x.grams_in_hand)} {gramUnit()}</span>}</td>
                   <td className={`px-4 py-3 text-right tabular-nums ${x.gone_out ? 'text-gray-600' : 'text-gray-300'}`}>{num(x.gone_out)}</td>
                 </tr>))}
-              {!(byItem || []).length && <TableStates colSpan={7} loading={byItem === null} empty={(canWrite ? tr('No pieces found. Tag items from Donation Items.') : tr('No pieces found.'))} />}
+              {!(byItem || []).length && <TableStates colSpan={7} loading={byItem === null}
+                empty={activeText.length ? tr('Nothing matches these filters.') : canWrite ? tr('No pieces found. Tag items from Donation Items.') : tr('No pieces found.')} />}
             </tbody>
           </table>
+          {(byItem || []).length > 0 && <div className="px-5 py-3 border-t border-gray-100 text-[0.75rem] text-gray-500">{tr('Click an item type to list its pieces.')}</div>}
         </div>
         ) : (
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto border-t border-gray-100">
           <table className="w-full text-sm">
             <thead><tr className="bg-gray-50/70 text-left text-[0.6875rem] uppercase tracking-wide text-gray-700">
-              {canPick && <th className="px-3 py-3 w-8"><Checkbox checked={rows.length > 0 && rows.every((r) => picked[r.id])} onChange={() => { const all = rows.every((r) => picked[r.id]); setPicked(all ? {} : Object.fromEntries(rows.map((r) => [r.id, true]))) }} /></th>}
+              {canPick && <th className="px-3 py-3 w-8"><Checkbox aria-label={tr('Select all')} checked={rows.length > 0 && rows.every((r) => picked[r.id])} onChange={() => { const all = rows.every((r) => picked[r.id]); setPicked(all ? {} : Object.fromEntries(rows.map((r) => [r.id, true]))) }} /></th>}
               <th className="px-3 py-3 font-semibold">{tr('Piece')}</th>
               <th className="px-3 py-3 font-semibold">{tr('Came from')}</th>
               <th className="px-3 py-3 font-semibold">{tr('Where now')}</th>
               <th className="px-3 py-3 font-semibold">{tr('Status')}</th>
               <th className="px-3 py-3 font-semibold text-right">{tr('Value')}</th>
-              <th className="px-3 py-3 w-20" aria-label={tr('Actions')} />
+              <th className="px-3 py-3" aria-label={tr('Actions')} />
             </tr></thead>
             <tbody className="divide-y divide-gray-100">
               {rows.map((r) => {
                 const [from, proof] = cameFrom(r, lang)
+                const [main, ...more] = rowActions(r)
                 return (
                 <tr key={r.id} className="hover:bg-gray-50/60 align-top">
-                  {canPick && <td className="px-3 py-3"><Checkbox checked={!!picked[r.id]} onChange={() => setPicked((p) => ({ ...p, [r.id]: !p[r.id] }))} /></td>}
-                  <td className="px-3 py-3"><div className="flex items-center gap-2 flex-wrap"><Link className="font-mono text-[0.78rem] text-maroon-700 font-semibold hover:underline whitespace-nowrap" to={itemPath(r.tag_id)}>{r.tag_id}</Link>
+                  {canPick && <td className="px-3 py-3"><Checkbox aria-label={r.tag_id} checked={!!picked[r.id]} onChange={() => setPicked((p) => ({ ...p, [r.id]: !p[r.id] }))} /></td>}
+                  <td className="px-3 py-3"><div className="flex items-center gap-2 flex-wrap"><Link className="font-mono text-[0.78rem] text-maroon-700 font-semibold hover:underline whitespace-nowrap" title={tr('Open its history')} to={itemPath(r.tag_id)}>{r.tag_id}</Link>
                     <BundleBadge item={r} />{r.deity_used && <DeityBadge item={r} />}</div>
                     <div className="text-[0.8125rem] font-semibold text-gray-800 mt-0.5">{tr(r.description || r.item_name)}</div>
                     <div className="text-[0.6875rem] text-gray-500">{[r.description && tr(r.item_name), tr(r.details), r.weight_g ? `${num(r.weight_g)} ${gramUnit()}` : ''].filter(Boolean).join(' · ')}</div></td>
                   <td className="px-3 py-3 min-w-[11rem]"><div className="text-[0.8125rem] text-gray-800">{from}</div>
                     <div className="text-[0.6875rem] text-gray-500">{proof.filter(Boolean).join(' · ')}</div></td>
-                  <td className="px-3 py-3 min-w-[8rem] text-[0.8125rem] text-gray-700">{['In Store', 'In Open Sale'].includes(r.status) ? tr(r.location || '—')
+                  <td className="px-3 py-3 min-w-[8rem] text-[0.8125rem] text-gray-700">{emptyBundle(r) ? <span className="text-gray-500">{tr('All its pieces are out in parts')}<span className="block text-[0.6875rem]">{tr('Shelf')}: {tr(r.location || '—')}</span></span>
+                    : ['In Store', 'In Open Sale'].includes(r.status) ? tr(r.location || '—')
                     : r.status === AWAITING ? <span className="text-orange-700">{tr('Not placed yet')}</span>
                     : r.status === ISSUED && r.issue ? <span className="text-maroon-800">{tr('With')} {staffName(r.issue.issued_to)}
                         <span className="block text-[0.6875rem] text-gray-500">{canAccessKey(user, 'stores/issue') ? <Link to="/admin/stores/issue" className="font-mono hover:underline">{r.issue.code}</Link> : <span className="font-mono">{r.issue.code}</span>}{r.issue.return_by ? <> · {tr('return by')} {fmtDate(r.issue.return_by)}</> : null}</span></span>
                     : r.status === 'In Auction' ? <span>{tr('In auction')}{r.last_auction_code && <span className="block text-[0.6875rem] font-mono text-gray-500">{r.last_auction_code}</span>}</span>
                     : [MISSING, WRITEOFF_REQ].includes(r.status) ? <span className="text-red-700">{tr('Last at')} {tr(r.location || '—')}
                         {r.missing && <span className="block text-[0.6875rem] text-gray-500">{canAccessKey(user, 'stores/missing') ? <Link to="/admin/stores/missing" className="font-mono hover:underline">{r.missing.check_code}</Link> : <span className="font-mono">{r.missing.check_code}</span>} · {tr(r.missing.status)}</span>}</span>
+                    : r.status === 'Sold' && r.sold_via === 'Open Sale' ? <span className="text-gray-500">{tr('Sold in Open Sale')}{r.open_sale_receipt && <span className="block text-[0.6875rem] font-mono">{r.open_sale_receipt}</span>}</span>
                     : r.status === 'Sold' && r.last_auction_code ? <span className="text-gray-500">{tr('Sold in')} <span className="font-mono text-[0.75rem]">{r.last_auction_code}</span></span>
                     : <span className="text-gray-300">—</span>}</td>
-                  <td className="px-3 py-3"><Pill tone={STATUS_TONE[r.status] || 'gray'}>{tr(r.status)}</Pill>
+                  <td className="px-3 py-3 whitespace-nowrap"><Pill tone={STATUS_TONE[r.status] || 'gray'}>{tr(statusLabel(r.status))}</Pill>
                     {r.unsold_count > 0 && <div className="text-[0.6875rem] text-orange-700 mt-0.5">{tr('Unsold')} ×{r.unsold_count}</div>}</td>
                   <td className="px-3 py-3 text-right tabular-nums whitespace-nowrap">{r.sold_amount != null
                     ? <>{inr(r.sold_amount)}<span className="block text-[0.6875rem] text-gray-500">{tr('sold')}</span></>
                     : r.est_value ? <>{inr(r.est_value)}<span className="block text-[0.6875rem] text-gray-500">{tr('est.')}</span></>
                     : <span className="text-gray-300">—</span>}</td>
-                  <td className="px-3 py-3"><div className="flex items-center gap-1.5 justify-end">
-                    <RowMenu actions={rowActions(r)} />
+                  {/* the row's main action is a button; the rest stay in ⋯ (2026-12-12) */}
+                  <td className="px-3 py-3"><div className="flex items-center gap-1.5 justify-end whitespace-nowrap">
+                    {main && <button type="button" onClick={main[2]} title={main[0]}
+                      className={`h-8 px-3 rounded-lg border border-gray-200 hover:bg-gray-50 text-[0.8125rem] font-semibold inline-flex items-center gap-1.5 ${main[3] || 'text-gray-800'}`}>
+                      {React.createElement(main[1], { size: 14 })}{main[4]}</button>}
+                    <RowMenu actions={more} />
                   </div></td>
                 </tr>)
               })}
-              {rows.length === 0 && <TableStates colSpan={7} loading={loading} error={loadErr} onRetry={load} empty={applied.held === 'out' ? tr('Nothing has gone out yet.') : (canWrite ? tr('No pieces found. Tag items from Donation Items.') : tr('No pieces found.'))} />}
+              {rows.length === 0 && <TableStates colSpan={7} loading={loading} error={loadErr} onRetry={load}
+                empty={activeText.length || status ? tr('Nothing matches these filters.') : held === 'out' ? tr('Nothing has gone out yet.') : (canWrite ? tr('No pieces found. Tag items from Donation Items.') : tr('No pieces found.'))} />}
             </tbody>
           </table>
         </div>
         )}
         {view === 'pieces' && <div className="px-5 py-3.5 border-t border-gray-100 flex items-center justify-between">
-          <Pager page={page} size={SIZE} total={total} onPage={setPage} unit={tr('pieces')} />
+          <Pager page={page} size={SIZE} total={total} onPage={(p) => setFilters({ page: p })} unit={bundled ? tr('entries') : tr('pieces')} />
         </div>}
       </div>
 

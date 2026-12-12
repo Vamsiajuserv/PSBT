@@ -1,5 +1,5 @@
 """Consumables received at the store and kept in a location (client, 2026-11-27): a consumable donation
-waits in Receive & Tag until the Stores Officer receives it (how much, where, best before); only then
+waits in Receive & Tag until the Store Manager receives it (how much, where, best before); only then
 is it in the balance. Use is from a location; stock can be moved between locations. Donations made
 before the go-live count as received, no location. Run from backend/:
     python -m unittest discover -s tests -t .
@@ -21,7 +21,7 @@ from tests.committee_fixture import approver
 
 TODAY = ist_today()             # the temple's day, as the server uses (CI runs on UTC)
 login = tc.login
-OFFICER = login("store1", "Stores Officer")
+OFFICER = login("store1", "Store Manager")
 
 
 class ConsumablesReceived(unittest.TestCase):
@@ -246,7 +246,7 @@ class ConsumableHistory(unittest.TestCase):
         dep = next(d for d in rt.dependant.dependencies if d.name == "user").call
         from types import SimpleNamespace
         from fastapi import HTTPException
-        for role in ("Counter Staff", "Stores Officer", "Committee", "Administrator"):
+        for role in ("Counter Staff", "Store Manager", "Committee", "Administrator"):
             u = SimpleNamespace(username="x", name="X", role=role, modules="Stores")
             self.assertIs(dep(u), u)
         with self.assertRaises(HTTPException):                         # no Stores module

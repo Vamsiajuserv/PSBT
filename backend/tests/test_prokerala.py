@@ -21,7 +21,7 @@ class ClearCache(unittest.TestCase):
 
     def test_requires_administrator(self):
         self.assertIn(require_admin, [d.call for d in self.route().dependant.dependencies])
-        for role in ("Counter Staff", "Poojari", "Accountant", "Committee", "Stores Officer"):
+        for role in ("Counter Staff", "Poojari", "Accountant", "Committee", "Store Manager"):
             with self.assertRaises(HTTPException) as cm:
                 require_admin(SimpleNamespace(username="u", role=role))
             self.assertEqual(cm.exception.status_code, 403, role)

@@ -42,7 +42,7 @@ class StockReports(unittest.TestCase):
             StoreLocation(id=1, code="L1", name="Rack 2", active=True),
             StoreLocation(id=2, code="L2", name="Locker 1", active=True),
             Setting(skey="consumables_start_date", svalue=str(D)),
-            User(id=1, employee_id="E1", username="store1", name="S. Officer", role="Stores Officer", password_hash="x"),
+            User(id=1, employee_id="E1", username="store1", name="S. Officer", role="Store Manager", password_hash="x"),
         ])
         # Cloth: 1 tagged before and sold in the period, 2 written off before, 3 sold then back to store,
         # 4 written off in the period, 5 tagged in the period and in store. Silver 6: in store on Locker 1.
@@ -102,6 +102,35 @@ class StockReports(unittest.TestCase):
         self.assertEqual(cm.exception.status_code, code, cm.exception.detail)
         return str(cm.exception.detail)
 
+    def test_groups_use_the_menu_names(self):
+        """Tagged Items became General Stock and Consumables Consumable Stock in the menu (2026-12-10)."""
+        self.assertEqual([g["label"] for g in srs.catalog()["categories"]], ["General Stock", "Consumable Stock"])
+
+    def test_plain_column_names(self):
+        """The screens' words (2026-12-12): Not placed yet, Value in hand, Lent to; the consumables' opening
+        stock entries are a "Received:" column, not a second "Opening"."""
+        labels = lambda rep: [c["label"] for c in self.gen(rep)["columns"]]     # noqa: E731
+        self.assertIn("Not placed yet", labels("Where the Pieces Are"))
+        self.assertIn("Value in hand (₹)", labels("Stock Summary"))
+        self.assertIn("Lent to", labels("Items Lent Out Register"))
+        cons = labels("Consumable Summary")
+        self.assertIn("Received: Opening stock", cons)
+        self.assertEqual(cons.count("Opening"), 1)
+
+    def test_use_register_batch_in_plain_words(self):
+        self.db.query(ConsumableUse).filter(ConsumableUse.code == "U1").one().batch_note = "Taken from MSE-1 4 (best before 2026-12-30), R1 1"
+        self.db.commit()
+        row = next(r for r in self.gen("Consumable Use Register")["rows"] if r["code"] == "U1")
+        self.assertEqual(row["batch"], "MSE-1: 4 Liters, best before 30 Dec 2026; R1: 1 Liters")
+        self.assertEqual(next(r for r in self.gen("Consumable Use Register")["rows"] if r["code"] == "U4")["batch"], "-")
+
+    def test_value_by_location_piece_with_no_location(self):
+        self.db.get(StockItem, 5).location_id = None
+        self.db.commit()
+        rows = {r["location"]: r["pieces"] for r in self.gen("Stock Value by Location")["rows"]}
+        self.assertIn("Location not set", rows)
+        self.assertNotIn("No location", rows)
+
     def test_catalog_lists_twelve_reports_in_two_groups_with_their_filters(self):
         c = srs.catalog()
         self.assertEqual([g["key"] for g in c["categories"]], ["tagged", "consumables"])
@@ -159,7 +188,7 @@ class StockReports(unittest.TestCase):
                          [("ISS-0001", "PAN-00005", "Returned"), ("ISS-0002", "PAN-00003", "Overdue")])
         self.assertEqual(rows[0]["condition"], "Good")
         # on D+8 the second slip is out but not yet due
-        self.assertEqual(self.gen("Items Lent Out Register", end=D + timedelta(8))["rows"][1]["status"], "Out")
+        self.assertEqual(self.gen("Items Lent Out Register", end=D + timedelta(8))["rows"][1]["status"], "Still out")
         self.assertEqual(self.gen("Items Lent Out Register", category_id=3)["rows"], [])
 
     def test_stock_value_by_location(self):
@@ -221,7 +250,7 @@ class StockReports(unittest.TestCase):
             with self.assertRaises(HTTPException) as cm:
                 guard(SimpleNamespace(role="Poojari", modules="Bookings"))
             self.assertEqual(cm.exception.status_code, 403)
-            self.assertIs(guard(SimpleNamespace(role="Stores Officer", modules="Stores")).role, "Stores Officer")
+            self.assertIs(guard(SimpleNamespace(role="Store Manager", modules="Stores")).role, "Store Manager")
 
     def test_they_are_also_a_group_on_the_reports_screen(self):
         group = next(c for c in rr.CATALOG if c["key"] == "stores")

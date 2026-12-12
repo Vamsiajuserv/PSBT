@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Pager, Pill, SearchInput, fmtDate, fmtStamp } from '../../../components/admin/ui.jsx'
+import { Pager, Pill, SearchInput, FilterField, fmtDate, fmtStamp } from '../../../components/admin/ui.jsx'
 import { StoresAPI, getErrorMessage } from '../../../api/client.js'
 import { TableStates } from '../../../components/common/states.jsx'
 import { Select } from '../../../components/common/Field.jsx'
@@ -23,11 +23,11 @@ const whatLabel = (w) => (w === 'Opening & other' ? 'Opening stock' : w)
 const STATUS_TONE = { Cancelled: 'gray', Rejected: 'gray', 'Pending approval': 'amber' }
 const NONE = { category_id: '', what: '', location_id: '' }
 const q3 = (n) => (n == null ? '' : Number(n).toLocaleString('en-IN', { maximumFractionDigits: 3 }))
-const place = (n) => (n ? tr(n) : tr('No location'))
+const place = (n) => (n ? tr(n) : tr('Location not set'))   // stock from before locations (2026-12-12)
 
 function details(e, lang) {
   if (e.kind === 'Donation') return personName({ name: e.detail }, lang)
-  if (e.kind === 'Move') return `${q3(e.moved)} ${tr(e.unit || '')} · ${place(e.from)} → ${place(e.to)}`
+  if (e.kind === 'Move') return ''   // the quantity is in Qty and the two places in Where (2026-12-12)
   return storeDetail(e.detail)
 }
 const where = (e) => (e.kind === 'Move' ? `${place(e.from)} → ${place(e.to)}` : e.location ? tr(e.location) : '')
@@ -80,37 +80,37 @@ export default function ConsumableHistory({ items, tabs }) {
   } : undefined
   const fileCols = [['date', 'Date'], ['item', 'Item'], ['what', 'What happened'], ['ref', 'Receipt / slip'], ['detail', 'Donor / purpose'],
     ['in', 'In'], ['out', 'Out'], ['balance', 'Balance'], ['where', 'Where'], ['by', 'By']].map(([key, label]) => ({ key, label: tr(label) }))
-  const fileRows = all.map((e) => ({ date: fmtDate(e.date), item: `${tr(e.item)} (${tr(e.unit || '')})`, what: tr(whatLabel(e.what)) + (STATUS_TONE[e.status] ? ` — ${tr(e.status)}` : ''),
+  const fileRows = all.map((e) => ({ date: fmtDate(e.date), item: `${tr(e.item)} (${tr(e.unit || '')})`, what: tr(whatLabel(e.what)) + (STATUS_TONE[e.status] ? ` — ${tr(e.status)}` : '') + (e.moved != null ? ` (${q3(e.moved)})` : ''),
     ref: e.donation_code ? `${e.donation_code} · ${e.ref}` : e.ref, detail: details(e, lang),
     in: e.in != null ? q3(e.in) : e.waiting != null ? `(${q3(e.waiting)} ${tr('waiting')})` : '', out: e.out != null ? q3(e.out) : '',
-    balance: q3(e.balance), where: where(e), by: staffName(e.by) }))
+    balance: q3(e.balance), where: where(e), by: staffName(e.by_name || e.by) }))
 
   const th = 'px-3 py-2.5 text-[0.875rem] font-semibold text-gray-700 whitespace-nowrap'
   return (
     <div>
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm">
-      {/* one tool row (2026-12-11): tabs · filters · Download; the list reloads by itself */}
-      {/* two rows (2026-12-11): tabs · Download, then the filters */}
+      {/* the same two rows on Balance, History and Expiry (2026-12-12): the tabs with Download at the right, then
+          the labelled filters (the filter row sat inside the tab row before, so it wrapped oddly); the list reloads by itself */}
       <div className="px-4 py-3 border-b border-gray-100 space-y-3">
-      <div className="flex flex-wrap items-center gap-3">
-        {tabs}
-        <div className="ml-auto">
-          {data && <ExportButtons label={tr('Download')} title={`${tr('Consumable Stock')} — ${tr('History')}${filterText ? ` — ${filterText}` : ''}`}
-            columns={fileCols} rows={fileRows} summary={summary} screen="Consumables History" noDates
-            filters={activeFilters} available={data.total} />}
+        <div className="flex flex-wrap items-center gap-3">
+          {tabs}
+          <div className="ml-auto">
+            {data && <ExportButtons label={tr('Download')} title={`${tr('Consumable Stock')} — ${tr('History')}${filterText ? ` — ${filterText}` : ''}`}
+              columns={fileCols} rows={fileRows} summary={summary} screen="Consumables History" noDates
+              filters={activeFilters} available={data.total} />}
+          </div>
         </div>
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="w-full sm:w-40"><Select className="input !py-2 text-[0.875rem]" aria-label={tr('Item')} value={f.category_id} onChange={(e) => set('category_id', e.target.value)}>
-          <option value="">{tr('All items')}</option>{items.map((i) => <option key={i.category_id} value={i.category_id}>{tr(i.name)}</option>)}</Select></div>
-        <div className="w-full sm:w-40"><Select className="input !py-2 text-[0.875rem]" aria-label={tr('What happened')} value={f.what} onChange={(e) => set('what', e.target.value)}>
-          <option value="">{tr('All entries')}</option>{WHAT.map((w) => <option key={w} value={w}>{tr(whatLabel(w))}</option>)}</Select></div>
-        <div className="w-full sm:w-40"><Select className="input !py-2 text-[0.875rem]" aria-label={tr('Location')} value={f.location_id} onChange={(e) => set('location_id', e.target.value)}>
-          <option value="">{tr('All locations')}</option>{locations.map((l) => <option key={l.id} value={l.id}>{tr(l.name)}</option>)}</Select></div>
-        <div className="w-full sm:w-52"><SearchInput value={find} onChange={setFind} placeholder={tr('Receipt, donor, purpose…')} aria-label={tr('Search')} /></div>
-        {filtered && <button type="button" onClick={() => { setF(NONE); setFind(''); setPage(1) }}
-          className="text-[0.8125rem] font-semibold text-maroon-700 hover:underline"><T>Clear filters</T></button>}
-      </div>
-      </div>
+        <div className="flex flex-wrap items-end gap-3">
+          <FilterField label="Item" className="w-full sm:w-44"><Select className="input" value={f.category_id} onChange={(e) => set('category_id', e.target.value)}>
+            <option value="">{tr('All items')}</option>{items.map((i) => <option key={i.category_id} value={i.category_id}>{tr(i.name)}</option>)}</Select></FilterField>
+          <FilterField label="What happened" className="w-full sm:w-44"><Select className="input" value={f.what} onChange={(e) => set('what', e.target.value)}>
+            <option value="">{tr('All entries')}</option>{WHAT.map((w) => <option key={w} value={w}>{tr(whatLabel(w))}</option>)}</Select></FilterField>
+          <FilterField label="Location" className="w-full sm:w-44"><Select className="input" value={f.location_id} onChange={(e) => set('location_id', e.target.value)}>
+            <option value="">{tr('All locations')}</option>{locations.map((l) => <option key={l.id} value={l.id}>{tr(l.name)}</option>)}</Select></FilterField>
+          <FilterField label="Search" className="w-full sm:w-64"><SearchInput value={find} onChange={setFind} placeholder={tr('Receipt, donor, purpose, name…')} aria-label={tr('Search')} /></FilterField>
+          {filtered && <button type="button" onClick={() => { setF(NONE); setFind(''); setPage(1) }}
+            className="pb-2.5 text-[0.8125rem] font-semibold text-maroon-700 hover:underline"><T>Clear filters</T></button>}
+        </div>
       </div>
       <div className={`overflow-x-auto ${loading && data ? 'opacity-60' : ''}`}>
         <table className="w-full text-[0.9375rem]">
@@ -138,10 +138,11 @@ export default function ConsumableHistory({ items, tabs }) {
                     {e.in != null && <span className="text-emerald-700">+{q3(e.in)}</span>}
                     {e.out != null && <span className={e.what === 'Written off' ? 'text-orange-700' : 'text-red-600'}>−{q3(e.out)}</span>}
                     {e.waiting != null && <span className="text-amber-700">{q3(e.waiting)} {tr('waiting')}</span>}
+                    {e.moved != null && <span className="text-gray-700" title={tr('Moved between locations — the balance does not change')}>⇄ {q3(e.moved)}</span>}
                     {' '}<span className="text-[0.8125rem] text-gray-500">{tr(e.unit || '')}</span></td>
                   <td className="px-3 py-2.5 text-right tabular-nums">{q3(e.balance)}</td>
                   <td className="px-3 py-2.5 text-[0.875rem] whitespace-nowrap">{where(e)}</td>
-                  <td className="px-3 py-2.5 text-[0.8125rem] text-gray-600 whitespace-nowrap">{staffName(e.by)}<div className="text-gray-500">{fmtStamp(e.at)}</div></td>
+                  <td className="px-3 py-2.5 text-[0.8125rem] text-gray-600 whitespace-nowrap">{staffName(e.by_name || e.by)}<div className="text-gray-500">{fmtStamp(e.at)}</div></td>
                 </tr>)
             })}
           </tbody>

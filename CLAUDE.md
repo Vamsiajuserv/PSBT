@@ -26,7 +26,7 @@ Do NOT implement any of them until the user explicitly confirms. When they reply
    The old complete / undo / complete-due API endpoints still exist but no screen calls them.
 
 6. **Users / roles / committee — DONE 2026-12-11** (user decision):
-   - **Six fixed roles** (`security.FIXED_ROLES`): no "Add role", no rename / switch-off; the Administrator's
+   - **Six fixed roles** (`security.FIXED_ROLES`; seven since 2026-12-12 with Officer): no "Add role", no rename / switch-off; the Administrator's
      modules are locked on. What a role may CHANGE is fixed in code; Role & Access only sets what it SEES.
    - **Access comes from the role only**: no per-user module ticks; `migrate.sync_role_access` keeps every
      login's modules = its role's on each startup (one-time reset of the drifted role rows, marker in settings).
@@ -39,18 +39,39 @@ Do NOT implement any of them until the user explicitly confirms. When they reply
      from the role, who approves), 3.8 (festival fees), 5 (hundi members) and 13 (users and masters).
      That doc still has OLDER stale parts not touched here: Print and Send, Poojari "mark performed",
      Festival Master, two-member hundi wording in 12 — fix when asked.
-   - **Officers (2026-12-12, user decision): NOT a role, NOT a login.** User Management → "Officers" tab
-     (Admin only, `app/officers.py`, `/api/officers`): name, Telugu name, mobile, active. The Hundi count's
-     and the auction's (stock auction + re-auction) "Officer *" is picked from the active officers —
-     required, only recorded for audit (auctions keep `officer_id` + name; hundi keeps the name). An officer
-     named on records can't be deleted or renamed — switch off. Admin must add officers before new hundi
-     counts / auctions can be saved. Custom roles stay off: the user agreed (2026-12-12) after the reasons.
+   - **Officers (2026-12-12, user decision, changed the same day): a ROLE with NO login.** Officer is the 7th fixed
+     role (`security.OFFICER`, no modules, shown in Role & Access for clarity — its switches are locked). The Admin adds an
+     officer in User Management like any user, role "Officer": no email / password / 2FA, mobile optional; login and every
+     API refuse the account; a user cannot move into or out of the Officer role. Each Officer user keeps its `officers` row
+     in step (`officers.sync_officer_for_user`, `users.officer_id`), so the Hundi count's and the auction's required
+     "Officer *" still lists the active rows (auctions keep `officer_id` + name; hundi keeps the name). A name already on
+     records can't change; a deleted officer's row is switched off. The old Officers tab + `/api/officers` were removed;
+     the old rows became Officer users once (settings marker `officers_to_users`).
+   - Both written into `docs/PSBT-FLOWS-AND-RULES` (.html + .pdf, 2026-12-12: role cards, 5.2, 6.2, 8.10, 13).
+   - **"Stores Officer" renamed "Store Manager" (2026-12-12, user):** the stored role name too — migrate.py renames the role
+     row (code stays STORES_OFFICER), users, staff-alert roles and settings on startup; code constants keep STORES_OFFICER.
+
 7. **Stock Reports in the Reports style — DONE 2026-12-12** (user: "Reports is way better"). Stores → Stock Reports
    is the Reports screen (`ReportsView` in `pages/admin/Reports.jsx`) with 12 reports from `app/stock_reports.py`
    (Tagged items: Stock Summary, Where the Pieces Are, Received / Sold / Write-off / Lent Out registers, Value by
    Location; Consumables: Summary, Use / Received / Expiry & Write-off registers, Low Stock), filters per report
    (item type, location, source). Same 12 are a "Stores Reports" group on Reports. Figures reuse
    `routers/stock_report.py`'s replay. The old two-tab page and its side panels are gone (`/report/detail` kept, unused).
+8. **Stock Register clean-up — DONE 2026-12-12** (user: "screens and filters not easily understandable"). General Stock:
+   ONE chip row (All · In hand + its statuses · Gone out + its statuses; "Issued" shown as "Lent out", "Awaiting Placement"
+   as "Not placed yet" — stored values unchanged), ONE labelled filter bar (search, item type, location, source, "Used for
+   the deity") shared by "List of pieces" and "Count by item type" (`/stores/items/by-type` takes all the list filters),
+   filters in the URL (`useFilterParams`), Apply + Clear kept like the other 13 registers with the shared `FilterActions`
+   (ui.jsx) marking unapplied changes, a "Filtered by …" line, the waiting links as one notice box, the row's main action as
+   a button (rest in ⋯), "48 entries · 56 pieces" when bundles make them differ, bundle badge "Bundle of 10 · 4 left".
+   Consumable Stock: the same two rows on Balance / History / Expiry (tabs + Download, then labelled `FilterField`s),
+   "Location not set" (was "No location"), staff names (`by_name`) instead of logins, moved quantity in Qty.
+   **Second check (2026-12-12):** Stock Reports groups use the menu names (General Stock · Consumable Stock — "Tagged Items"
+   was renamed General Stock, NOT "Donation Items", which is the old Receive & Tag); report filters have labels; Source words
+   everywhere = Donated / Purchased / Opening stock; a piece sold in Open Sale after an unsold auction says "Sold in Open Sale"
+   (`list_items` gives `sold_via` + `open_sale_receipt`); an emptied bundle offers no Move / write-off; the batch a use came
+   from reads "MSE-0002: 1 Liters, best before 23 Oct 2026" (`consumables.batch_text`; stored note unchanged); Consumable
+   Summary "Received: Opening stock" (was a second "Opening"); "Value in hand", "Not placed yet", "Lent to", "Still out".
 
 ## Tests — keep them current (MANDATORY on every change)
 `backend/tests/` is the backend unit suite (stdlib `unittest`, in-memory SQLite, never the real DB).

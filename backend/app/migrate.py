@@ -107,7 +107,7 @@ COLUMN_MIGRATIONS = {
     ],
     "hundi_collections": [
         ("deposit_account", "VARCHAR(120)"),   # Settings → Bank Details account, masked (2026-11-13)
-        # Receive at store: custody recorded from now on is counted in by the Stores Officer
+        # Receive at store: custody recorded from now on is counted in by the Store Manager
         ("store_receive_required", "BOOLEAN"),
         ("committee_member", "VARCHAR(160)"), ("notes", "TEXT"),
         ("bank_ref", "VARCHAR(60)"), ("deposited_on", "DATE"),
@@ -176,6 +176,7 @@ COLUMN_MIGRATIONS = {
         ("must_change_password", "BOOLEAN DEFAULT FALSE"),  # DEF-012: Existing users don't need to change password
         ("password_changed_at", "TIMESTAMP"),  # Session invalidation: tokens issued before this are rejected
         ("designation", "VARCHAR(60)"),        # a Committee login's post: Chairman, Treasurer… (2026-12-11)
+        ("officer_id", "INTEGER"),             # an Officer user's record in the officers list (2026-12-12)
     ],
     "poojaris": [
         ("name_te", "VARCHAR(160)"),("email", "VARCHAR(160)"),
@@ -508,7 +509,7 @@ def run_migrations(engine) -> None:
                           "HAVING NOT EXISTS (SELECT 1 FROM settings WHERE skey = 'consumables_receive_after_donation')"))
         # Deity-Used Items: pieces already back from an Alankaram / Festival issue slip are
         # marked once (with a history line), when the feature goes live. Set once, so a mark
-        # the Stores Officer later removes is never put back.
+        # the Store Manager later removes is never put back.
         if not conn.execute(text("SELECT 1 FROM settings WHERE skey = 'deity_used_backfill'")).fetchone():
             used = ("WITH used AS (SELECT DISTINCT ON (l.stock_item_id) l.stock_item_id AS item_id, "
                     "s.purpose || ' — ' || s.code AS note FROM issue_lines l JOIN issue_slips s ON s.id = l.slip_id "
@@ -521,11 +522,25 @@ def run_migrations(engine) -> None:
                                      "FROM used u WHERE i.id = u.item_id AND NOT i.deity_used"))
             conn.execute(text("INSERT INTO settings (skey, svalue, updated_by) "
                               "VALUES ('deity_used_backfill', CAST(CURRENT_DATE AS TEXT), 'system')"))
-        # Stores Officer role (Stores & Inventory only). Added once if missing; an existing
+        # "Stores Officer" is now "Store Manager" (user, 2026-12-12): the role row (code unchanged), every
+        # login holding it, alerts addressed to it and a default-role setting naming it. No-op once done.
+        conn.execute(text("UPDATE roles SET name = 'Store Manager' WHERE name = 'Stores Officer'"))
+        conn.execute(text("UPDATE users SET role = 'Store Manager' WHERE role = 'Stores Officer'"))
+        conn.execute(text("UPDATE staff_alerts SET roles = REPLACE(roles, ',Stores Officer,', ',Store Manager,') "
+                          "WHERE roles LIKE '%,Stores Officer,%'"))
+        conn.execute(text("UPDATE settings SET svalue = 'Store Manager' WHERE svalue = 'Stores Officer'"))
+        # Officer role (user, 2026-12-12): officers are users of this role — no login, no modules. Added once.
+        conn.execute(text(
+            "INSERT INTO roles (code, name, description, modules, active, created_by, updated_by, created_at, updated_at) "
+            "SELECT 'OFFICER', 'Officer', "
+            "'Named on hundi counts and auctions for the audit — no login, sees nothing', "
+            "'', TRUE, 'system', 'system', NOW(), NOW() "
+            "WHERE NOT EXISTS (SELECT 1 FROM roles WHERE code = 'OFFICER')"))
+        # Store Manager role (Stores & Inventory only). Added once if missing; an existing
         # row — and any module change the admin made to it — is never touched again.
         conn.execute(text(
             "INSERT INTO roles (code, name, description, modules, active, created_by, updated_by, created_at, updated_at) "
-            "SELECT 'STORES_OFFICER', 'Stores Officer', "
+            "SELECT 'STORES_OFFICER', 'Store Manager', "
             "'Manages stock, tagging, consumables, store locations and stock checks', "
             "'Stores', TRUE, 'system', 'system', NOW(), NOW() "
             "WHERE NOT EXISTS (SELECT 1 FROM roles WHERE code = 'STORES_OFFICER')"))
@@ -586,6 +601,7 @@ _ROLE_CANON = {
     "ACCOUNTANT": ["Bookings", "Donations", "Hundi", "Auction", "Annadanam", "Counter", "Stores", "Reports"],
     "COMMITTEE": ["Hundi", "Auction", "Reports", "Counter", "Stores"],
     "STORES_OFFICER": ["Stores"],
+    "OFFICER": [],                     # no login (2026-12-12)
 }
 _CANON = set(_ROLE_CANON["ADMINISTRATOR"])
 

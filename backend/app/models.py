@@ -37,6 +37,9 @@ class User(Base):
     committee_member_id = Column(Integer, ForeignKey("committee_members.id"), nullable=True)
     # A Committee login's post — Chairman, Treasurer… or any typed title (2026-12-11)
     designation = Column(String(60), nullable=True)
+    # For an Officer (2026-12-12): the record in the officers list that hundi counts and auctions name —
+    # kept in step automatically (app/officers.sync_officer_for_user). An Officer has no login.
+    officer_id = Column(Integer, ForeignKey("officers.id"), nullable=True)
     is_active = Column(Boolean, default=True, nullable=False)
     twofa_enabled = Column(Boolean, default=False, nullable=False)
     totp_secret = Column(String(64), nullable=True)
@@ -240,7 +243,7 @@ class SlotDispatch(Base):
 
 class StaffAlert(Base):
     """An in-app alert for staff (the header bell), pushed live over SSE (app/staff_alerts.py).
-    `roles` = who sees it, as ",Administrator,Stores Officer," (leading / trailing comma so one
+    `roles` = who sees it, as ",Administrator,Store Manager," (leading / trailing comma so one
     LIKE '%,Role,%' matches a role). `params` = JSON values the screen builds the text from (so
     it shows in English or Telugu); `title` / `body` keep an English copy."""
     __tablename__ = "staff_alerts"
@@ -380,7 +383,7 @@ class HundiCollection(Base):
     valuables_custodian = Column(String(120), nullable=True)  # committee member holding custody
     valuables_stored_on = Column(Date, nullable=True)       # custody date
     custody_receipt = Column(String(200), nullable=True)    # custody receipt attachment
-    # Receive at store: custody recorded from now on is counted in by the Stores Officer
+    # Receive at store: custody recorded from now on is counted in by the Store Manager
     # before tagging (NULL = recorded before that step existed)
     store_receive_required = Column(Boolean, nullable=True)
     status = Column(String(20), default="Verified", nullable=False)  # legacy combined status
@@ -681,8 +684,9 @@ class CommitteeMember(Base):
 
 class Officer(Base):
     """A temple officer (2026-12-11): present at hundi counts, receives the items and conducts the
-    auctions. Not a login — only a name the Administrator keeps (User Management → Officers) so each
-    hundi count and auction records who the officer was. Switched off, never deleted once used."""
+    auctions, recorded on each for the audit. Since 2026-12-12 an officer is a user of the Officer role
+    (User Management, no login); this row is kept in step with that user automatically and is switched
+    off, never deleted, so old records keep the name."""
     __tablename__ = "officers"
 
     id = Column(Integer, primary_key=True)
@@ -1013,7 +1017,7 @@ class StockItem(Base):
     open_sale_by = Column(String(120), nullable=True)         # committee member who set the price
     open_sale_at = Column(DateTime, nullable=True)
     # Deity-Used: worn / used by the deity (alankaram, festival) — offered first at auction.
-    # Set on return from an Alankaram / Festival issue slip, or marked by the Stores Officer.
+    # Set on return from an Alankaram / Festival issue slip, or marked by the Store Manager.
     deity_used = Column(Boolean, default=False, nullable=False)
     deity_used_note = Column(String(200), nullable=True)     # "Alankaram — ISS-0012" / the officer's reason
     # Bundles (client, 2026-11-27): one tag for several pieces (8 panchas = PAN-00041). `pieces` is what
@@ -1172,7 +1176,7 @@ class OpenSale(Base):
 
 
 class StoresDayClosing(Base):
-    """The Stores Officer's end-of-day sign-off for the store: a frozen copy of that day's
+    """The Store Manager's end-of-day sign-off for the store: a frozen copy of that day's
     Stores Day Closing report. Entries for the day are never blocked; a later change shows
     as "changed after closing" against this snapshot."""
     __tablename__ = "stores_day_closings"
@@ -1185,7 +1189,7 @@ class StoresDayClosing(Base):
     closed_by_user = Column(String(60), nullable=True)        # login
     closed_at = Column(DateTime, server_default=func.now())
     # Reopen (Administrator only, reason mandatory). A reopened day is closed again by the
-    # Stores Officer; every earlier closing and its reopen stays in `history`.
+    # Store Manager; every earlier closing and its reopen stays in `history`.
     status = Column(String(12), default="Closed", nullable=False)   # Closed | Reopened
     reopened_by = Column(String(120), nullable=True)
     reopened_at = Column(DateTime, nullable=True)
@@ -1317,7 +1321,7 @@ class MetalRate(Base):
 
 
 class PurchaseRequest(Base):
-    """A consumable running low: the Stores Officer asks to buy it, the Committee (or the
+    """A consumable running low: the Store Manager asks to buy it, the Committee (or the
     Administrator) approves — never whoever asked — and "Mark received" adds what was bought
     to the Consumables balance as a verified Temple purchase entry (with the bill)."""
     __tablename__ = "purchase_requests"
@@ -1350,7 +1354,7 @@ class PurchaseRequest(Base):
     manual_entry_id = Column(Integer, ForeignKey("manual_stock_entries.id"), nullable=True)   # the stock it added
     cancel_reason = Column(Text, nullable=True)
     received_by_user = Column(String(60), nullable=True)
-    # Bill more than OVER_BUDGET_PCT over the approved approx. cost: the Stores Officer gives a
+    # Bill more than OVER_BUDGET_PCT over the approved approx. cost: the Store Manager gives a
     # reason and the Committee reviews it (never whoever marked it received).
     over_budget = Column(Boolean, nullable=True)
     over_reason = Column(Text, nullable=True)

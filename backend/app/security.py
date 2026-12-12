@@ -131,7 +131,7 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
     if payload.get("kind") != "access":
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "2FA verification required")
     user = db.get(User, int(payload["sub"]))
-    if not user or not user.is_active:
+    if not user or not user.is_active or user.role == OFFICER:   # an Officer never signs in (2026-12-12)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "User inactive or not found")
     # Session invalidation: reject tokens issued before the last password change
     if user.password_changed_at and payload.get("iat"):
@@ -160,7 +160,10 @@ ADMIN_ROLES = frozenset({"Admin", "Administrator"})
 # The six roles of the application (2026-12-11: no custom roles). What each role may CHANGE is fixed
 # in code (WRITE_MATRIX, RequireRole, the screens' role rules), so a role added on screen could only
 # ever look, never work — Role & Access no longer adds roles and a login must hold one of these.
-FIXED_ROLES = ("Administrator", "Counter Staff", "Poojari", "Accountant", "Committee", "Stores Officer")
+# 2026-12-12: "Stores Officer" renamed Store Manager; Officer added — officers are users of this role with
+# NO login (named on hundi counts and auctions for the audit; app/officers.py).
+FIXED_ROLES = ("Administrator", "Counter Staff", "Poojari", "Accountant", "Committee", "Store Manager", "Officer")
+OFFICER = "Officer"
 
 # Per-role WRITE permissions. Reading a module is governed by module membership
 # (user.modules); MODIFYING it additionally requires the module to be listed
@@ -178,15 +181,15 @@ WRITE_MATRIX = {
     "Poojari": {"Bookings"},                 # may mark bookings complete only
     "Accountant": {"Reports"},               # daily closing only — reconciles cash, never collects it
     "Committee": {"Hundi", "Auction", "Reports"},  # hundi verification, auction decisions, daily closing
-    # Stores Officer: runs Stores & Inventory only — tag, move, write off, consumable use,
+    # Store Manager: runs Stores & Inventory only — tag, move, write off, consumable use,
     # manual entries, stock checks, store locations. Never collects money (Open Sale selling,
     # auction payments) and never approves (manual-entry verification, Open Sale price stay
     # with the Committee), so the maker-checker split is unchanged.
-    "Stores Officer": {"Stores"},
+    "Store Manager": {"Stores"},
 }
 
 # Role name constant for the Stores-only role (used by RequireRole on Stores endpoints).
-STORES_OFFICER = "Stores Officer"
+STORES_OFFICER = "Store Manager"
 
 
 class RequireRole:

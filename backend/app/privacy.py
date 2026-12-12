@@ -1,7 +1,7 @@
 """Devotee mobile numbers by role (client, 2026-12-07; widened 2026-12-10).
 
 Every role that deals with devotees or buyers sees the full number on screen and in search /
-suggestions: Administrator, Counter Staff, Committee, Stores Officer, Accountant (2026-12-10 — the client
+suggestions: Administrator, Counter Staff, Committee, Store Manager, Accountant (2026-12-10 — the client
 wants masking only on downloads / prints, which the screens handle: only an Administrator's tick
 "Include mobile numbers" puts them in a file or printout). The Poojari only needs names and gothram, so
 gets the number masked — "••••••4321" — in every API answer, so the full number never reaches their browser (hiding it
@@ -16,7 +16,7 @@ import re
 
 from fastapi import HTTPException
 
-FULL_MOBILE_ROLES = {"Admin", "Administrator", "Counter Staff", "Committee", "Stores Officer", "Accountant"}
+FULL_MOBILE_ROLES = {"Admin", "Administrator", "Counter Staff", "Committee", "Store Manager", "Accountant"}
 # Devotee / donor / buyer numbers. "phone" is left alone: the temple's own number and staff,
 # poojari and vendor contacts.
 MOBILE_KEYS = {"mobile", "donor_mobile", "buyer_mobile", "winner_mobile", "devotee_mobile"}

@@ -163,10 +163,10 @@ export default function PendingTagging() {
                       <td className="px-4 py-3"><div className="flex flex-wrap gap-1.5">{isConsumable(r)
                         ? (rc?.state === 'Short' ? <span className="text-[0.75rem] text-red-600">{tr('Short — see Shortages')}</span>
                           : canReceive ? <button onClick={() => setReceiving({ row: r })} className="btn-maroon !py-1.5 !px-3 text-[0.78rem]"><PackageCheck size={14} />{' '}<T>Receive</T></button>
-                          : <span className="text-[0.75rem] text-gray-400"><T>The Stores Officer receives</T></span>)
+                          : <span className="text-[0.75rem] text-gray-400"><T>The Store Manager receives</T></span>)
                         : canWrite
                         ? <button onClick={() => setTagging({ type: r.source_type, id: r.source_id })} className="btn-maroon !py-1.5 !px-3 text-[0.78rem]"><Tag size={14} />{' '}<T>Tag now</T></button>
-                        : <span className="text-[0.75rem] text-gray-400"><T>The Stores Officer tags</T></span>}
+                        : <span className="text-[0.75rem] text-gray-400"><T>The Store Manager tags</T></span>}
                         {canReceive && (r.source_type === 'Donation' || (isHundi(r) && r.can_receive)) && !rc && !isConsumable(r) && (   // hundi too (2026-12-07)
                           <button onClick={() => setReceiving({ row: r, fewer: true })} className="h-8 px-2.5 inline-flex items-center gap-1 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 text-[0.75rem] font-semibold whitespace-nowrap"><AlertTriangle size={14} />{tr('Fewer arrived')}</button>)}</div></td>
                     </tr>)

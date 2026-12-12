@@ -123,7 +123,7 @@ class HourlySlots(unittest.TestCase):
                   login("Counter Staff", modules="Counter")):
             self.assertIs(dep(u), u)
         with self.assertRaises(HTTPException) as cm:
-            dep(login("Stores Officer", modules="Stores"))
+            dep(login("Store Manager", modules="Stores"))
         self.assertEqual(cm.exception.status_code, 403)
 
     def master(self):

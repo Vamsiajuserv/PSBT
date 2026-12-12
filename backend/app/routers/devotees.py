@@ -38,7 +38,7 @@ def stats(db: Session = Depends(get_db), user=Depends(read)):
 
 # Devotee search (name + mobile) is only for screens that link a devotee to a record:
 # Devotees, Counter / Other Sales (Counter), Donations, Auction and Annadanam. Roles
-# holding none of these — Poojari (Sevas, Bookings) and Stores Officer (Stores) — are refused.
+# holding none of these — Poojari (Sevas, Bookings) and Store Manager (Stores) — are refused.
 lookup_reader = RequireModule("Devotees", "Counter", "Donations", "Auction", "Annadanam")
 
 

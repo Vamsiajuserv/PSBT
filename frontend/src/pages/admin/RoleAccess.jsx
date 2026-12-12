@@ -80,8 +80,9 @@ export default function RoleAccess() {
     return true
   })
   // The Administrator always has every module — its switches are shown on and locked (2026-12-11)
-  const locked = !isAdmin || !!sel?.full_access
-  const dirty = sel && !sel.full_access && JSON.stringify([...mods].sort()) !== JSON.stringify([...(sel.modules || [])].sort())
+  // Officer (2026-12-12): no login, so nothing to open — shown for clarity, switches locked off
+  const locked = !isAdmin || !!sel?.full_access || !!sel?.no_login
+  const dirty = sel && !sel.full_access && !sel.no_login && JSON.stringify([...mods].sort()) !== JSON.stringify([...(sel.modules || [])].sort())
 
   return (
     <div>
@@ -122,7 +123,7 @@ export default function RoleAccess() {
               )
             })}
           </div>
-          <div className="mt-3 flex items-start gap-2 text-[0.75rem] text-gray-600 bg-amber-50/60 border border-amber-100 rounded-lg px-3 py-2.5"><Info size={14} className="text-amber-600 shrink-0 mt-0.5" />{' '}<T>The application has these six roles. The switches decide which screens a role can open; what each role can record or approve is fixed by the role.</T></div>
+          <div className="mt-3 flex items-start gap-2 text-[0.75rem] text-gray-600 bg-amber-50/60 border border-amber-100 rounded-lg px-3 py-2.5"><Info size={14} className="text-amber-600 shrink-0 mt-0.5" />{' '}<T>The application has these seven roles. The switches decide which screens a role can open; what each role can record or approve is fixed by the role. An Officer has no login.</T></div>
         </div>
 
         {/* Role Details */}
@@ -148,7 +149,7 @@ export default function RoleAccess() {
                   <thead><tr className="text-left text-[0.65625rem] uppercase tracking-wide text-gray-400"><th className="py-1.5 pr-2">#</th><th className="py-1.5 pr-2"><T>User Name</T></th><th className="py-1.5 pr-2"><T>Email / Mobile</T></th><th className="py-1.5"><T>Status</T></th></tr></thead>
                   <tbody className="divide-y divide-gray-100">
                     {(sel.users || []).slice(0, 6).map((u, i) => (
-                      <tr key={u.id}><td className="py-2 pr-2 text-gray-400">{i + 1}</td><td className="py-2 pr-2 font-medium text-gray-800">{personName(u, lang)}</td><td className="py-2 pr-2 text-gray-500 text-[0.75rem] break-all">{u.email || u.mobile || '—'}{u.email && u.mobile ? <div>{u.mobile}</div> : null}</td><td className="py-2"><span className={`text-[0.75rem] font-semibold ${u.status === 'Active' ? 'text-emerald-600' : 'text-red-500'}`}>{tr(u.status)}</span></td></tr>
+                      <tr key={u.id}><td className="py-2 pr-2 text-gray-400">{i + 1}</td><td className="py-2 pr-2 font-medium text-gray-800">{personName(u, lang)}{sel.no_login && <div className="text-[0.6875rem] text-gray-400 italic"><T>No login</T></div>}</td><td className="py-2 pr-2 text-gray-500 text-[0.75rem] break-all">{u.email || u.mobile || '—'}{u.email && u.mobile ? <div>{u.mobile}</div> : null}</td><td className="py-2"><span className={`text-[0.75rem] font-semibold ${u.status === 'Active' ? 'text-emerald-600' : 'text-red-500'}`}>{tr(u.status)}</span></td></tr>
                     ))}
                     {(!sel.users || sel.users.length === 0) && <tr><td colSpan={4} className="py-4 text-center text-gray-600 text-[0.8125rem]"><T>No users assigned.</T></td></tr>}
                   </tbody>
@@ -185,9 +186,9 @@ export default function RoleAccess() {
               </tbody>
             </table>
           </div>
-          <div className="mt-4 flex items-start gap-2 text-[0.75rem] text-gray-600 bg-amber-50/60 border border-amber-100 rounded-lg px-3 py-2.5"><Info size={14} className="text-amber-600 shrink-0 mt-0.5" />{' '}{sel?.full_access ? <T>The Administrator always has full access.</T> : <T>Saving applies to every user with this role. The menu changes at the user's next login.</T>}</div>
+          <div className="mt-4 flex items-start gap-2 text-[0.75rem] text-gray-600 bg-amber-50/60 border border-amber-100 rounded-lg px-3 py-2.5"><Info size={14} className="text-amber-600 shrink-0 mt-0.5" />{' '}{sel?.full_access ? <T>The Administrator always has full access.</T> : sel?.no_login ? <T>An Officer has no login, so the Officer role opens no screens. Officers are added in User Management and chosen as the Officer on hundi counts and auctions.</T> : <T>Saving applies to every user with this role. The menu changes at the user's next login.</T>}</div>
           {saved && <div className="mt-3 text-[0.8125rem] text-emerald-700 flex items-center gap-2"><CheckCircle2 size={15} />{' '}<T>Module access saved.</T></div>}
-          {isAdmin && !sel?.full_access && (
+          {isAdmin && !sel?.full_access && !sel?.no_login && (
             <div className="mt-5 pt-4 border-t border-gray-100">
               {/* Reset · Save Changes (FORM-RULES 2026-12-09): Reset puts back the role's saved access;
                   a greyed-out Save says why */}

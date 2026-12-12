@@ -8,7 +8,7 @@ import { itemPath, STATUS_TONE, STATUSES, AWAITING, staffName, storeDetail } fro
 
 const q3 = (n) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 })
 
-// The Stores Officer's landing page: what needs attention today, where the stock stands,
+// The Store Manager's landing page: what needs attention today, where the stock stands,
 // and what happened last. Read-only — every card links to the screen that does the work.
 export default function StoresOverview() {
   const navigate = useNavigate()

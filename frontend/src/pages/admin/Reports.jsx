@@ -5,7 +5,7 @@ import {
   ArrowUp, ArrowDown, Boxes, Droplets, Warehouse,
 } from 'lucide-react'
 import { toast } from '../../components/common/Dialog.jsx'
-import { PageTitle, num } from '../../components/admin/ui.jsx'
+import { PageTitle, FilterField, num } from '../../components/admin/ui.jsx'
 import { LOAD_ERROR } from '../../components/common/states.jsx'
 import { ReportsAPI, getErrorMessage } from '../../api/client.js'
 import { exportReportToExcel } from '../../lib/excel.js'
@@ -38,7 +38,9 @@ const lastMonthRange = () => {
   return [`${py}-${mm}-01`, `${py}-${mm}-${String(lastDay).padStart(2, '0')}`]
 }
 // Dates, IDs and receipt numbers stay on one line — wide registers wrapped "15 Oct 2026" over three (2026-12-12)
-const NOWRAP = new Set(['date', 'tag', 'code', 'receipt_no', 'receipt', 'ref', 'return_by', 'returned_on', 'best_before', 'ticket', 'booking_code'])
+const NOWRAP = new Set(['date', 'tag', 'code', 'receipt_no', 'receipt', 'ref', 'return_by', 'returned_on', 'best_before', 'ticket', 'booking_code', 'unit'])
+// Long text gets room to read — the stock reports' "Batch taken" wrapped one word per line (2026-12-12)
+const WIDE = new Set(['batch', 'reason', 'notes'])
 const money2 = (n) => Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
 // 4 consolidated categories — icons for the list's group headings
@@ -49,8 +51,8 @@ const CAT_ICON = {
   general: { icon: FileBarChart, color: '#2563eb', bg: 'bg-blue-50', desc: tr('Consolidated summaries, trends') },
   // Stock reports (2026-12-12): a group on this screen, and the two groups of Stores → Stock Reports
   stores: { icon: Warehouse, color: '#7c3aed', bg: 'bg-violet-50', desc: tr('Stock in, out and left') },
-  tagged: { icon: Boxes, color: '#8a1c1c', bg: 'bg-maroon-50', desc: tr('Tagged items') },
-  consumables: { icon: Droplets, color: '#059669', bg: 'bg-emerald-50', desc: tr('Consumables') },
+  tagged: { icon: Boxes, color: '#8a1c1c', bg: 'bg-maroon-50', desc: tr('General Stock') },   // the menu's names (2026-12-10)
+  consumables: { icon: Droplets, color: '#059669', bg: 'bg-emerald-50', desc: tr('Consumable Stock') },
 }
 
 export default function Reports() {
@@ -61,7 +63,7 @@ export default function Reports() {
 // catalog / generate API, the Stores tabs in the title row and optional filters (item type, location,
 // source) — `filters`: [{ key, param, all, options: [{ value, label }] }]; the catalog's `filters`
 // map says which of them each report uses (the others are hidden for it).
-// amountRoles: who sees the ₹ columns (the Stock Report has always shown values to the Stores Officer).
+// amountRoles: who sees the ₹ columns (the Stock Report has always shown values to the Store Manager).
 export function ReportsView({ api, title, subtitle, middle, help, filters = [], amountRoles = ['Admin', 'Administrator', 'Committee', 'Accountant'] }) {
   const { user } = useAuth()
   const canSeeAmounts = amountRoles.includes(user?.role)
@@ -255,18 +257,19 @@ export function ReportsView({ api, title, subtitle, middle, help, filters = [], 
             <button onClick={() => generate(report, start, end)} className="btn-maroon !py-2 !px-3 !text-[0.8125rem]"><Search size={14} />{' '}<T>Generate</T></button>
           </div>
         </div>
-        {/* The filters this report uses (Stock Reports): a change regenerates at once */}
+        {/* The filters this report uses (Stock Reports): a change regenerates at once. Each box has its label
+            above it, like the registers' filter bars (2026-12-12) */}
         {shownFilters.length > 0 && (
-          <div className="w-full flex flex-wrap items-center gap-2 pt-2 border-t border-gray-100">
+          <div className="w-full flex flex-wrap items-end gap-3 pt-2 border-t border-gray-100">
             {shownFilters.map((f) => (
-              <div key={f.key} className="w-full sm:w-auto sm:min-w-[10rem] sm:max-w-[13rem]">
-                <Select className="input !py-1.5 text-[0.8125rem]" value={f.value} onChange={(e) => f.set(e.target.value)} aria-label={f.all}>
+              <FilterField key={f.key} label={f.label || f.all} className="w-full sm:w-auto sm:min-w-[10rem] sm:max-w-[13rem]">
+                <Select className="input !py-1.5 text-[0.8125rem]" value={f.value} onChange={(e) => f.set(e.target.value)} aria-label={f.label ? tr(f.label) : f.all}>
                   <option value="">{f.all}</option>
                   {f.options.map((o) => <option key={o.value} value={String(o.value)}>{o.label}</option>)}
                 </Select>
-              </div>))}
+              </FilterField>))}
             {shownFilters.some((f) => f.value) && (
-              <button type="button" onClick={() => shownFilters.forEach((f) => f.set(''))} className="text-[0.8125rem] font-semibold text-maroon-700 hover:underline px-1"><T>Clear filters</T></button>)}
+              <button type="button" onClick={() => shownFilters.forEach((f) => f.set(''))} className="text-[0.8125rem] font-semibold text-maroon-700 hover:underline px-1 pb-2"><T>Clear filters</T></button>)}
           </div>)}
       </div>
 
@@ -365,7 +368,7 @@ export function ReportsView({ api, title, subtitle, middle, help, filters = [], 
                 )}
                 {!loading && !loadErr && result?.columns?.length > 0 && sortedRows.map((row, i) => (
                   <tr key={i} className="hover:bg-gray-50/60">
-                    {result.columns.map((c) => <td key={c.key} className={`px-5 py-3 ${NOWRAP.has(c.key) ? 'whitespace-nowrap ' : ''}${c.type !== 'text' ? 'text-right tabular-nums text-gray-700' : 'text-gray-700'} ${c.key === result.columns[0].key ? 'font-medium text-gray-800' : ''}${noPrint(c)}`}>{cell(c, row)}</td>)}
+                    {result.columns.map((c) => <td key={c.key} className={`px-5 py-3 ${NOWRAP.has(c.key) ? 'whitespace-nowrap ' : WIDE.has(c.key) ? 'min-w-[15rem] ' : ''}${c.type !== 'text' ? 'text-right tabular-nums text-gray-700' : 'text-gray-700'} ${c.key === result.columns[0].key ? 'font-medium text-gray-800' : ''}${noPrint(c)}`}>{cell(c, row)}</td>)}
                   </tr>
                 ))}
                 {!loading && !loadErr && result?.columns?.length > 0 && result?.total && (
@@ -374,7 +377,7 @@ export function ReportsView({ api, title, subtitle, middle, help, filters = [], 
                   </tr>
                 )}
                 {!loading && !loadErr && result && sortedRows.length === 0 && <tr><td colSpan={result.columns?.length || 1} className="px-5 py-12 text-center text-gray-600"><T>No records for the selected period.</T></td></tr>}
-                {!loading && !loadErr && !result && <tr><td className="px-5 py-12 text-center text-gray-600"><T>Choose a report and click Generate Report.</T></td></tr>}
+                {!loading && !loadErr && !result && <tr><td className="px-5 py-12 text-center text-gray-600"><T>Choose a report and click Generate.</T></td></tr>}
               </tbody>
             </table>
           </div>

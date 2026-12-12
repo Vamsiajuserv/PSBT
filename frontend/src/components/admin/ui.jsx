@@ -1,6 +1,6 @@
 import React from 'react'
 import { useLang, tr, clock12 } from '../../i18n/LanguageContext.jsx'
-import { Search, SlidersHorizontal, ChevronDown } from 'lucide-react'
+import { Search, SlidersHorizontal, ChevronDown, RotateCcw } from 'lucide-react'
 import { scrollPageTop } from '../../lib/scrollTop.js'
 import FitText from '../common/FitText.jsx'
 
@@ -238,6 +238,37 @@ export function FilterPanel({ active = 0, children, className = '' }) {
         <ChevronDown size={16} className={`transition ${open ? 'rotate-180' : ''}`} />
       </button>
       <div className={open ? '' : 'hidden md:block'}>{children}</div>
+    </div>
+  )
+}
+
+// One labelled box in a filter row — the same label size and spacing on every list screen (2026-12-12).
+//   <FilterField label="Location" className="w-[9rem]"><Select …/></FilterField>
+export function FilterField({ label, className = '', children }) {
+  const { t } = useLang()
+  return (
+    <div className={className}>
+      <label className="block text-[0.75rem] text-gray-500 mb-1.5 truncate">{typeof label === 'string' ? t(label) : label}</label>
+      {children}
+    </div>
+  )
+}
+
+// Apply + Clear at the end of a filter row (the app's rule since 2026-12-10: the boxes are a draft until Apply).
+// pending = how many boxes were changed but not applied yet (useFilterParams' `pending`): the Apply button is
+// marked and a short line says so, so a changed box is never mistaken for the list (2026-12-12).
+export function FilterActions({ onApply, onClear, pending = 0 }) {
+  const { t } = useLang()
+  return (
+    <div className="flex items-center gap-2 shrink-0 relative">
+      <button type="button" onClick={onApply} className={`btn-maroon !py-2.5 !px-3.5 shrink-0 relative ${pending ? 'ring-2 ring-gold-400 ring-offset-1' : ''}`}
+        title={pending ? t('Press Apply to show the changes') : undefined}>
+        <Search size={14} />{' '}{t('Apply')}
+        {pending > 0 && <span className="absolute -top-1.5 -right-1.5 w-3 h-3 rounded-full bg-gold-400 border-2 border-white" aria-hidden="true" />}
+      </button>
+      <button type="button" onClick={onClear} className="btn-outline !py-2.5 !px-3.5 shrink-0"><RotateCcw size={14} />{' '}{t('Clear')}</button>
+      {/* under the buttons, so the row never re-wraps when it shows */}
+      {pending > 0 && <span role="status" className="absolute left-0 top-full mt-0.5 text-[0.6875rem] font-semibold text-amber-700 whitespace-nowrap">{t('Press Apply to show the changes')}</span>}
     </div>
   )
 }

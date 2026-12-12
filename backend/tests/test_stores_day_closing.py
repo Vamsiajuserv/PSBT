@@ -1,5 +1,5 @@
 """Stores Day Closing: one IST day of the store — received, placed, moved, sold, written off,
-location-wise opening → closing, consumables, and the Stores Officer's sign-off (a frozen
+location-wise opening → closing, consumables, and the Store Manager's sign-off (a frozen
 snapshot; later changes show as "changed after closing"). Run from backend/:
     python -m unittest discover -s tests -t .
 """
@@ -34,7 +34,7 @@ class DayClosing(unittest.TestCase):
             conn.execute(text("CREATE TABLE counters (name VARCHAR(40) PRIMARY KEY, value BIGINT NOT NULL)"))
         self.db = sessionmaker(bind=engine)()
         self.req = SimpleNamespace(headers={}, client=SimpleNamespace(host="127.0.0.1"))
-        self.officer = login("store1", "Stores Officer")
+        self.officer = login("store1", "Store Manager")
         self.db.add_all([
             DonationCategory(id=1, code="CAT-1", name="Cloth / Vastram", type="Material", unit="Nos",
                              tracking="Tagged", id_prefix="PAN"),
@@ -202,7 +202,7 @@ class DayClosing(unittest.TestCase):
         self.assertEqual([(h["closed_by"], h["notes"], h["reopened_by"]) for h in out["history"]], [("Store1", "First close", "Admin")])
         self.assertNotIn("snapshot", out["history"][0])                      # history list stays light
         self.status(409, lambda: sd.reopen_day(sd.ReopenIn(date=DAY, reason="Again please"), self.req, self.db, admin))
-        # the late piece is placed, then the Stores Officer closes the day again with fresh figures
+        # the late piece is placed, then the Store Manager closes the day again with fresh figures
         self.db.add(StockMovement(item_id=3, action=r.PLACED, detail="in Locker 1", by="Store1", at=TODAY_AT))
         self.db.commit()
         again = sd.close_day(sd.CloseIn(date=DAY, notes="Second close"), self.req, self.db, self.officer)
@@ -219,10 +219,10 @@ class DayClosing(unittest.TestCase):
         close, view = guard("/api/stores/day-closing/close", "POST"), guard("/api/stores/day-closing", "GET")
         reopen = guard("/api/stores/day-closing/reopen", "POST")
         reopen(user=login("u", "Administrator"))
-        for role in ("Stores Officer", "Committee", "Accountant", "Counter Staff"):   # never their own sign-off
+        for role in ("Store Manager", "Committee", "Accountant", "Counter Staff"):   # never their own sign-off
             with self.assertRaises(HTTPException):
                 reopen(user=login("u", role))
-        for role in ("Stores Officer", "Administrator"):
+        for role in ("Store Manager", "Administrator"):
             close(user=login("u", role))
         for role in ("Committee", "Accountant", "Counter Staff"):
             with self.assertRaises(HTTPException):
