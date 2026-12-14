@@ -1,6 +1,7 @@
-"""80G tax exemption on donations: only Medical donations get it, and there it is mandatory
-(always on, valid PAN required). Cash / material / sponsorship donations have no 80G and the
-PAN stays optional. Run from backend/:
+"""80G tax exemption on donations: only Medical MONEY donations get it, and there it is mandatory
+(always on, valid PAN and the donor's address required). Cash / material / sponsorship donations —
+and goods given to a Medical category (QA 2026-12-13, 3-9; user 2026-12-14) — have no 80G and the
+PAN / address stay optional. Run from backend/:
     python -m unittest discover -s tests -t .
 """
 import unittest
@@ -17,6 +18,7 @@ from app.models import Base, Donation
 from app.routers import donations as r
 from app.schemas import DonationCreate
 
+ADDR = "12-3-45, Temple Street, Guntur 522002"
 COUNTER = SimpleNamespace(username="counter1", name="Counter", role="Counter Staff", modules="Donations")
 
 
@@ -97,13 +99,50 @@ class Donation80G(unittest.TestCase):
         self.assertEqual(self.db.query(Donation).count(), 0)
 
     def test_medical_donation_is_always_80g_and_needs_a_valid_pan(self):
-        d = self.give("Medical Donation", pan="abcde1234f")          # 80G not ticked: turned on anyway
+        d = self.give("Medical Donation", pan="abcde1234f", address=ADDR)   # 80G not ticked: turned on anyway
         self.assertTrue(d.g80)
-        self.assertEqual(self.status(lambda: self.give("Medical Donation")), 422)                 # no PAN
-        self.assertEqual(self.status(lambda: self.give("Medical Donation", pan="ABC123")), 422)   # bad PAN
-        self.assertEqual(self.status(lambda: self.give("Medical Equipment Fund", "Material")), 422)
-        self.assertTrue(self.give("Medical Equipment Fund", "Material", pan="ABCDE1234F").g80)
+        self.assertEqual(self.status(lambda: self.give("Medical Donation", address=ADDR)), 422)                 # no PAN
+        self.assertEqual(self.status(lambda: self.give("Medical Donation", pan="ABC123", address=ADDR)), 422)   # bad PAN
+        self.assertEqual(self.db.query(Donation).count(), 1)
+
+    def test_medical_goods_get_no_80g_and_need_no_pan(self):
+        # 3-9 (user 2026-12-14): 80G is for money only — medicines / equipment get the normal receipt
+        d = self.give("Medical Equipment Fund", "Material")
+        self.assertEqual((d.g80, d.pan, d.address), (False, None, None))
+        d = self.give("Medical Equipment Fund", "Material", pan="ABCDE1234F")     # an optional PAN is kept
+        self.assertFalse(d.g80)
+        self.assertIsNotNone(d.pan)
+        detail = None
+        try:
+            self.give("Medical Equipment Fund", "Material", g80=True, pan="ABCDE1234F", address=ADDR)
+        except HTTPException as e:
+            detail = (e.status_code, e.detail)
+        self.assertEqual(detail, (422, "80G is only for money donations — goods (medicines, equipment…) get the normal receipt."))
         self.assertEqual(self.db.query(Donation).count(), 2)
+
+    def test_80g_needs_the_donors_address(self):
+        # 3-10: Form 10BD / 10BE needs name, PAN and address — the 80G report's Address column was always "-"
+        for bad in (None, "", "   ", "Guntur"):                       # missing / too short to be an address
+            with self.assertRaises(HTTPException) as cm:
+                self.give("Medical Donation", pan="ABCDE1234F", address=bad)
+            self.assertEqual((cm.exception.status_code, cm.exception.detail),
+                             (422, "Enter the donor's full address — it is required on an 80G receipt."), bad)
+        self.assertEqual(self.status(lambda: self.give("Medical Donation", pan="ABCDE1234F", address="x" * 251)), 422)
+        self.assertEqual(self.db.query(Donation).count(), 0)
+        d = self.give("Medical Donation", pan="ABCDE1234F", address="  " + ADDR + "  ")
+        self.assertEqual(d.address, ADDR)                                 # trimmed, stored, returned
+        self.assertEqual(r.DonationOut.model_validate(d).address, ADDR)
+
+    def test_address_is_optional_without_80g(self):
+        self.assertIsNone(self.give("General Donation").address)
+        self.assertEqual(self.give("General Donation", address="Main Road, Guntur").address, "Main Road, Guntur")
+
+    def test_80g_report_shows_the_address(self):
+        from app.routers import reports
+        self.give("Medical Donation", pan="ABCDE1234F", address=ADDR)
+        self.give("General Donation")
+        out = reports.generate("80G Donations Report", date(2026, 1, 1), date(2030, 12, 31), self.db)
+        self.assertEqual([x["address"] for x in out["rows"]], [ADDR])
 
     def test_is_medical_fund(self):
         self.assertEqual([r.is_medical_fund(f) for f in ("Medical Donation", "SSRI medical fund", "General", "", None)],

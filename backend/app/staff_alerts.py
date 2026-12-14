@@ -380,12 +380,12 @@ def _safe(fn):
 def donation_alert(db: Session, d) -> None:
     """Alert the right roles about a donation just recorded (see the module doc)."""
     from .models import DonationCategory
-    from .routers.donations import is_medical_fund
+    from .routers.donations import is_80g
     from .routers.metal_rates import metal_of
     common = dict(entity="Donation", entity_id=d.id, created_by=d.created_by)
     p = {"donor": d.donor_name, "fund": d.fund, "amount": _num(d.amount), "receipt": d.receipt_no,
          "code": d.donation_code}
-    if is_medical_fund(d.fund):
+    if is_80g(d.fund, d.donation_type):        # Medical goods go to the Stores like other goods (3-9)
         push_alert(db, "medical", "Medical donation (80G)", [ADMIN, ACCOUNTANT], params=p,
                    body=f"{d.donor_name} · ₹{p['amount']} · {d.receipt_no}", link="/admin/donations", **common)
         return

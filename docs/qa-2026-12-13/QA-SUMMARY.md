@@ -99,8 +99,8 @@ Summary = registers, public website at 1366/390 EN/TE.
 - ~~5-4 no screen to mark a piece Missing~~ — BUILT 2026-12-14: Stock Register ⋯ "Report missing".
 - ~~1-6 staff cannot change their own password~~ — BUILT 2026-12-14: header avatar menu → Change password.
   1-7 2FA can't be switched on from User Management.
-- 3-9 the goods category "MEDICAL DONATION" forces 80G + PAN (relates to the SSRI plan); 3-10 80G receipts have
-  no donor address.
+- ~~3-9 the goods category "MEDICAL DONATION" forces 80G + PAN~~ — BUILT 2026-12-14: 80G for Medical money only.
+- ~~3-10 80G receipts have no donor address~~ — BUILT 2026-12-14: address required on 80G, on receipt + report.
 - 4-8 should rejected Other Sales count as money? 4-9 Admin void button for Other Sales?
 - D: confirm hundi valuables and goods-donation amounts are never money (and what to do with the 142 old rows).
 - 5-5 purchased piece value from the bill amount ÷ quantity instead of the category default?

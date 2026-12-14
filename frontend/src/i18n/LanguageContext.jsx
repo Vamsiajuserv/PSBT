@@ -5036,6 +5036,11 @@ const UI_TE = {
   "Ask to write off": "రద్దు చేయమని అడగండి",
   "A committee member approves it in Missing Items. Until then the piece stays in the register and cannot be issued or sold.": "తప్పిపోయిన వస్తువుల్లో కమిటీ సభ్యుడు ఆమోదిస్తారు. అప్పటివరకు వస్తువు రిజిస్టర్‌లోనే ఉంటుంది, జారీ చేయడం లేదా అమ్మడం కుదరదు.",
   "Sent to the committee for approval.": "ఆమోదం కోసం కమిటీకి పంపబడింది.",
+  // 80G for Medical money donations only, with the donor's address (QA 2026-12-13, 3-9 / 3-10)
+  "80G receipt — PAN and address are required.": "80G రసీదు — పాన్ మరియు చిరునామా తప్పనిసరి.",
+  "House no., street, town / city, PIN code": "ఇంటి నం., వీధి, ఊరు / నగరం, పిన్ కోడ్",
+  "Enter the donor's full address — it is required on an 80G receipt.": "దాత పూర్తి చిరునామా నమోదు చేయండి — 80G రసీదుకు ఇది తప్పనిసరి.",
+  "80G is only for money donations — goods (medicines, equipment…) get the normal receipt.": "80G నగదు విరాళాలకు మాత్రమే — వస్తువులకు (మందులు, పరికరాలు…) సాధారణ రసీదు ఇవ్వబడుతుంది.",
   // Change own password from the header menu (QA 2026-12-13, 1-6)
   "My account": "నా ఖాతా",
   "Choose a new password for your account": "మీ ఖాతాకు కొత్త పాస్‌వర్డ్ ఎంచుకోండి",

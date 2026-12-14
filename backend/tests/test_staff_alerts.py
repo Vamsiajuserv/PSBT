@@ -41,6 +41,7 @@ class StaffAlerts(unittest.TestCase):
         self.db.add(DonationCategory(code="DC1", name="Oil", type="Material", unit="Litre", tracking="Quantity"))
         self.db.add(DonationCategory(code="DC2", name="Brass Lamp", type="Material", unit="Nos", tracking="Tagged"))
         self.db.add(DonationCategory(code="DC3", name="Gold", type="Material", unit="Grams", tracking="Tagged"))
+        self.db.add(DonationCategory(code="DC9", name="Medical Equipment", type="Material", unit="Nos", tracking="Tagged"))
         # donations must be under a Donation Master category (2026-11-15)
         for i, (name, kind) in enumerate([("General Donation", "Cash"), ("Medical Donation", "Cash"),
                                           ("Annadanam Donation", "Cash"), ("Festival Sponsorship", "Sponsorship")], start=4):
@@ -119,13 +120,20 @@ class StaffAlerts(unittest.TestCase):
         self.assertEqual(sa.big_amount(self.db), Decimal(25000))
 
     def test_medical_donation_alerts_admin_and_accountant(self):
-        self.give("Medical Donation", amount=1000, pan="ABCDE1234F")
+        self.give("Medical Donation", amount=1000, pan="ABCDE1234F", address="12-3-45, Temple Street, Guntur")
         got = self.everyone()
         self.assertEqual((got["admin"], got["acc"]), (["medical"], ["medical"]))
         self.assertEqual((got["store"], got["counter1"], got["poojari"]), ([], [], []))
         a = sa.fetch(self.db, self.users["acc"])[0]
         code = a["params"]["code"]
         self.assertEqual(a["link"], f"/admin/donations?q={code}&focus={code}&start=&end=")   # this donation (2026-12-10)
+
+    def test_medical_goods_go_to_the_stores_not_the_80g_alert(self):
+        # QA 2026-12-13, 3-9 (user 2026-12-14): medical goods carry no 80G — they are goods to receive
+        self.give("Medical Equipment", "Material", unit="Nos")
+        got = self.everyone()
+        self.assertEqual(got["store"], ["material"])
+        self.assertEqual((got["admin"], got["acc"]), ([], []))
 
     def test_material_donation_alerts_the_stores_officer(self):
         self.give("Oil", "Material")
@@ -214,7 +222,7 @@ class StaffAlerts(unittest.TestCase):
     def test_an_alert_failure_never_breaks_the_donation(self):
         from app.models import Donation
         with mock.patch.object(sa, "push_alert", side_effect=RuntimeError("boom")), self.assertLogs("app.staff_alerts", "ERROR"):
-            d = self.give("Medical Donation", amount=1000, pan="ABCDE1234F")
+            d = self.give("Medical Donation", amount=1000, pan="ABCDE1234F", address="12-3-45, Temple Street, Guntur")
         self.assertEqual(self.db.query(Donation).filter_by(id=d.id).count(), 1)
         # a database error while saving the alert is swallowed too
         with mock.patch.object(self.db, "commit", side_effect=[RuntimeError("db down")]), self.assertLogs("app.staff_alerts", "ERROR"):
@@ -263,7 +271,7 @@ class StaffAlerts(unittest.TestCase):
         self.give("Gold", "Material", unit="Grams", purity="22K")
         self.give("Oil", "Material")
         self.give("Brass Lamp", "Material", unit="Nos")
-        self.give("Medical Donation", amount=1000, pan="ABCDE1234F")
+        self.give("Medical Donation", amount=1000, pan="ABCDE1234F", address="12-3-45, Temple Street, Guntur")
         self.give("Festival Sponsorship", "Sponsorship", amount=700)
 
     def test_page_groups_by_category_for_each_role(self):

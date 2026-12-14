@@ -455,6 +455,8 @@ class DonationCreate(BaseModel):
     txn_ref: Optional[str] = None
     pan: Optional[str] = None
     g80: bool = False
+    # the donor's address — required on an 80G receipt (Form 10BD / 10BE; QA 2026-12-13, 3-10)
+    address: Optional[str] = None
     notes: Optional[str] = None
     donated_on: Optional[date] = None
     # Goods: what it is (e.g. "gold chain"). No purity for gold / silver (client, 2026-11-20).
@@ -492,6 +494,7 @@ class DonationOut(ORM):
     txn_ref: Optional[str] = None
     pan: Optional[str] = None
     g80: bool
+    address: Optional[str] = None
     notes: Optional[str] = None
     donated_on: Optional[date] = None
     created_at: Optional[datetime] = None

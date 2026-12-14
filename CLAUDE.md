@@ -101,9 +101,11 @@ Do NOT implement any of them until the user explicitly confirms. When they reply
    a Missing case like a stock check (then Found / Report lost); 1-6 header avatar menu (name, role, Change password,
    Sign out) — `ChangePasswordModal open/onClose`, Close X, other sessions signed out. Tests: `test_report_missing.py`,
    `test_auth_rules.ChangeOwnPassword`.
-   **Waiting (not built):** 1-7 2FA switch in User Management; 3-9 / 3-10 — Claude suggested (2026-12-14), user to
-   confirm: NO 80G on Medical goods (80G is for money only; PAN optional), donor Address REQUIRED only when 80G
-   (Form 10BD/10BE). Both tie in with the SSRI plan (TL). Also open: 4-8, 4-9, D old rows, 5-5.
+   **Built 2026-12-14 (user agreed):** 3-9 80G only for Medical MONEY donations (`donations.is_80g`): Medical goods
+   get the normal receipt, PAN optional, the Stores alert (not the 80G one); 3-10 donor `address` (10–250 letters)
+   REQUIRED on 80G, printed on the receipt, filled in the 80G report. Old Material rows with g80 kept as they are.
+   In `PSBT-FLOWS-AND-RULES` (.html + .pdf, section 3 80G row). Ties in with the SSRI plan — show the TL.
+   **Waiting (not built):** 1-7 2FA switch in User Management; 4-8, 4-9, D old rows, 5-5.
    **Live check before go-live:** `SHOW timezone` on the live DB must be UTC (the copy runs Asia/Kolkata).
 
 ## Tests — keep them current (MANDATORY on every change)

@@ -46,7 +46,7 @@ const fmtTime = (s) => {
 
 const newDonation = () => ({
   donation_type: 'Cash', devotee_id: '', donor_name: '', country_code: '+91', mobile: '', pan: '', fund: '', amount: '',
-  unit: '', quantity: '', mode: 'Cash', txn_ref: '', g80: false, notes: '', item_desc: '', est_value: '', expiry_date: '',
+  unit: '', quantity: '', mode: 'Cash', txn_ref: '', g80: false, address: '', notes: '', item_desc: '', est_value: '', expiry_date: '',
   donated_on: '',
 })
 const todayISO = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
@@ -265,9 +265,11 @@ export default function Donations() {
     [cats, drawer?.donation_type],
   )
 
-  // 80G is only for Medical donations, and there it is mandatory (always on, PAN required);
-  // every other donation has no 80G and the PAN is optional. The server enforces the same rule.
+  // 80G is only for Medical MONEY donations, and there it is mandatory (always on, PAN and the donor's
+  // address required — Form 10BD / 10BE); every other donation — Medical goods too (QA 2026-12-13, 3-9 /
+  // 3-10; user 2026-12-14) — has no 80G and the PAN is optional. The server enforces the same rule.
   const isMedicalFund = (name) => (name || '').toLowerCase().includes('medical')
+  const is80g = (m) => isMedicalFund(m?.fund) && m?.donation_type !== 'Material'
   // No category is picked for the staff (client, 2026-11-26): every tab starts at "Select a category"
   // and the form has autoComplete="off": the browser offers no remembered text — staff pick or type every
   // time; the devotee search and the category list (new Donation Master entries included) work as before
@@ -279,8 +281,8 @@ export default function Donations() {
     }))
   }
   function setFund(name) {
-    setDrawer((m) => ({ ...m, fund: name, g80: isMedicalFund(name), expiry_date: '' }))
-    clearErr('fund'); clearErr('pan')
+    setDrawer((m) => ({ ...m, fund: name, g80: is80g({ ...m, fund: name }), expiry_date: '' }))
+    clearErr('fund'); clearErr('pan'); clearErr('address')
   }
   function pickDevotee(dv) {
     setDrawer((m) => ({ ...m, devotee_id: dv.id, donor_name: dv.name, mobile: dv.mobile || '' }))
@@ -335,8 +337,9 @@ export default function Donations() {
       if (!trimmedUtr) errs.utr = tr('UTR / Transaction ID is required for online payments.')
       else if (!/^[A-Za-z0-9]{6,40}$/.test(trimmedUtr)) errs.utr = tr('The UTR must be 6–40 letters and digits.')
     }
-    // 80G (Medical) needs a PAN; a typed PAN must be a real one even where it is optional
-    if (isMedicalFund(m.fund) && !(m.pan || '').trim()) errs.pan = tr('PAN is required for tax-exemption (80G) receipts.')
+    // 80G (Medical money) needs a PAN and the donor's address; a typed PAN must be a real one even where it is optional
+    if (is80g(m) && (m.address || '').trim().length < 10) errs.address = tr("Enter the donor's full address — it is required on an 80G receipt.")
+    if (is80g(m) && !(m.pan || '').trim()) errs.pan = tr('PAN is required for tax-exemption (80G) receipts.')
     else {
       const panCheck = validatePAN(m.pan)
       if (!panCheck.valid) errs.pan = panCheck.error
@@ -372,7 +375,8 @@ export default function Donations() {
       est_value: m.donation_type === 'Material' && m.est_value !== '' && m.est_value != null ? Number(m.est_value) : null,
       expiry_date: m.donation_type === 'Material' && askExpiry && m.expiry_date ? m.expiry_date : null,
       pan: (m.pan || '').trim() || null,
-      g80: isMedicalFund(m.fund), notes: m.notes || null,
+      g80: is80g(m), notes: m.notes || null,
+      address: is80g(m) ? ((m.address || '').trim() || null) : null,
     }
     try {
       const created = await DonationsAPI.create(payload)
@@ -705,17 +709,27 @@ export default function Donations() {
                 </>) : (
                   <div className="relative"><input autoComplete="off" className="input bg-gray-50 pr-9" value={todayStamp()} readOnly /><Calendar size={15} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400" /></div>)}</div>
 
-              {isMedicalFund(drawer.fund) ? (<>
-                <div className="bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2.5 text-[0.75rem] text-emerald-700 flex items-start gap-2"><Info size={15} className="text-emerald-500 shrink-0 mt-0.5" />{' '}<T>80G receipt — PAN is required.</T></div>
+              {is80g(drawer) ? (<>
+                <div className="bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2.5 text-[0.75rem] text-emerald-700 flex items-start gap-2"><Info size={15} className="text-emerald-500 shrink-0 mt-0.5" />{' '}<T>80G receipt — PAN and address are required.</T></div>
                 <label className="flex items-center gap-2 text-sm text-gray-700" title={tr('Always on for Medical donations')}><Checkbox checked disabled onChange={() => {}} /> {tr('Eligible for Tax Exemption (80G)')}</label>
               </>) : null}
 
-              <div data-err-field="pan"><label className="label">{tr("PAN")} {isMedicalFund(drawer.fund)
+              <div data-err-field="pan"><label className="label">{tr("PAN")} {is80g(drawer)
                   ? <><span className="text-red-500">*</span><span className="text-[0.6875rem] text-gray-400 font-normal"> <T>(required for 80G)</T></span></>
                   : <span className="text-[0.6875rem] text-gray-400 font-normal"> <T>(Optional)</T></span>}</label>
-                <input autoComplete="off" maxLength={10} className={`input uppercase ${errOf('pan') ? errRing('pan') : isMedicalFund(drawer.fund) && !drawer.pan ? 'border-amber-400' : ''}`} placeholder={tr("Enter PAN Card Number")}
+                <input autoComplete="off" maxLength={10} className={`input uppercase ${errOf('pan') ? errRing('pan') : is80g(drawer) && !drawer.pan ? 'border-amber-400' : ''}`} placeholder={tr("Enter PAN Card Number")}
                   value={drawer.pan} onChange={(e) => { setDrawer({ ...drawer, pan: e.target.value.toUpperCase() }); clearErr('pan') }} />
                 <ErrText f="pan" /></div>
+
+              {/* the donor's address — printed on the 80G receipt and in the 80G report (QA 2026-12-13, 3-10) */}
+              {is80g(drawer) && (
+                <div data-err-field="address"><label className="label">{tr('Address')} <span className="text-red-500">*</span><span className="text-[0.6875rem] text-gray-400 font-normal"> <T>(required for 80G)</T></span></label>
+                  <textarea autoComplete="off" maxLength={250} className={`input min-h-[4.5rem] ${errOf('address') ? errRing('address') : !(drawer.address || '').trim() ? 'border-amber-400' : ''}`}
+                    placeholder={tr('House no., street, town / city, PIN code')} value={drawer.address || ''}
+                    onChange={(e) => { setDrawer({ ...drawer, address: e.target.value }); clearErr('address') }} />
+                  <div className="flex justify-between"><ErrText f="address" /><span className="text-[0.6875rem] text-gray-400 mt-0.5 ml-auto">{(drawer.address || '').length} / 250</span></div>
+                </div>
+              )}
 
               <div><label className="label"><T>Notes (Optional)</T></label>
                 <textarea autoComplete="off" className="input min-h-[4.5rem]" maxLength={250} placeholder={tr("Enter any additional notes…")} value={drawer.notes} onChange={(e) => setDrawer({ ...drawer, notes: e.target.value })} />
@@ -760,6 +774,7 @@ export default function Donations() {
                   ...(printDoc.txn_ref ? [{ en: printDoc.mode === 'Cheque' ? 'Cheque No.' : 'Transaction', value: printDoc.txn_ref, valueTe: printDoc.txn_ref }] : []),
                   // the donor's PAN (masked by the API, like every PAN it returns) — needed on an 80G receipt
                   ...(printDoc.pan ? [{ en: 'PAN', value: printDoc.pan, valueTe: printDoc.pan }] : []),
+                  ...(printDoc.address ? [{ en: 'Address', value: printDoc.address, valueTe: printDoc.address }] : []),
                   { en: 'Tax Exemption', value: printDoc.g80 ? tr('Eligible (80G)') : '—' },
                 ]}
                 footerNote={printDoc.g80 ? tr('Eligible for 80G tax exemption.') : undefined} />

@@ -241,6 +241,14 @@ def is_medical_fund(fund: str | None) -> bool:
     return "medical" in (fund or "").lower()
 
 
+def is_80g(fund: str | None, donation_type: str | None) -> bool:
+    """80G is for Medical MONEY donations only (QA 2026-12-13, 3-9; user 2026-12-14): goods given to a
+    Medical category (medicines, equipment) carry no deductible amount under Section 80G — they get the
+    normal receipt and the PAN stays optional."""
+    kind = getattr(donation_type, "value", donation_type)
+    return is_medical_fund(fund) and kind != "Material"
+
+
 @router.post("", response_model=DonationOut, status_code=201)
 def create_donation(body: DonationCreate, request: Request,
                     db: Session = Depends(get_db), user=Depends(write)):
@@ -297,17 +305,23 @@ def create_donation(body: DonationCreate, request: Request,
         limit = donation_confirm_amount(db)
         if limit and float(data["amount"]) > limit and not confirmed:
             raise HTTPException(409, f"₹{indian_number(data['amount'])} is more than ₹{indian_number(limit)} — check the amount and confirm it to record this donation.")
-    # 80G tax exemption applies ONLY to Medical donations, and there it is mandatory: a Medical
-    # fund always issues an 80G receipt and needs a valid PAN. Every other donation (cash,
-    # material, sponsorship, annadanam) has no 80G and PAN stays optional.
-    if is_medical_fund(data.get("fund")):
+    # 80G tax exemption applies ONLY to Medical money donations, and there it is mandatory: a Medical
+    # money donation always issues an 80G receipt and needs a valid PAN and the donor's address (Form
+    # 10BD / 10BE — QA 2026-12-13, 3-10). Every other donation (cash, sponsorship, annadanam, and goods —
+    # Medical goods too, 3-9) has no 80G and the PAN / address stay optional.
+    data["address"] = clean_text(data.get("address"), "Address", max_len=250, required=False)
+    if is_80g(data.get("fund"), data.get("donation_type")):
         data["g80"] = True
     if data.get("g80"):
+        if data.get("donation_type") == "Material" and is_medical_fund(data.get("fund")):
+            raise HTTPException(422, "80G is only for money donations — goods (medicines, equipment…) get the normal receipt.")
         if not is_medical_fund(data.get("fund")):
             raise HTTPException(422, "80G tax exemption applies only to Medical donations.")
         pan = (data.get("pan") or "").strip().upper()
         if not re.fullmatch(r"[A-Z]{5}[0-9]{4}[A-Z]", pan):
             raise HTTPException(422, "A valid PAN (e.g. ABCDE1234F) is required for an 80G receipt.")
+        if not data["address"] or len(data["address"]) < 10:
+            raise HTTPException(422, "Enter the donor's full address — it is required on an 80G receipt.")
         # Phase 1 Security (PRIV-001): Encrypt PAN at rest
         data["pan"] = encrypt_pan(pan)
     elif (data.get("pan") or "").strip():
