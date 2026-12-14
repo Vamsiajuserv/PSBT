@@ -105,7 +105,14 @@ Do NOT implement any of them until the user explicitly confirms. When they reply
    get the normal receipt, PAN optional, the Stores alert (not the 80G one); 3-10 donor `address` (10–250 letters)
    REQUIRED on 80G, printed on the receipt, filled in the 80G report. Old Material rows with g80 kept as they are.
    In `PSBT-FLOWS-AND-RULES` (.html + .pdf, section 3 80G row). Ties in with the SSRI plan — show the TL.
-   **Waiting (not built):** 1-7 2FA switch in User Management; 4-8, 4-9, D old rows, 5-5.
+   **Built 2026-12-14 (user: "go with the suggestions for all"):** 1-7 "Two-factor sign-in" switch in the user form
+   (not Officer; setup code opens after saving; off clears `totp_secret`) + `migrate.drop_dead_settings` (5 unread
+   settings rows); 4-8 rejected Other Sale = money until voided (doc fixed); 4-9 Admin "Void sale" button on Other
+   Sales (row lock); 5-5 bought piece value = bill_amount ÷ quantity (`stores.piece_value` for Temple purchase, not
+   weight units), a different value needs a reason; D goods never money — a goods amount is stored as `est_value`,
+   amount 0; `migrate.goods_amount_to_value` once (marker `goods_amount_to_value`) after copying the rows to
+   `donations_goods_amount_backup`. Tests: test_users_twofa, test_goods_never_money, test_store_extras.Bought,
+   test_stores_money_rules. QA K list is now empty.
    **Live check before go-live:** `SHOW timezone` on the live DB must be UTC (the copy runs Asia/Kolkata).
 
 ## Tests — keep them current (MANDATORY on every change)

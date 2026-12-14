@@ -8,7 +8,7 @@ import { PageTitle, StatTile, KpiGrid, Pill, num, fmtStamp } from '../../compone
 import { TableStates, LOAD_ERROR } from '../../components/common/states.jsx'
 import { UsersAPI, PoojarisAPI, getErrorMessage } from '../../api/client.js'
 import { useAuth } from '../../auth/AuthContext.jsx'
-import { Select, Combobox } from '../../components/common/Field.jsx'
+import { Select, Combobox, Toggle } from '../../components/common/Field.jsx'
 import { alertDialog, confirmDialog, toast } from '../../components/common/Dialog.jsx'
 import { T, tr, personName, loginId, initialsOf, useLang } from '../../i18n/LanguageContext.jsx'
 import { sanitizeName, sanitizePhone, validateName, validatePhone, validateEmail, validatePassword, getPasswordStrength } from '../../lib/validation.js'
@@ -18,7 +18,7 @@ import ResetButton from '../../components/common/ResetButton.jsx'
 const AVATAR_TONES = ['bg-maroon-700', 'bg-blue-600', 'bg-emerald-600', 'bg-violet-600', 'bg-amber-600', 'bg-rose-600']
 const initials = (n) => initialsOf(n)
 const tone = (n) => AVATAR_TONES[(n || '').length % AVATAR_TONES.length]
-const emptyUser = () => ({ name: '', email: '', mobile: '', role: '', is_active: true, password: '', confirm: '', poojari_id: '', designation: '' })
+const emptyUser = () => ({ name: '', email: '', mobile: '', role: '', is_active: true, twofa_enabled: false, password: '', confirm: '', poojari_id: '', designation: '' })
 // Offered for a Committee user; any other title can be typed (2026-12-11). The server sends the same list.
 const DESIGNATIONS = ['Chairman', 'Vice Chairman', 'Secretary', 'Joint Secretary', 'Treasurer', 'Trustee', 'Member']
 // Officers are users of the Officer role with NO login (2026-12-12 — the separate Officers tab went): no e-mail,
@@ -137,8 +137,21 @@ export default function Users() {
   function openEdit(u) {
     setErr('')
     // `original` lets Reset restore this user's saved details, keeping the id (2026-12-08)
-    const data = { id: u.id, username: u.username, employee_id: u.employee_id, name: u.name, name_te: u.name_te || '', email: u.email, mobile: u.mobile || '', role: u.role, is_active: u.is_active, password: '', confirm: '', poojari_id: u.poojari_id || '', designation: u.designation || '' }
+    const data = { id: u.id, username: u.username, employee_id: u.employee_id, name: u.name, name_te: u.name_te || '', email: u.email, mobile: u.mobile || '', role: u.role, is_active: u.is_active, twofa_enabled: !!u.twofa_enabled, password: '', confirm: '', poojari_id: u.poojari_id || '', designation: u.designation || '' }
     setDrawer({ mode: 'edit', data, original: data })
+  }
+  // The 2FA setup code for the user's authenticator app — shown from the row's "2FA" button, and straight
+  // after a save that switches it on, so nobody is locked out (QA 2026-12-13, 1-7)
+  async function showTotp(u, justOn = false) {
+    try {
+      const t = await UsersAPI.totp(u.id)
+      alertDialog({
+        title: tr('2FA setup for') + ` ${u.username}`,
+        message: (justOn ? tr('Two-factor sign-in is now on. Add this to the user\'s authenticator app before they next sign in.') + ' ' : '')
+          + tr('Enter the secret manually in Google Authenticator / Authy, or add it via the otpauth link. Without this the user CANNOT log in.'),
+        mono: `${tr('Secret:')} ${t.secret}\n\n${t.otpauth_uri}`,
+      })
+    } catch (ex) { toast(getErrorMessage(ex, tr('Could not fetch the 2FA setup.')), 'error') }
   }
   const setD = (patch) => setDrawer((d) => ({ ...d, data: { ...d.data, ...patch } }))
 
@@ -187,7 +200,9 @@ export default function Users() {
       // Access comes from the role (Role & Access) — there are no per-user module ticks (2026-12-11)
       const payload = { name: d.name, name_te: d.name_te?.trim() || null, email: officer ? null : d.email?.trim() || null, mobile: d.mobile?.trim() || null, role: d.role, is_active: d.is_active,
         poojari_id: d.role === 'Poojari' && d.poojari_id ? Number(d.poojari_id) : null,
-        designation: d.role === 'Committee' ? (d.designation || '').trim() || null : null }
+        designation: d.role === 'Committee' ? (d.designation || '').trim() || null : null,
+        twofa_enabled: officer ? false : !!d.twofa_enabled }
+      const turnedOn = !officer && d.twofa_enabled && !(drawer.mode === 'edit' && drawer.original?.twofa_enabled)
       if (drawer.mode === 'create') {
         const u = await UsersAPI.create(officer ? payload : { ...payload, password: d.password })
         setDrawer(null); load()
@@ -197,14 +212,18 @@ export default function Users() {
           message: tr('An officer has no login. They can now be chosen as the Officer on hundi counts and auctions.'),
           mono: `${tr('Name:')} ${personName(u, lang)}\n${tr('Role:')} ${tr(u.role)}\n${tr('Employee ID:')} ${u.employee_id}`,
         })
-        else alertDialog({
-          title: tr('User created'),
-          message: tr('Give these sign-in details to the user. They must set a new password at the first sign-in.'),
-          mono: `${tr('Name:')} ${personName(u, lang)}\n${tr('Role:')} ${tr(u.role)}${u.designation ? ` (${tr(u.designation)})` : ''}\n${tr('Login ID:')} ${u.username}\n${tr('Employee ID:')} ${u.employee_id}`,
-        })
+        else {
+          await alertDialog({
+            title: tr('User created'),
+            message: tr('Give these sign-in details to the user. They must set a new password at the first sign-in.'),
+            mono: `${tr('Name:')} ${personName(u, lang)}\n${tr('Role:')} ${tr(u.role)}${u.designation ? ` (${tr(u.designation)})` : ''}\n${tr('Login ID:')} ${u.username}\n${tr('Employee ID:')} ${u.employee_id}`,
+          })
+          if (turnedOn) showTotp(u, true)
+        }
       } else {
-        await UsersAPI.update(d.id, { ...payload, ...(d.password && !officer ? { password: d.password } : {}) })
+        const u = await UsersAPI.update(d.id, { ...payload, ...(d.password && !officer ? { password: d.password } : {}) })
         setDrawer(null); load(); toast(tr('User saved.'))
+        if (turnedOn) showTotp(u, true)
       }
     } catch (ex) {
       // Handle Pydantic validation errors (array of objects) or string errors
@@ -301,16 +320,7 @@ export default function Users() {
                       {isAdmin && <button onClick={() => openEdit(u)} title={tr("Edit")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-maroon-600 hover:bg-maroon-50"><Pencil size={15} /></button>}
                       {/* Edit and Delete as icon buttons, like the other master screens (no ⋮ menu repeating Edit) */}
                       {isAdmin && <button onClick={() => remove(u)} title={tr("Delete")} aria-label={tr("Delete")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-800 hover:text-red-600 hover:border-red-300"><Trash2 size={15} /></button>}
-                      {isAdmin && u.twofa_enabled && <button onClick={async () => {
-                        try {
-                          const t = await UsersAPI.totp(u.id)
-                          alertDialog({
-                            title: tr('2FA setup for') + ` ${u.username}`,
-                            message: tr('Enter the secret manually in Google Authenticator / Authy, or add it via the otpauth link. Without this the user CANNOT log in.'),
-                            mono: `${tr('Secret:')} ${t.secret}\n\n${t.otpauth_uri}`,
-                          })
-                        } catch (ex) { toast(getErrorMessage(ex, tr('Could not fetch the 2FA setup.')), 'error') }
-                      }} title={tr("Show 2FA setup secret")} className="px-2 h-8 rounded-lg border border-amber-200 text-amber-700 text-[0.6875rem] font-bold hover:bg-amber-50"><T>2FA</T></button>}
+                      {isAdmin && u.twofa_enabled && <button onClick={() => showTotp(u)} title={tr("Show 2FA setup secret")} className="px-2 h-8 rounded-lg border border-amber-200 text-amber-700 text-[0.6875rem] font-bold hover:bg-amber-50"><T>2FA</T></button>}
                     </div>
                   </td>
                 </tr>
@@ -404,6 +414,14 @@ export default function Users() {
                   )}
                   <div><label className="label"><T>Status *</T></label><Select className="input" value={drawer.data.is_active ? 'Active' : 'Inactive'} onChange={(e) => setD({ is_active: e.target.value === 'Active' })}><option value="Active">{tr("Active")}</option><option value="Inactive">{tr("Inactive")}</option></Select></div>
                   {drawer.data.role !== OFFICER && <>
+                  {/* two-factor sign-in (QA 2026-12-13, 1-7): the setup code opens right after saving */}
+                  <div className="flex items-start justify-between gap-3 rounded-lg border border-gray-200 px-3 py-2.5">
+                    <div><div className="text-[0.875rem] font-semibold text-gray-800"><T>Two-factor sign-in</T></div>
+                      <div className="text-[0.6875rem] text-gray-500 mt-0.5">{drawer.data.twofa_enabled
+                        ? tr('A 6-digit code from an authenticator app is asked after the password. The setup code is shown when you save.')
+                        : tr('Off: the password alone signs in. Switching it off later removes the old setup code.')}</div></div>
+                    <Toggle checked={!!drawer.data.twofa_enabled} onChange={(e) => setD({ twofa_enabled: e.target.checked })} aria-label={tr('Two-factor sign-in')} />
+                  </div>
                   <div><label className="label">{tr("Password")} {drawer.mode === 'create' && '*'}</label>
                     <div className="relative"><input required={drawer.mode === 'create'} type={showPw ? 'text' : 'password'} className={`input pr-9 ${fieldErrors.password ? 'border-red-400' : ''}`} placeholder={drawer.mode === 'edit' ? tr('Leave blank to keep unchanged') : tr('Enter password')} value={drawer.data.password} onChange={(e) => { setFieldErrors((p) => ({ ...p, password: null })); setD({ password: e.target.value }) }} />
                       <button type="button" onClick={() => setShowPw(!showPw)} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400">{showPw ? <EyeOff size={15} /> : <Eye size={15} />}</button></div>

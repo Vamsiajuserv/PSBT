@@ -332,6 +332,10 @@ def update_user(uid: int, body: UserUpdate, request: Request,
                                        u.id, u.poojari_id)
     if data.get("twofa_enabled") and not u.totp_secret:
         u.totp_secret = pyotp.random_base32()
+    elif data.get("twofa_enabled") is False:
+        # switched off (QA 2026-12-13, 1-7): the old secret goes, so switching it on again gives a new one
+        # and a phone that still holds the old code can no longer sign in
+        u.totp_secret = None
     for k, v in data.items():
         setattr(u, k, v)
     sync_member_for_user(db, u)   # name, mobile, designation, active → the committee record

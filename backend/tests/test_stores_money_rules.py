@@ -86,6 +86,29 @@ class OtherSaleMoney(unittest.TestCase):
         sale = self.db.get(WasteSale, t["id"])
         self.assertEqual((sale.status, sale.void_reason), ("Void", "Entered twice"))
         self.refused(409, lambda: w.delete_sale(t["id"], DonationVoidIn(reason="Entered twice"), self.req, self.db, self.admin))
+        self.refused(404, lambda: w.delete_sale(999, DonationVoidIn(reason="Entered twice"), self.req, self.db, self.admin))
+
+    def test_only_the_administrator_voids(self):
+        # QA 2026-12-13, 4-9 (user 2026-12-14): the screen's Void button is Administrator-only, like the API
+        rt = next(x for x in w.router.routes if x.path == "/api/waste/sales/{sid}" and "DELETE" in x.methods)
+        guard = next(d for d in rt.dependant.dependencies if d.name == "user").call
+        guard(user=SimpleNamespace(username="admin", role="Administrator", modules=""))
+        for role in ("Counter Staff", "Committee", "Accountant", "Store Manager", "Poojari"):
+            with self.assertRaises(HTTPException) as cm:
+                guard(user=SimpleNamespace(username="x", role=role, modules="Counter,Other Sales"))
+            self.assertEqual(cm.exception.status_code, 403, role)
+
+    def test_a_rejected_sale_is_money_until_voided(self):
+        # QA 2026-12-13, 4-8 (client rule confirmed 2026-12-14): the vendor paid, so a rejected sale stays
+        # in the day's cash until the Administrator voids it
+        from app import money
+        s = self.sell()
+        sale = self.db.get(WasteSale, s["id"])
+        sale.verification_status = "Rejected"; self.db.commit()
+        live = lambda: self.db.query(WasteSale).filter(money.waste_live()).count()
+        self.assertEqual(live(), 1)
+        w.delete_sale(s["id"], DonationVoidIn(reason="Rejected — wrong weight"), self.req, self.db, self.admin)
+        self.assertEqual(live(), 0)
 
 
 class StockCheckList(unittest.TestCase):

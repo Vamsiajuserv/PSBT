@@ -5036,6 +5036,20 @@ const UI_TE = {
   "Ask to write off": "రద్దు చేయమని అడగండి",
   "A committee member approves it in Missing Items. Until then the piece stays in the register and cannot be issued or sold.": "తప్పిపోయిన వస్తువుల్లో కమిటీ సభ్యుడు ఆమోదిస్తారు. అప్పటివరకు వస్తువు రిజిస్టర్‌లోనే ఉంటుంది, జారీ చేయడం లేదా అమ్మడం కుదరదు.",
   "Sent to the committee for approval.": "ఆమోదం కోసం కమిటీకి పంపబడింది.",
+  // Two-factor sign-in switch in User Management (QA 2026-12-13, 1-7)
+  "Two-factor sign-in": "రెండు-దశల సైన్-ఇన్",
+  "Two-factor sign-in is now on. Add this to the user's authenticator app before they next sign in.": "రెండు-దశల సైన్-ఇన్ ఇప్పుడు ఆన్‌లో ఉంది. వినియోగదారు తదుపరి సైన్ ఇన్ చేసే ముందు దీన్ని వారి ఆథెంటికేటర్ యాప్‌లో జోడించండి.",
+  "A 6-digit code from an authenticator app is asked after the password. The setup code is shown when you save.": "పాస్‌వర్డ్ తర్వాత ఆథెంటికేటర్ యాప్ నుండి 6 అంకెల కోడ్ అడుగుతుంది. సేవ్ చేసినప్పుడు సెటప్ కోడ్ చూపబడుతుంది.",
+  "Off: the password alone signs in. Switching it off later removes the old setup code.": "ఆఫ్: పాస్‌వర్డ్‌తోనే సైన్ ఇన్ అవుతుంది. తర్వాత ఆఫ్ చేస్తే పాత సెటప్ కోడ్ తొలగించబడుతుంది.",
+  // a bought piece's value = bill amount ÷ quantity (QA 2026-12-13, 5-5)
+  "bill amount": "బిల్లు మొత్తం",
+  // Administrator void on Other Sales (QA 2026-12-13, 4-9)
+  "Void sale": "అమ్మకాన్ని రద్దు చేయండి",
+  "The sale stays in the register as voided and drops out of collections. This cannot be undone.": "అమ్మకం రద్దు చేయబడినదిగా రిజిస్టర్‌లో ఉంటుంది, వసూళ్ల నుండి తొలగించబడుతుంది. దీన్ని వెనక్కి తీసుకోలేరు.",
+  "Keep sale": "అమ్మకాన్ని ఉంచండి",
+  "Why is this sale being voided?": "ఈ అమ్మకాన్ని ఎందుకు రద్దు చేస్తున్నారు?",
+  "Sale voided.": "అమ్మకం రద్దు చేయబడింది.",
+  "Could not void this sale.": "ఈ అమ్మకాన్ని రద్దు చేయలేకపోయాము.",
   // 80G for Medical money donations only, with the donor's address (QA 2026-12-13, 3-9 / 3-10)
   "80G receipt — PAN and address are required.": "80G రసీదు — పాన్ మరియు చిరునామా తప్పనిసరి.",
   "House no., street, town / city, PIN code": "ఇంటి నం., వీధి, ఊరు / నగరం, పిన్ కోడ్",

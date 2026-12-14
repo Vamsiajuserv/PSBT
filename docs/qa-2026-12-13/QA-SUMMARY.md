@@ -98,12 +98,13 @@ Summary = registers, public website at 1366/390 EN/TE.
 ### K. Needs a client decision (not built today)
 - ~~5-4 no screen to mark a piece Missing~~ — BUILT 2026-12-14: Stock Register ⋯ "Report missing".
 - ~~1-6 staff cannot change their own password~~ — BUILT 2026-12-14: header avatar menu → Change password.
-  1-7 2FA can't be switched on from User Management.
+- ~~1-7 2FA can't be switched on from User Management~~ — BUILT 2026-12-14: switch in the user form + unused settings rows removed.
 - ~~3-9 the goods category "MEDICAL DONATION" forces 80G + PAN~~ — BUILT 2026-12-14: 80G for Medical money only.
 - ~~3-10 80G receipts have no donor address~~ — BUILT 2026-12-14: address required on 80G, on receipt + report.
-- 4-8 should rejected Other Sales count as money? 4-9 Admin void button for Other Sales?
-- D: confirm hundi valuables and goods-donation amounts are never money (and what to do with the 142 old rows).
-- 5-5 purchased piece value from the bill amount ÷ quantity instead of the category default?
+- ~~4-8 should rejected Other Sales count as money?~~ — DECIDED 2026-12-14: yes, until voided (doc fixed).
+- ~~4-9 Admin void button for Other Sales~~ — BUILT 2026-12-14.
+- ~~D: goods-donation amounts never money + the 142 old rows~~ — BUILT 2026-12-14: amount → estimated value (backup table).
+- ~~5-5 purchased piece value~~ — BUILT 2026-12-14: bill amount ÷ quantity, a different value needs a reason.
 
 ### L. UI / layout / Telugu (23 + many Low)
 - 2-11 alert pop-ups cover the Counter's Bill button. 3-25 Annadanam register wider than its card (Void clipped).

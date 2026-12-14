@@ -198,6 +198,51 @@ class Bought(Store):
         m = self.buy(cid=2, qty="250.5", location_id=1)                      # silver lamp, grams
         self.assertEqual((m["location_id"], m["status"]), (1, "Verified"))
 
+    def cloth(self):
+        self.db.add(DonationCategory(id=5, code="C5", name="Cloth", type="Material", unit="Nos", tracking="Tagged",
+                                     id_prefix="CLT", default_value=Decimal("500")))
+        self.db.commit()
+
+    def tag(self, mid, rows):
+        return r.tag_items(r.TagIn(source_type="Manual", source_id=mid, rows=rows), self.req, self.db, self.officer)
+
+    def test_a_bought_piece_is_valued_from_its_bill(self):
+        # QA 2026-12-13, 5-5 (user 2026-12-14): bill ÷ quantity, not the category default (₹500)
+        self.cloth()
+        m = self.buy(cid=5, qty="10", bill_amount=Decimal("20000"), location_id=1)
+        entry = self.db.get(ManualStockEntry, m["id"])
+        self.assertEqual(r.piece_value(entry), Decimal("2000"))
+        src = r._source_summary(self.db, "Manual", entry, self.db.get(DonationCategory, 5))
+        self.assertEqual((src["piece_value"], src["bill_amount"]), (2000.0, 20000.0))
+        out = self.tag(m["id"], [r.TagRow(location_id=1, pieces=4), r.TagRow(location_id=1)])
+        self.assertEqual([i["est_value"] for i in out["items"]], [8000.0, 2000.0])     # a bundle: its pieces' share
+
+    def test_a_different_value_needs_a_reason(self):
+        self.cloth()
+        m = self.buy(cid=5, qty="10", bill_amount=Decimal("20000"), location_id=1)
+        msg = self.status(422, lambda: self.tag(m["id"], [r.TagRow(location_id=1, est_value=Decimal("1"))]))
+        self.assertIn("receipt value ₹2000", msg)
+        out = self.tag(m["id"], [r.TagRow(location_id=1, est_value=Decimal("1500"), value_note="Slightly torn at the edge")])
+        self.assertEqual(out["items"][0]["est_value"], 1500.0)
+        mv = self.db.query(StockMovement).filter(StockMovement.item_id == out["items"][0]["id"]).order_by(StockMovement.id.desc()).first()
+        self.assertEqual(mv.detail, "₹1500 instead of ₹2000 (receipt value) — Slightly torn at the edge")
+        self.tag(m["id"], [r.TagRow(location_id=1, est_value=Decimal("2000.50"))])     # under ₹1 off: no reason needed
+
+    def test_no_bill_amount_or_weight_keeps_the_old_rule(self):
+        self.cloth()
+        m = self.buy(cid=5, qty="2", location_id=1)                                   # no amount on the bill
+        self.assertIsNone(r.piece_value(self.db.get(ManualStockEntry, m["id"])))
+        out = self.tag(m["id"], [r.TagRow(location_id=1, est_value=Decimal("1"))])     # any value, as before
+        self.assertEqual(out["items"][0]["est_value"], 1.0)
+        out = self.tag(m["id"], [r.TagRow(location_id=1)])                             # blank → category default
+        self.assertEqual(out["items"][0]["est_value"], 500.0)
+        silver = self.buy(cid=2, qty="250", bill="B-200", bill_amount=Decimal("25000"), location_id=1)
+        self.assertIsNone(r.piece_value(self.db.get(ManualStockEntry, silver["id"])))  # grams: never ÷ weight
+        old = r.create_manual(r.ManualIn(category_id=5, quantity=Decimal("3"), source="Old stock in store",
+                                         reason="Found in back room", location_id=1, committee_member_id=self.mid),
+                              self.req, self.db, self.officer)
+        self.assertIsNone(r.piece_value(self.db.get(ManualStockEntry, old["id"])))     # not bought: no bill
+
     def test_same_item_on_the_same_bill_is_refused(self):
         self.buy()
         self.assertIn("already entered", self.status(409, lambda: self.buy(shop="lakshmi traders", bill="b-101")))

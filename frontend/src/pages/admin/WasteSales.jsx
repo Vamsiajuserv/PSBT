@@ -4,7 +4,7 @@ import {
   IndianRupee, CalendarDays, ShoppingCart, FileText, Calculator,
   CheckCircle, XCircle, Clock, Ban,
 } from 'lucide-react'
-import { toast } from '../../components/common/Dialog.jsx'
+import { toast, promptDialog } from '../../components/common/Dialog.jsx'
 import { useFilterableSortableTable, SortFilterPanel, SortableFilterableTh, filtersToParam } from '../../components/common/SortableTable.jsx'
 import { PageTitle, StatTile, KpiGrid, Pager, inr, num, fmtDate, FilterPanel } from '../../components/admin/ui.jsx'
 import { Receipt, amountInWords } from '../../components/common/Receipt.jsx'
@@ -157,6 +157,20 @@ export default function WasteSales() {
 
   // Check if user can verify a sale (not creator)
   // Bill only for a sale the Committee has verified (client, 2026-11-27)
+  // Administrator voids a wrong / rejected sale (QA 2026-12-13, 4-9): a rejected sale stays in the day's
+  // cash until it is voided (4-8). Reason at least 5 characters; the server refuses a closed day.
+  async function voidSale(s) {
+    const res = await promptDialog({
+      title: `${tr('Void sale')} ${s.code}?`,
+      message: tr('The sale stays in the register as voided and drops out of collections. This cannot be undone.'),
+      tone: 'danger', confirmLabel: tr('Void sale'), cancelLabel: tr('Keep sale'),
+      fields: [{ k: 'reason', label: tr('Reason'), required: true, placeholder: tr('Why is this sale being voided?') }],
+    })
+    if (!res) return
+    if ((res.reason || '').trim().length < 5) { toast(tr('Enter the reason (at least 5 characters).'), 'error'); return }
+    try { await WasteAPI.removeSale(s.id, res.reason.trim()); toast(tr('Sale voided.')); load() }
+    catch (ex) { toast(getErrorMessage(ex, tr('Could not void this sale.')), 'error') }
+  }
   const canPrintBill = (sale) => !!sale && sale.status !== 'Void' && sale.verification_status === 'Verified'
 
   const canVerifySale = (sale) => {
@@ -476,6 +490,9 @@ export default function WasteSales() {
                           <button onClick={() => setVerifyModal(s)} title={tr("Verify")} className="w-8 h-8 grid place-items-center rounded-lg border border-emerald-200 text-emerald-600 hover:bg-emerald-50 hover:border-emerald-400"><CheckCircle size={15} /></button>
                           <button onClick={() => { setRejectModal(s); setRejectReason('') }} title={tr("Reject")} className="w-8 h-8 grid place-items-center rounded-lg border border-red-200 text-red-500 hover:bg-red-50 hover:border-red-400"><XCircle size={15} /></button>
                         </>
+                      )}
+                      {isAdmin && s.status !== 'Void' && (
+                        <button onClick={() => voidSale(s)} title={tr('Void sale')} aria-label={tr('Void sale')} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-500 hover:text-red-600 hover:bg-red-50 hover:border-red-300"><Ban size={15} /></button>
                       )}
                     </div>
                   </td>

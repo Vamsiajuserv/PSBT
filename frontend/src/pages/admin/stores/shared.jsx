@@ -491,7 +491,9 @@ export function TagItemsDrawer({ source, onClose, onDone }) {
             <div className="flex flex-wrap items-center justify-between gap-2 bg-gray-50 rounded-lg px-4 py-3 text-[0.8125rem]">
               <div><b>{src.source_type === 'Manual' && !realDonor(src) ? manualSourceText(src) : personName({ name: realDonor(src) }, lang)}</b>{src.donor_mobile ? ` · ${src.donor_mobile}` : ''} · {tr(src.item_name)}
                 {src.quantity != null && <> · <b>{qty(src.quantity)} {tr(src.unit || '')}</b></>} · <span className="font-mono">{sourceRef(src)}</span>
-                {src.rate_per_g == null && src.piece_value != null && <div className="text-[0.6875rem] text-gray-500 mt-0.5">{tr('Value per piece')} = {inr(src.piece_value)} ({tr('value stated by the devotee')} {inr(src.est_value)} ÷ {qty(src.quantity)})</div>}</div>
+                {src.rate_per_g == null && src.piece_value != null && <div className="text-[0.6875rem] text-gray-500 mt-0.5">{tr('Value per piece')} = {inr(src.piece_value)} ({src.source_type === 'Manual'
+                  ? <>{tr('bill amount')} {inr(src.bill_amount)}</>   /* a bought item: the shop bill ÷ quantity (QA 2026-12-13, 5-5) */
+                  : <>{tr('value stated by the devotee')} {inr(src.est_value)}</>} ÷ {qty(src.quantity)})</div>}</div>
               <Pill tone={p.complete ? 'green' : 'amber'}>{p.complete ? tr('All tagged') : `${tr('Tagged')} ${progressText(p)}`}</Pill>
             </div>
             {p.receive && p.receive.state !== 'Received' && (

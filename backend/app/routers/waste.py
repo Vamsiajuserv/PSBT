@@ -386,10 +386,9 @@ def create_sale(body: dict, request: Request, db: Session = Depends(get_db), use
 @router.delete("/sales/{sid}", status_code=204)
 def delete_sale(sid: int, body: DonationVoidIn, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
     """Soft-void (Administrator): the reason is mandatory and kept; a closed day stays as closed
-    (2026-11-15). A rejected sale stays in the day's cash until it is voided — the vendor paid."""
-    s = db.get(WasteSale, sid)
-    if not s:
-        raise HTTPException(404, "Sale not found")
+    (2026-11-15). A rejected sale stays in the day's cash until it is voided — the vendor paid (client
+    confirmed 2026-12-14, QA 4-8). The screen's Void button (Administrator only, QA 4-9) calls this."""
+    s = _locked_sale(db, sid)        # two voids sent together give one (QA 2026-12-13, group B)
     if s.status == "Void":
         raise HTTPException(409, "This sale is already voided.")
     assert_txn_date_open(db, s.paid_at.date() if s.paid_at else ist_date_of(s.created_at), label="sale date")

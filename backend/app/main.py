@@ -83,7 +83,8 @@ from .routers import (auth, devotees, sevas, bookings, donations, misc, users,
                       prokerala, almanac, stores, consumables, auction_lots, stock_report, open_sale, stores_day, stores_issue,
                       stores_receive, alerts)
 from .migrate import (run_migrations, repair_permissions, retry_on_lock, sync_role_access, fix_tithi_quotas,
-                      unshare_committee_members, backfill_tagged_weight)
+                      unshare_committee_members, backfill_tagged_weight, drop_dead_settings,
+                      goods_amount_to_value)
 from .mock_refresh import run as refresh_mock_dates
 from .site_content import ensure_site_content
 from .routers.almanac import ensure_upcoming_years, link_festival_master_on_startup
@@ -127,6 +128,10 @@ def on_startup():
     retry_on_lock(lambda: fix_tithi_quotas(engine))
     # Once: gold / silver pieces lowered after tagging keep their tagging weight (QA 2026-12-13, 5-2)
     retry_on_lock(lambda: backfill_tagged_weight(engine))
+    # Settings rows nothing reads (session_timeout_minutes said 30 min; sessions last 8 h) — QA 2026-12-13, 1-7
+    retry_on_lock(lambda: drop_dead_settings(engine))
+    # Once: goods donations' old amounts become their estimated value, after a backup copy (QA 2026-12-13, D)
+    retry_on_lock(lambda: goods_amount_to_value(engine))
     # Six fixed roles; a login's access is its role's (2026-12-11). Committee logins are the committee
     # members: each has its internal member record, created automatically (app/committee.py).
     retry_on_lock(lambda: sync_role_access(engine))

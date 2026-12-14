@@ -424,10 +424,16 @@ def piece_value(src) -> Decimal | None:
     """A piece's share of the value its devotee stated on the receipt: cloth, utensils… — the
     stated value ÷ the number of pieces. None otherwise: gold / silver have no rate × purity
     valuation any more (no daily rate 2026-11-15, no purity — client, 2026-11-20)."""
+    from decimal import ROUND_HALF_UP
     est, qty = getattr(src, "est_value", None), getattr(src, "quantity", None)
     if isinstance(src, Donation) and est is not None and qty and not _is_weight(src.unit):
-        from decimal import ROUND_HALF_UP
         return (Decimal(str(est)) / Decimal(str(qty))).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    # A bought item (QA 2026-12-13, 5-5; user 2026-12-14): the shop bill's amount ÷ the quantity bought —
+    # not the category's default value, which drifted from what was paid
+    bill = getattr(src, "bill_amount", None)
+    if (isinstance(src, ManualStockEntry) and src.source == BOUGHT_SOURCE and bill is not None and bill > 0
+            and qty and not _is_weight(src.unit)):
+        return (Decimal(str(bill)) / Decimal(str(qty))).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
     return None
 
 
@@ -695,7 +701,9 @@ def _source_summary(db: Session, source_type: str, obj, cat) -> dict:
                 "donor_name": obj.donor_name or None, "donor_mobile": obj.donor_mobile,      # QA 2026-12-13, 5-13
                 "source": obj.source, "shop_name": getattr(obj, "shop_name", None), "bill_no": getattr(obj, "bill_no", None),
                 "item_name": obj.item_name, "quantity": float(obj.quantity), "unit": obj.unit,
-                "date": str(_ist_date(obj.verified_at)) if obj.verified_at else None, "location_id": obj.location_id}
+                "date": str(_ist_date(obj.verified_at)) if obj.verified_at else None, "location_id": obj.location_id,
+                "bill_amount": float(obj.bill_amount) if getattr(obj, "bill_amount", None) is not None else None,
+                "piece_value": (float(v) if (v := piece_value(obj)) is not None else None)}     # bill ÷ quantity (5-5)
     else:
         base = {"source_type": "Hundi", "source_id": obj.id, "source_ref": obj.code,
                 "donor_name": "Anonymous (Hundi)", "donor_mobile": None, "item_name": "Hundi valuables",
@@ -993,7 +1001,7 @@ def tag_items(body: TagIn, request: Request, db: Session = Depends(get_db), user
     expected = {}
     for n, r in enumerate(body.rows):
         src = lines.get(r.hundi_line_id) if body.source_type == "Hundi" else obj
-        e = piece_value(src) if src is not None and body.source_type != "Manual" else None
+        e = piece_value(src) if src is not None else None      # a bought item: its bill share too (5-5)
         if e is None:
             continue
         e = e * r.pieces                                   # a bundle's value is all its pieces' share
@@ -1002,7 +1010,7 @@ def tag_items(body: TagIn, request: Request, db: Session = Depends(get_db), user
             r.est_value = e
         elif abs(Decimal(str(r.est_value)) - e) >= 1 and not (r.value_note or "").strip():
             raise HTTPException(422, f"Piece {n + 1}: the value differs from the receipt value ₹{_qty(e)} "
-                                     "— write why, or use the receipt value.")
+                                     "— write why, or use the receipt value.")   # (the bill is a bought item's receipt)
     created = []
     for n, r in enumerate(body.rows):
         c = cats[None] if body.source_type != "Hundi" else cats[r.category_id]

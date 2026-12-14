@@ -292,6 +292,11 @@ def create_donation(body: DonationCreate, request: Request,
         if float(data.get("amount") or 0) < 0:
             raise HTTPException(422, "Donation amount cannot be negative.")
         data["mode"] = "-"   # no payment for goods (matches existing material rows)
+        # Goods are never money (QA 2026-12-13, D; user 2026-12-14): an amount sent for goods is the value
+        # the devotee stated — kept as the estimated value (when none was given), never as cash
+        if float(data.get("amount") or 0) > 0 and data.get("est_value") is None:
+            data["est_value"] = data["amount"]
+        data["amount"] = 0
         _value_metal(db, data)
         _check_expiry(db, data)
     else:

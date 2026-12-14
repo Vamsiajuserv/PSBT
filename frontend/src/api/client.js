@@ -509,7 +509,7 @@ export const WasteAPI = {
   stats: () => api.get('/waste/stats'),
   sales: (params = {}) => api.get('/waste/sales' + qs(params)),
   createSale: (b) => api.post('/waste/sales', b),
-  removeSale: (id) => api.del(`/waste/sales/${id}`),
+  removeSale: (id, reason) => api.del(`/waste/sales/${id}`, { reason }),   // Administrator void, reason required (QA 4-9)
   verify: (id, b = {}) => api.put(`/waste/sales/${id}/verify`, b),
   reject: (id, b) => api.put(`/waste/sales/${id}/reject`, b),
 }

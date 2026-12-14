@@ -824,3 +824,48 @@ def backfill_tagged_weight(engine) -> int:
         conn.execute(text("INSERT INTO settings (skey, svalue, updated_by) VALUES (:k, :v, 'system')"),
                      {"k": _TAGGED_WEIGHT_MARK, "v": f"{len(best)} piece(s)"})
         return len(best)
+
+
+# Settings rows no code reads and no screen shows (QA 2026-12-13, 1-7; user 2026-12-14): "session_timeout_minutes"
+# said 30 minutes while sessions last JWT_EXPIRE_MINUTES (8 h), so they misled whoever read the table.
+# default_role stays (a fallback for an empty role). Deleted on every startup — a no-op once gone.
+DEAD_SETTINGS = ("session_timeout_minutes", "enforce_2fa", "retention_days", "auto_backup", "backup_frequency")
+
+
+def drop_dead_settings(engine) -> int:
+    with engine.begin() as conn:
+        n = conn.execute(text("DELETE FROM settings WHERE skey IN :keys").bindparams(
+            bindparam("keys", expanding=True)), {"keys": list(DEAD_SETTINGS)}).rowcount or 0
+    if n:
+        logger.info("[migrate] removed %s unused settings row(s)", n)
+    return n
+
+
+# Goods donations are never money (QA 2026-12-13, D / 3-2; user 2026-12-14). Older goods rows kept an amount
+# (142 rows, ₹8,25,702 on the live copy): once, each row is first copied to donations_goods_amount_backup
+# (id, amount, est_value as they were), then the amount becomes the estimated value where none was stated,
+# and the amount is set to 0. A row that already had a stated value keeps it; its old amount stays in the
+# backup table. Money totals do not change — money.py already left goods out.
+_GOODS_AMOUNT_MARK = "goods_amount_to_value"
+GOODS_BACKUP_TABLE = "donations_goods_amount_backup"
+
+
+def goods_amount_to_value(engine) -> int:
+    with engine.begin() as conn:
+        if conn.execute(text("SELECT 1 FROM settings WHERE skey = :k"), {"k": _GOODS_AMOUNT_MARK}).first():
+            return 0
+        where = "donation_type = 'Material' AND amount > 0"
+        n = conn.execute(text(f"SELECT COUNT(*) FROM donations WHERE {where}")).scalar() or 0
+        total = conn.execute(text(f"SELECT COALESCE(SUM(amount), 0) FROM donations WHERE {where}")).scalar() or 0
+        if n:
+            conn.execute(text(f"CREATE TABLE IF NOT EXISTS {GOODS_BACKUP_TABLE} "
+                              "(id INTEGER PRIMARY KEY, amount NUMERIC(12,2), est_value NUMERIC(14,2))"))
+            conn.execute(text(f"INSERT INTO {GOODS_BACKUP_TABLE} (id, amount, est_value) "
+                              f"SELECT id, amount, est_value FROM donations WHERE {where}"))
+            conn.execute(text(f"UPDATE donations SET est_value = amount WHERE {where} AND est_value IS NULL"))
+            conn.execute(text(f"UPDATE donations SET amount = 0 WHERE {where}"))
+            logger.info("[migrate] %s goods donation(s): amount ₹%s moved to the estimated value (backup: %s)",
+                        n, total, GOODS_BACKUP_TABLE)
+        conn.execute(text("INSERT INTO settings (skey, svalue, updated_by) VALUES (:k, :v, 'system')"),
+                     {"k": _GOODS_AMOUNT_MARK, "v": f"{n} row(s), ₹{total}"})
+        return n
