@@ -1,15 +1,17 @@
-// ── First-login password change modal ──────────────────────────────────────
-// Shown when user.must_change_password is true. Cannot be dismissed until a
-// valid new password is set.
-import React, { useState } from 'react'
-import { KeyRound, Eye, EyeOff, Loader2, AlertCircle, CheckCircle2 } from 'lucide-react'
+// ── Password change modal ──────────────────────────────────────────────────
+// Forced: shown when user.must_change_password is true; cannot be dismissed until a valid new
+// password is set (only Sign out).
+// Voluntary (QA 2026-12-13, 1-6): opened from the header menu (open / onClose) — a Close (X) in the
+// corner, no Cancel beside it (FORM-RULES).
+import React, { useState, useEffect } from 'react'
+import { KeyRound, Eye, EyeOff, Loader2, AlertCircle, CheckCircle2, X } from 'lucide-react'
 import { AuthAPI, getErrorMessage } from '../../api/client.js'
 import { useAuth } from '../../auth/AuthContext.jsx'
 import { useLang, T, tr } from '../../i18n/LanguageContext.jsx'
 import { toast } from '../common/Dialog.jsx'
 import { validatePassword, getPasswordStrength } from '../../lib/validation.js'
 
-export default function ChangePasswordModal() {
+export default function ChangePasswordModal({ open = false, onClose }) {
   const { user, completeLogin, logout } = useAuth()
   const { t } = useLang()
   const [form, setForm] = useState({ current: '', newPwd: '', confirm: '' })
@@ -18,8 +20,20 @@ export default function ChangePasswordModal() {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
-  // If user doesn't need to change password, don't render
-  if (!user?.must_change_password) return null
+  const forced = !!user?.must_change_password
+  const shown = forced || open
+  // every opening starts empty; Escape closes the voluntary one
+  useEffect(() => {
+    if (!shown) { setForm({ current: '', newPwd: '', confirm: '' }); setError(''); setShowCurrent(false); setShowNew(false) }
+  }, [shown])
+  useEffect(() => {
+    if (!open || forced) return
+    const onKey = (e) => { if (e.key === 'Escape' && !saving) onClose?.() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, forced, saving, onClose])
+
+  if (!shown) return null
 
   // Password validation (DEF-011: must have letters AND numbers)
   const pwdValidation = validatePassword(form.newPwd, { required: false })
@@ -43,6 +57,7 @@ export default function ChangePasswordModal() {
       const res = await AuthAPI.changePassword(form.current, form.newPwd)
       completeLogin(res)  // Stores new token and updates user state
       toast(tr('Password changed successfully'), 'success')
+      if (!forced) onClose?.()
     } catch (err) {
       setError(getErrorMessage(err, tr('Failed to change password')))
     } finally {
@@ -52,7 +67,11 @@ export default function ChangePasswordModal() {
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60" role="dialog" aria-modal="true">
-      <form onSubmit={handleSubmit} className="w-full max-w-md rounded-2xl bg-white border border-gold-200 shadow-2xl overflow-hidden">
+      <form onSubmit={handleSubmit} className="relative w-full max-w-md rounded-2xl bg-white border border-gold-200 shadow-2xl overflow-hidden">
+        {!forced && (
+          <button type="button" onClick={() => onClose?.()} disabled={saving} title={tr('Close')} aria-label={tr('Close')}
+            className="absolute right-3 top-4 p-1 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100 disabled:opacity-50"><X size={18} /></button>
+        )}
         {/* Header accent */}
         <div className="h-1.5 bg-gradient-to-r from-maroon-700 via-gold-500 to-maroon-700" />
 
@@ -64,7 +83,7 @@ export default function ChangePasswordModal() {
             </div>
             <div>
               <h2 className="font-serif font-bold text-maroon-800 text-lg leading-tight"><T>Change Password</T></h2>
-              <p className="text-[0.8125rem] text-gray-500 mt-0.5"><T>Please set a new password to continue</T></p>
+              <p className="text-[0.8125rem] text-gray-500 mt-0.5">{forced ? <T>Please set a new password to continue</T> : <T>Choose a new password for your account</T>}</p>
             </div>
           </div>
 
@@ -72,7 +91,9 @@ export default function ChangePasswordModal() {
           <div className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2.5 mb-5 flex items-start gap-2">
             <AlertCircle size={16} className="text-amber-600 shrink-0 mt-0.5" />
             <p className="text-[0.75rem] text-amber-800 leading-snug">
-              <T>For security, you must change your password on first login. Password must be at least 6 characters and contain both letters and numbers.</T>
+              {forced
+                ? <T>For security, you must change your password on first login. Password must be at least 6 characters and contain both letters and numbers.</T>
+                : <T>Password must be at least 6 characters and contain both letters and numbers. You stay signed in here; any other computer or phone signed in as you is signed out.</T>}
             </p>
           </div>
 
@@ -185,15 +206,15 @@ export default function ChangePasswordModal() {
             ) : (
               <>
                 <KeyRound size={18} />
-                <T>Change Password & Continue</T>
+                {forced ? <T>Change Password & Continue</T> : <T>Change Password</T>}
               </>
             )}
           </button>
           {/* A way out for someone who does not know the temporary password (QA 2026-12-13, 1-11) */}
-          <div className="text-center mt-3">
+          {forced && <div className="text-center mt-3">
             <button type="button" disabled={saving} onClick={() => logout()}
               className="text-[0.75rem] font-semibold text-maroon-600 hover:underline disabled:opacity-50"><T>Sign out</T></button>
-          </div>
+          </div>}
         </div>
       </form>
     </div>

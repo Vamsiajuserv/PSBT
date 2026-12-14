@@ -141,6 +141,45 @@ class ChangePassword(Base_):
         self.assertEqual(status(lambda: get_current_user(request(old), self.db)), 401)
 
 
+class ChangeOwnPassword(Base_):
+    """QA 2026-12-13, 1-6 (user 2026-12-14): any signed-in staff member changes their own password from
+    the header menu — not only at first login. Same endpoint, same rules; other sessions are signed out."""
+
+    def change(self, current, new):
+        return a.change_password(PasswordChangeIn(current_password=current, new_password=new),
+                                 request(), FakeResponse(), self.db, self.user)
+
+    def test_every_login_role_may_change_its_own(self):
+        for n, role in enumerate(("Administrator", "Counter Staff", "Poojari", "Accountant", "Committee", "Store Manager")):
+            self.user.role, self.user.must_change_password = role, False
+            self.db.commit()
+            old, new = ("oldpass1", "role1pass") if n == 0 else (f"role{n}pass", f"role{n + 1}pass")
+            out = self.change(old, new)
+            self.assertTrue(verify_password(new, self.user.password_hash), role)
+            self.assertFalse(self.user.must_change_password)
+            self.assertFalse(out.user.must_change_password)
+            self.assertEqual(get_current_user(request(out.access_token), self.db).id, self.user.id)
+        self.assertEqual(self.db.query(AuditLog).filter(AuditLog.entity == "Password",
+                                                        AuditLog.detail == "Password changed successfully").count(), 6)
+
+    def test_other_sessions_are_signed_out(self):
+        other = create_token(self.user)            # the same staff member signed in on another computer
+        self.user.password_changed_at = None
+        self.db.commit()
+        import time; time.sleep(1.05)              # JWT iat is whole seconds
+        out = self.change("oldpass1", "newpass12")
+        self.assertEqual(status(lambda: get_current_user(request(other), self.db)), 401)
+        self.assertEqual(get_current_user(request(out.access_token), self.db).id, self.user.id)
+
+    def test_weak_new_password_refused(self):
+        from pydantic import ValidationError
+        for bad in ("abc12", "abcdefgh", "12345678"):
+            with self.assertRaises(ValidationError):
+                PasswordChangeIn(current_password="oldpass1", new_password=bad)
+        self.assertEqual(status(lambda: self.change("wrongpass1", "newpass12")), 400)
+        self.assertTrue(verify_password("oldpass1", self.user.password_hash))
+
+
 class Logout(Base_):
     def test_logout_revokes_the_token(self):
         token = create_token(self.user)

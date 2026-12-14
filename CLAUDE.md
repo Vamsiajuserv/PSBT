@@ -96,8 +96,14 @@ Do NOT implement any of them until the user explicitly confirms. When they reply
    ID (`auth.find_login`); ASCII login ids never reused; lockout per (account, IP), Administrator never locked globally.
    D one money rule for every screen: `app/money.py` (= Daily Closing: hundi CASH only — valuables a separate
    "est." line; goods donations never money; paid-then-cancelled bookings counted; IST day). L layout / Telugu items.
-   **Waiting for a client decision (not built):** 5-4 a way to mark a piece Missing; 1-6 staff change own password;
-   1-7 2FA switch in User Management; 3-9 MEDICAL DONATION forces 80G + PAN; 3-10 80G donor address.
+   **Built 2026-12-14 (user: "go with the suggestions"):** 5-4 Stock Register ⋯ "Report missing" (In Store / In Open
+   Sale, reason ≥ 5, bundle = only the missing pieces) → `POST /stores/items/{iid}/missing` (Store Manager + Admin) opens
+   a Missing case like a stock check (then Found / Report lost); 1-6 header avatar menu (name, role, Change password,
+   Sign out) — `ChangePasswordModal open/onClose`, Close X, other sessions signed out. Tests: `test_report_missing.py`,
+   `test_auth_rules.ChangeOwnPassword`.
+   **Waiting (not built):** 1-7 2FA switch in User Management; 3-9 / 3-10 — Claude suggested (2026-12-14), user to
+   confirm: NO 80G on Medical goods (80G is for money only; PAN optional), donor Address REQUIRED only when 80G
+   (Form 10BD/10BE). Both tie in with the SSRI plan (TL). Also open: 4-8, 4-9, D old rows, 5-5.
    **Live check before go-live:** `SHOW timezone` on the live DB must be UTC (the copy runs Asia/Kolkata).
 
 ## Tests — keep them current (MANDATORY on every change)

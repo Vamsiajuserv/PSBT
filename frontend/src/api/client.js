@@ -356,6 +356,7 @@ export const StoresAPI = {
   item: (key) => api.get(`/stores/items/${encodeURIComponent(key)}`),
   move: (id, b) => api.post(`/stores/items/${id}/move`, b),
   writeOff: (id, reason, pieces, committee_member_id) => api.post(`/stores/items/${id}/write-off`, { reason, committee_member_id, ...(pieces ? { pieces } : {}) }),
+  reportMissing: (id, reason, pieces) => api.post(`/stores/items/${id}/missing`, { reason, ...(pieces ? { pieces } : {}) }),
   place: (b) => api.post('/stores/items/place', b),
   awaitingCount: () => api.get('/stores/awaiting/count'),
   dayClosing: (date) => api.get('/stores/day-closing' + qs({ date })),

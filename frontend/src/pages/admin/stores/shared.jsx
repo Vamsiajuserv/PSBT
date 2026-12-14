@@ -382,7 +382,7 @@ export function TagItemsDrawer({ source, onClose, onDone }) {
   }))
   const removeRow = (i) => setRows((rs) => rs.filter((_, j) => j !== i))
   // Rows for the donated / counted pieces cannot be removed — every piece must be tagged; one really
-  // missing is recorded in Stores › Missing Items (client, 2026-11-26). Only a piece added here by
+  // missing is reported from the Stock Register ⋯ "Report missing" (client, 2026-11-26; 2026-12-14). Only a piece added here by
   // mistake ("Add piece") can be removed again.
   const addRow = (extra = {}) => setRows((rs) => [...rs, blankRow({ location_id: bulk.location_id, ...extra, added: true })])
   const applyAll = () => setRows((rs) => rs.map((r) => ({

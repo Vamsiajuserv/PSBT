@@ -163,6 +163,8 @@ export default function StockRegister() {
     canPlace && r.status === AWAITING && [tr('Place in a location'), MapPin, () => setPlaceFor({ items: [r], location_id: '', note: '' }), 'text-orange-700', tr('Place')],
     canWrite && ['In Store', 'In Open Sale'].includes(r.status) && !emptyBundle(r) && [tr('Move to another location'), PackageOpen, () => setMoveFor({ item: r, location_id: '' }), 'text-blue-700', tr('Move')],
     canDamage && ['In Store', AWAITING].includes(r.status) && !emptyBundle(r) && [tr('Ask to write off'), XCircle, () => writeOff(r), 'text-red-600', tr('Write off')],
+    // not found on its shelf (QA 2026-12-13, 5-4): Missing → Write-offs & Approvals (Found / Report lost)
+    canDamage && ['In Store', 'In Open Sale'].includes(r.status) && !emptyBundle(r) && [tr('Report missing'), SearchX, () => reportMissing(r), 'text-amber-700', tr('Missing')],
   ].filter(Boolean)
 
   async function writeOff(item) {
@@ -181,6 +183,21 @@ export default function StockRegister() {
     if (item.bundle && !(Number.isInteger(n) && n >= 1 && n <= item.pieces)) { toast(`${item.tag_id}: ${tr('enter how many pieces — 1 to')} ${item.pieces}.`, 'error'); return }
     try { await StoresAPI.writeOff(item.id, res.reason.trim(), n, Number(res.committee_member_id)); toast(tr('Sent to the committee for approval.')); load(); window.dispatchEvent(new Event('stores:changed')) }
     catch (ex) { toast(errText(ex, 'Could not write off this piece.'), 'error') }
+  }
+
+  async function reportMissing(item) {
+    const res = await promptDialog({
+      title: `${tr('Report missing')} — ${item.tag_id}`, tone: 'danger', confirmLabel: tr('Report missing'),
+      message: tr('The piece is marked Missing and listed in Write-offs & Approvals. Nothing is written off: mark it Found when it turns up, or ask the committee to write it off as lost.'),
+      fields: [...(item.bundle ? [{ k: 'pieces', label: `${tr('How many?')} (1 – ${item.pieces})`, type: 'number', prefix: '', required: true, defaultValue: '1' }] : []),
+        { k: 'reason', label: tr('Reason'), required: true, placeholder: tr('e.g. Not on the shelf at the count') }],
+    })
+    if (!res) return
+    if (res.reason.trim().length < 5) { toast(tr('Enter the reason (at least 5 characters).'), 'error'); return }
+    const n = item.bundle ? Number(res.pieces) : null
+    if (item.bundle && !(Number.isInteger(n) && n >= 1 && n <= item.pieces)) { toast(`${item.tag_id}: ${tr('enter how many pieces — 1 to')} ${item.pieces}.`, 'error'); return }
+    try { await StoresAPI.reportMissing(item.id, res.reason.trim(), n); toast(tr('Marked Missing — see Write-offs & Approvals.')); load(); window.dispatchEvent(new Event('stores:changed')) }
+    catch (ex) { toast(errText(ex, 'Could not report this piece missing.'), 'error') }
   }
 
   async function doPlace(e) {

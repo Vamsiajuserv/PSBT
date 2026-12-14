@@ -580,5 +580,10 @@
   "mode": "audit",
   "en": "SLV-00004: written off as damaged (asked by Store1) — on behalf of Rao Garu",
   "te": "SLV-00004: దెబ్బతిన్నందున రద్దు చేయబడింది (అభ్యర్థించినవారు: Store1) — రావు గరు తరపున"
+ },
+ {
+  "mode": "audit",
+  "en": "SLV-00003: reported missing — Not on the shelf at the count",
+  "te": "SLV-00003: కనిపించడం లేదని నివేదించబడింది — నాట్ ఆన్ ది శేల్ఫ్ ఎట్ ది కౌంట్"
  }
 ]

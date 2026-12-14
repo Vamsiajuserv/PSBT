@@ -143,6 +143,20 @@ class WriteOffIn(BaseModel):
         return v
 
 
+class MissingIn(BaseModel):
+    """Report a piece missing from the register (QA 2026-12-13, 5-4: the stock-check screen is gone)."""
+    reason: str = Field(..., max_length=500)
+    pieces: int | None = Field(default=None, ge=1, le=500)   # a bundle: how many of its pieces are missing (all if left out)
+
+    @field_validator("reason")
+    @classmethod
+    def _reason(cls, v):
+        v = (v or "").strip()
+        if len(v) < 5:
+            raise ValueError("Enter the reason (at least 5 characters).")
+        return v
+
+
 class PlaceIn(BaseModel):
     ids: list[int] = Field(..., min_length=1, max_length=500)
     location_id: int
@@ -1670,6 +1684,34 @@ def write_off(iid: int, body: WriteOffIn, request: Request, db: Session = Depend
                          "reason": body.reason})
     log_action(db, username=user.username, action="UPDATE", entity="StockItem",
                detail=f"{item.tag_id}: write-off requested — {body.reason[:120]}", ip=client_ip(request))
+    return _item_dict(item, _loc_names(db))
+
+
+@router.post("/items/{iid}/missing")
+def report_missing(iid: int, body: MissingIn, request: Request, db: Session = Depends(get_db),
+                   user=Depends(RequireRole(STORES_OFFICER))):
+    """A piece not found on its shelf (Store Manager / Administrator, reason mandatory — QA 2026-12-13, 5-4,
+    user 2026-12-14). It becomes Missing and opens a case in Write-offs & Approvals, exactly as a stock check
+    that did not find it: Found puts it back In Store; "Report lost" asks the Committee to write it off.
+    Nothing is written off here. A bundle: only the missing pieces leave it (as a part)."""
+    from ..models import MissingCase
+    item = db.query(StockItem).filter(StockItem.id == iid).with_for_update().first()
+    if not item:
+        raise HTTPException(404, "Item not found")
+    if item.status not in ON_SHELF:
+        raise HTTPException(409, f"Only a piece In Store or In Open Sale can be reported missing (this one is {item.status}).")
+    item = take_pieces(db, item, body.pieces, user, "reported missing")
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    case = MissingCase(stock_item_id=item.id, tag_id=item.tag_id, kind="Missing", location_id=item.location_id,
+                       status="Missing", missing_since=now)
+    db.add(case)
+    where = _loc_names(db).get(item.location_id)
+    _move(db, item, user, ACT_MISSING, f"MISSING{f' at {where}' if where else ''} — {body.reason}"
+          + (f" · {item.pieces} pieces" if item.bundle_id else ""))
+    item.status, item.open_sale_price = MISSING, None
+    db.commit()
+    log_action(db, username=user.username, action="UPDATE", entity="StockItem",
+               detail=f"{item.tag_id}: reported missing — {body.reason[:120]}", ip=client_ip(request))
     return _item_dict(item, _loc_names(db))
 
 

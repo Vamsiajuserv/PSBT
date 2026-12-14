@@ -96,8 +96,9 @@ Summary = registers, public website at 1366/390 EN/TE.
   1-16 no-access routes redirect silently. 1-17 public translate API unlimited. 1-9 foreign country codes offered.
 
 ### K. Needs a client decision (not built today)
-- 5-4 no screen to mark a piece Missing (stock-check screen removed) — bring back a "Report missing" action?
-- 1-6 staff cannot change their own password; 1-7 2FA can't be switched on from User Management.
+- ~~5-4 no screen to mark a piece Missing~~ — BUILT 2026-12-14: Stock Register ⋯ "Report missing".
+- ~~1-6 staff cannot change their own password~~ — BUILT 2026-12-14: header avatar menu → Change password.
+  1-7 2FA can't be switched on from User Management.
 - 3-9 the goods category "MEDICAL DONATION" forces 80G + PAN (relates to the SSRI plan); 3-10 80G receipts have
   no donor address.
 - 4-8 should rejected Other Sales count as money? 4-9 Admin void button for Other Sales?

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom'
 import {
   LayoutDashboard, Users as UsersIcon, Flame, HandHeart, Landmark, Gavel,
@@ -355,6 +355,17 @@ export default function AdminLayout() {
   const initials = initialsOf(lang === 'te' ? (personName(user, 'en') || name) : name)
 
   const signOut = async () => { await logout(); navigate('/staff-login') }
+  // the avatar opens a small menu: name, role, Change password, Sign out (QA 2026-12-13, 1-6)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [pwOpen, setPwOpen] = useState(false)
+  const menuRef = useRef(null)
+  useEffect(() => {
+    if (!menuOpen) return
+    const away = (e) => { if (menuRef.current && !menuRef.current.contains(e.target)) setMenuOpen(false) }
+    const esc = (e) => { if (e.key === 'Escape') setMenuOpen(false) }
+    document.addEventListener('mousedown', away); document.addEventListener('keydown', esc)
+    return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', esc) }
+  }, [menuOpen])
 
   return (
     <div className="h-screen h-dvh bg-cream flex overflow-hidden">
@@ -437,10 +448,31 @@ export default function AdminLayout() {
             {!user?.must_change_password && <AlertBell showSettingsLink={canAccessKey(user, 'notifications')} />}
             <div className="hidden sm:block"><FontSizeToggle /></div>
             <div className="flex items-center gap-2 pl-2 lg:pl-3 border-l border-[#D4AF37]/30">
-              <div className="w-9 h-9 rounded-full bg-[#D4AF37] text-[#4A0515] grid place-items-center text-xs font-bold shadow-sm" title={`${name} · ${t(roleLabel)}`}>{initials}</div>
-              <div className="hidden xl:block text-right leading-tight">
-                <div className="text-[0.875rem] font-bold text-[#FFF1C7] whitespace-nowrap">{name}</div>
-                <div className="text-[0.75rem] text-[#E8D9B5] whitespace-nowrap">{t(roleLabel)}</div>
+              <div className="relative" ref={menuRef}>
+                <button type="button" onClick={() => setMenuOpen((o) => !o)} disabled={!!user?.must_change_password}
+                  title={`${name} · ${t(roleLabel)}`} aria-label={tr('My account')} aria-haspopup="menu" aria-expanded={menuOpen}
+                  className="flex items-center gap-2 rounded-lg px-1 py-0.5 hover:bg-white/10 focus:outline-none focus:ring-2 focus:ring-[#D4AF37] disabled:cursor-default disabled:hover:bg-transparent">
+                  <span className="w-9 h-9 rounded-full bg-[#D4AF37] text-[#4A0515] grid place-items-center text-xs font-bold shadow-sm">{initials}</span>
+                  <span className="hidden xl:block text-right leading-tight">
+                    <span className="block text-[0.875rem] font-bold text-[#FFF1C7] whitespace-nowrap">{name}</span>
+                    <span className="block text-[0.75rem] text-[#E8D9B5] whitespace-nowrap">{t(roleLabel)}</span>
+                  </span>
+                  <ChevronDown size={14} className="hidden sm:block text-[#E5B94F]" />
+                </button>
+                {menuOpen && (
+                  <div role="menu" className="absolute right-0 top-full mt-2 w-60 rounded-xl bg-white border border-gold-200 shadow-xl z-[60] overflow-hidden">
+                    <div className="px-4 py-3 border-b border-gold-100 bg-cream/60">
+                      <div className="text-[0.875rem] font-bold text-maroon-800 truncate">{name}</div>
+                      <div className="text-[0.75rem] text-gray-500 truncate">{t(roleLabel)}{user?.username ? ` · ${user.username}` : ''}</div>
+                    </div>
+                    <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); setPwOpen(true) }}
+                      className="w-full flex items-center gap-2.5 px-4 py-2.5 text-[0.875rem] text-gray-700 hover:bg-gold-50 text-left">
+                      <KeyRound size={16} className="text-maroon-700" /><T>Change password</T></button>
+                    <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); signOut() }}
+                      className="w-full flex items-center gap-2.5 px-4 py-2.5 text-[0.875rem] text-red-700 hover:bg-red-50 text-left border-t border-gold-100">
+                      <LogOut size={16} /><T>Sign out</T></button>
+                  </div>
+                )}
               </div>
               <button onClick={signOut} title={tr("Sign out")} aria-label={tr("Sign out")} className="text-[#FFF1C7] hover:text-white focus:outline-none focus:ring-2 focus:ring-[#D4AF37] focus:ring-offset-1 focus:ring-offset-[#5A071A] rounded p-1"><LogOut size={16} /></button>
             </div>
@@ -452,7 +484,7 @@ export default function AdminLayout() {
         </main>
       </div>
 
-      <ChangePasswordModal />
+      <ChangePasswordModal open={pwOpen} onClose={() => setPwOpen(false)} />
     </div>
   )
 }
