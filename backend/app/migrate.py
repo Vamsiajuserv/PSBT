@@ -850,8 +850,24 @@ _GOODS_AMOUNT_MARK = "goods_amount_to_value"
 GOODS_BACKUP_TABLE = "donations_goods_amount_backup"
 
 
+_GOODS_AMOUNT_LOCK = 72026121401        # pg_advisory_xact_lock key: one app instance runs it at a time
+
+
 def goods_amount_to_value(engine) -> int:
+    """Never stops the app from starting: any error is logged and the rows stay as they are (the money
+    rule already leaves goods out); the next startup tries again. Two instances starting together: the
+    second waits on an advisory lock, then sees the marker and does nothing."""
+    try:
+        return _goods_amount_to_value(engine)
+    except Exception:          # noqa: BLE001 — a data tidy-up must never take the site down
+        logger.exception("[migrate] goods_amount_to_value failed — rows left unchanged, will retry on next start")
+        return 0
+
+
+def _goods_amount_to_value(engine) -> int:
     with engine.begin() as conn:
+        if conn.dialect.name == "postgresql":
+            conn.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _GOODS_AMOUNT_LOCK})
         if conn.execute(text("SELECT 1 FROM settings WHERE skey = :k"), {"k": _GOODS_AMOUNT_MARK}).first():
             return 0
         where = "donation_type = 'Material' AND amount > 0"
@@ -860,8 +876,10 @@ def goods_amount_to_value(engine) -> int:
         if n:
             conn.execute(text(f"CREATE TABLE IF NOT EXISTS {GOODS_BACKUP_TABLE} "
                               "(id INTEGER PRIMARY KEY, amount NUMERIC(12,2), est_value NUMERIC(14,2))"))
+            # a row already backed up (an earlier run that failed later) keeps its first copy
             conn.execute(text(f"INSERT INTO {GOODS_BACKUP_TABLE} (id, amount, est_value) "
-                              f"SELECT id, amount, est_value FROM donations WHERE {where}"))
+                              f"SELECT id, amount, est_value FROM donations WHERE {where} "
+                              f"AND id NOT IN (SELECT id FROM {GOODS_BACKUP_TABLE})"))
             conn.execute(text(f"UPDATE donations SET est_value = amount WHERE {where} AND est_value IS NULL"))
             conn.execute(text(f"UPDATE donations SET amount = 0 WHERE {where}"))
             logger.info("[migrate] %s goods donation(s): amount ₹%s moved to the estimated value (backup: %s)",

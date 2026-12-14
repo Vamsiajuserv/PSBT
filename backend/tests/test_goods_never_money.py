@@ -99,6 +99,28 @@ class OldGoodsRows(unittest.TestCase):
         self.assertEqual(migrate.goods_amount_to_value(self.engine), 0)  # once only
         self.assertEqual(self.rows()[3], (Decimal("99"), None))
 
+    def test_an_error_never_stops_the_startup(self):
+        # a failure is logged, nothing changes (one transaction), and the next startup tries again
+        with mock.patch.object(migrate, "_goods_amount_to_value", side_effect=RuntimeError("boom")), \
+                self.assertLogs(migrate.logger, "ERROR"):
+            self.assertEqual(migrate.goods_amount_to_value(self.engine), 0)
+        self.assertEqual(self.rows()[1], (Decimal("5000"), None))
+        self.assertFalse(self.db.query(Setting).filter(Setting.skey == "goods_amount_to_value").first())
+        self.assertEqual(migrate.goods_amount_to_value(self.engine), 3)
+
+    def test_a_failure_midway_changes_nothing(self):
+        real = migrate.text
+        def failing(sql, *a, **k):
+            if str(sql).startswith("UPDATE donations SET amount = 0"):
+                raise RuntimeError("connection lost")
+            return real(sql, *a, **k)
+        with mock.patch.object(migrate, "text", side_effect=failing), self.assertLogs(migrate.logger, "ERROR"):
+            migrate.goods_amount_to_value(self.engine)
+        self.assertEqual(self.rows()[1], (Decimal("5000"), None))         # rolled back: est_value not set either
+        self.assertEqual(migrate.goods_amount_to_value(self.engine), 3)   # next start: runs cleanly
+        with self.engine.connect() as conn:
+            self.assertEqual(conn.execute(text(f"SELECT COUNT(*) FROM {migrate.GOODS_BACKUP_TABLE}")).scalar(), 3)
+
     def test_nothing_to_move_still_marks_it_done(self):
         self.db.query(Donation).filter(Donation.donation_type == "Material").update({"amount": 0}); self.db.commit()
         self.assertEqual(migrate.goods_amount_to_value(self.engine), 0)

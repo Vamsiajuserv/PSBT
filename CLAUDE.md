@@ -111,7 +111,8 @@ Do NOT implement any of them until the user explicitly confirms. When they reply
    Sales (row lock); 5-5 bought piece value = bill_amount ÷ quantity (`stores.piece_value` for Temple purchase, not
    weight units), a different value needs a reason; D goods never money — a goods amount is stored as `est_value`,
    amount 0; `migrate.goods_amount_to_value` once (marker `goods_amount_to_value`) after copying the rows to
-   `donations_goods_amount_backup`. Tests: test_users_twofa, test_goods_never_money, test_store_extras.Bought,
+   `donations_goods_amount_backup` (fail-safe: an error is logged, never stops startup; Postgres advisory lock so
+   one instance runs it). Tests: test_users_twofa, test_goods_never_money, test_store_extras.Bought,
    test_stores_money_rules. QA K list is now empty.
    **Live check before go-live:** `SHOW timezone` on the live DB must be UTC (the copy runs Asia/Kolkata).
 
