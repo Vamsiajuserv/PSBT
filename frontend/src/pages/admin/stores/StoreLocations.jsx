@@ -64,12 +64,15 @@ export default function StoreLocations() {
           <tbody className="divide-y divide-gray-100">
             {rows.map((l) => (
               <tr key={l.id} className="hover:bg-gray-50/60">
-                <td className="px-4 py-3 font-mono text-[0.78rem] text-gray-500">{l.code}</td>
+                <td className="px-4 py-3 font-mono text-[0.78rem] text-gray-500 whitespace-nowrap">{l.code}</td>
                 <td className="px-4 py-3 font-semibold text-gray-800">{tr(l.name)}</td>
                 <td className="px-4 py-3 text-gray-700">{tr(l.loc_type || '—')}</td>
                 <td className="px-4 py-3 text-gray-700">{staffName(l.custodian) || '—'}</td>
-                <td className="px-4 py-3 tabular-nums">{l.pieces > 0
-                  ? <Link to={`/admin/stores/register?location_id=${l.id}`} className="text-maroon-700 font-semibold hover:underline">{num(l.pieces)}</Link> : num(l.pieces)}</td>
+                {/* each number opens the register on exactly those pieces: In Store, and In Open Sale (QA 2026-12-13, 5-14) */}
+                <td className="px-4 py-3 tabular-nums">{l.pieces > 0 ? (<>
+                  {l.in_store > 0 && <Link to={`/admin/stores/register?location_id=${l.id}&status=${encodeURIComponent('In Store')}`} className="text-maroon-700 font-semibold hover:underline">{num(l.in_store)}</Link>}
+                  {l.in_open_sale > 0 && <span className="text-[0.8125rem] text-gray-600">{l.in_store > 0 ? ' + ' : ''}<Link to={`/admin/stores/register?location_id=${l.id}&status=${encodeURIComponent('In Open Sale')}`} className="text-maroon-700 font-semibold hover:underline">{num(l.in_open_sale)}</Link> {tr('in Open Sale')}</span>}
+                </>) : num(l.pieces)}</td>
                 <td className="px-4 py-3"><Pill tone={l.active ? 'green' : 'gray'}>{tr(l.active ? 'Active' : 'Inactive')}</Pill></td>
                 {canManage && <td className="px-4 py-3"><button onClick={() => setDrawer({ ...l, custodian: l.custodian || '', loc_type: l.loc_type || '' })} title={tr('Edit')} aria-label={tr('Edit')} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-700 hover:text-maroon-700"><Pencil size={15} /></button></td>}
               </tr>

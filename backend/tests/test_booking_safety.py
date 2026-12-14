@@ -3,6 +3,7 @@
 - Verify Ticket says "not today" (with the next day) when the pooja is not performed today;
 - a Bill No.'s total leaves out cancelled lines;
 - a payment order / sandbox verify is refused for a cancelled or not-pending booking (409);
+- /api/payments is not served any more (QA 2026-12-13) — the service is only used inside counter billing;
 - Pooja History's "active long-term" counts only paid, running, unexpired plans.
 Run from backend/:  python -m unittest discover -s tests -t .
 """
@@ -18,7 +19,6 @@ from sqlalchemy.orm import sessionmaker
 from app import payments as pay
 from app.models import Base, Booking, PaymentOrder, Pooja, PoojaPlan
 from app.routers import bookings as rb
-from app.routers import payments as rp
 from app.routers import pooja_history as ph
 from app.schemas import BookingCreate
 
@@ -61,8 +61,6 @@ class Base_(unittest.TestCase):
             p.start(); self.addCleanup(p.stop)
         for name in ("enforce_rate_limit", "_booking_notify", "log_action"):
             p = mock.patch.object(rb, name); p.start(); self.addCleanup(p.stop)
-        for name in ("enforce_rate_limit", "log_action"):
-            p = mock.patch.object(rp, name); p.start(); self.addCleanup(p.stop)
 
     def tearDown(self):
         self.db.close()
@@ -124,14 +122,19 @@ class VerifyTicket(Base_):
 
 
 class Payments(Base_):
+    """The payment service (app/payments.py) is used only inside counter billing now; its old HTTP
+    endpoints were removed (QA 2026-12-13): no screen used them and they let Counter Staff change a
+    saved cash donation to UPI or mark a booking Paid with mode "Free" and no money."""
     def order(self, bid):
-        return rp.create_order(rp.CreateOrderIn(purpose="SEVA_BOOKING", reference_id=bid, method="UPI"),
-                               REQ, db=self.db, user=COUNTER)
+        po, _ = pay.create_order(self.db, purpose="SEVA_BOOKING", reference_id=bid, method="UPI", created_by="counter")
+        self.db.commit()
+        return po
 
     def test_pending_booking_can_be_paid(self):
         self.add(1, status="Pending", payment_status="Pending", ticket_no=None)
-        out = rp.verify(rp.VerifyIn(payment_order_id=self.order(1)["payment_order_id"]), db=self.db, user=COUNTER)
-        self.assertEqual(out["status"], "PAID")
+        po = pay.verify_and_confirm(self.db, po=self.order(1))
+        self.db.commit()
+        self.assertEqual(po.status, "PAID")
         b = self.db.get(Booking, 1)
         self.assertEqual((b.status, b.payment_status), ("Confirmed", "Paid"))
 
@@ -146,16 +149,38 @@ class Payments(Base_):
 
     def test_verify_refused_when_cancelled_after_the_order(self):
         self.add(1, status="Pending", payment_status="Pending", ticket_no=None)
-        ref = self.order(1)["payment_order_id"]
+        po = self.order(1)
         b = self.db.get(Booking, 1); b.status = "Cancelled"; self.db.commit()
-        self.assertEqual(status_of(lambda: rp.verify(rp.VerifyIn(payment_order_id=ref), db=self.db, user=COUNTER)), 409)
+        self.assertEqual(status_of(lambda: pay.verify_and_confirm(self.db, po=po)), 409)
         b = self.db.get(Booking, 1)
         self.assertEqual((b.status, b.payment_status, b.ticket_no), ("Cancelled", "Pending", None))
         self.assertNotEqual(self.db.query(PaymentOrder).one().status, "PAID")
 
-    def test_roles_without_counter_write_are_refused(self):
-        for who in (POOJARI, COMMITTEE):
-            self.assertEqual(status_of(lambda: rp.pay_write(who)), 403, who.role)
+    def test_payment_refused_when_the_booking_day_is_closed(self):
+        """QA 2026-12-13, 7-16: Daily Closing counts a paid booking on the day it was made, so paying a
+        booking whose day is closed would change that signed-off day — refused (409) until reopened."""
+        from app.models import DailyClosing
+        made = datetime.combine(DAY - timedelta(days=1), time(6, 0))         # 13 Nov 11:30 IST
+        self.add(1, status="Pending", payment_status="Pending", ticket_no=None, created_at=made)
+        self.add(2, status="Pending", payment_status="Pending", ticket_no=None, created_at=made)
+        po = self.order(2)                                                   # ordered while the day was open
+        self.db.add(DailyClosing(closing_date=DAY - timedelta(days=1), total_amount=0, cash_amount=0, upi_amount=0))
+        self.db.commit()
+        self.assertEqual(status_of(lambda: self.order(1)), 409)
+        self.assertEqual(status_of(lambda: pay.verify_and_confirm(self.db, po=po)), 409)
+        b = self.db.get(Booking, 2)
+        self.assertEqual((b.status, b.payment_status, b.ticket_no), ("Pending", "Pending", None))
+        self.assertNotEqual(self.db.query(PaymentOrder).one().status, "PAID")
+        # reopened: it can be paid, and counts on its own (now open) day
+        self.db.query(DailyClosing).delete(); self.db.commit()
+        self.assertEqual(pay.verify_and_confirm(self.db, po=po).status, "PAID")
+
+    def test_payments_api_is_not_served(self):
+        from app.main import app
+        paths = [getattr(r, "path", "") for r in app.routes]
+        self.assertFalse([p for p in paths if p.startswith("/api/payments")], paths)
+        import importlib.util
+        self.assertIsNone(importlib.util.find_spec("app.routers.payments"))
 
 
 class ActiveLongTerm(Base_):

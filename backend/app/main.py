@@ -77,12 +77,13 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 
 from .database import Base, engine
 from .routers import (auth, devotees, sevas, bookings, donations, misc, users,
-                      dashboard, poojas, payments, poojaris, waste, translate, schedules,
+                      dashboard, poojas, poojaris, waste, translate, schedules,
                       donation_master, pooja_history, reports, settings as settings_router, roles, masters,
                       daily_closing, backup, notifications, public, refunds, analytics, panchangam,
                       prokerala, almanac, stores, consumables, auction_lots, stock_report, open_sale, stores_day, stores_issue,
                       stores_receive, alerts)
-from .migrate import run_migrations, repair_permissions, retry_on_lock, sync_role_access
+from .migrate import (run_migrations, repair_permissions, retry_on_lock, sync_role_access, fix_tithi_quotas,
+                      unshare_committee_members, backfill_tagged_weight)
 from .mock_refresh import run as refresh_mock_dates
 from .site_content import ensure_site_content
 from .routers.almanac import ensure_upcoming_years, link_festival_master_on_startup
@@ -122,10 +123,16 @@ def on_startup():
     # Retried on deadlock / lock timeout: the database is shared with other instances.
     retry_on_lock(lambda: run_migrations(engine))
     repair_permissions(engine)
+    # Once: Pournami (Sai Vratam) bookings given 30 poojas instead of 1 are corrected (QA 2026-12-13, 2-3)
+    retry_on_lock(lambda: fix_tithi_quotas(engine))
+    # Once: gold / silver pieces lowered after tagging keep their tagging weight (QA 2026-12-13, 5-2)
+    retry_on_lock(lambda: backfill_tagged_weight(engine))
     # Six fixed roles; a login's access is its role's (2026-12-11). Committee logins are the committee
     # members: each has its internal member record, created automatically (app/committee.py).
     retry_on_lock(lambda: sync_role_access(engine))
     from .committee import sync_members_on_startup
+    # Once: two Committee logins on one member row get a row each; then a unique index (QA 2026-12-13, 3-7)
+    retry_on_lock(lambda: unshare_committee_members(engine))
     retry_on_lock(lambda: sync_members_on_startup(engine))
     # Officers are users of the Officer role with no login (2026-12-12): the old Officers list becomes users
     from .officers import sync_officers_on_startup
@@ -199,7 +206,8 @@ app.include_router(devotees.router)
 app.include_router(poojas.router)
 app.include_router(sevas.router)
 app.include_router(bookings.router)
-app.include_router(payments.router)
+# /api/payments removed (QA 2026-12-13, 2-1/2-2/3-1): no screen used it and its sandbox verify let staff turn a
+# saved cash donation into UPI or mark a booking Paid with no money. app/payments.py stays (counter billing uses it).
 app.include_router(donations.router)
 app.include_router(misc.hundi_router)
 app.include_router(misc.auction_router)

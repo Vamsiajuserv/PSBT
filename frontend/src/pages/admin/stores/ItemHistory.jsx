@@ -7,7 +7,7 @@ import { T, tr, gramUnit } from '../../../i18n/LanguageContext.jsx'
 import { NumberField } from '../../../components/common/Field.jsx'
 import { toast } from '../../../components/common/Dialog.jsx'
 import { useAuth } from '../../../auth/AuthContext.jsx'
-import { STATUS_TONE, staffName, storeDetail, canManageStores, sourceRef, DeityBadge, BundleBadge } from './shared.jsx'
+import { STATUS_TONE, staffName, storeDetail, canManageStores, sourceRef, DeityBadge, BundleBadge, realDonor, manualSourceText } from './shared.jsx'
 import { canAccessKey } from '../../../auth/access.js'
 import CommitteeMemberSelect from '../../../components/admin/CommitteeMemberSelect.jsx'
 
@@ -63,8 +63,8 @@ export default function ItemHistory() {
               <Row label={tr('Item type')} value={tr(item.item_name)} />
               <Row label={tr('Size / colour')} value={tr(item.details)} />
               {item.weight_g != null && <Row label={tr('Weight')} value={`${num(item.weight_g)} ${gramUnit()}`} />}
-              <Row label={tr('Donor')} value={staffName(item.donor_name)} />
-              <Row label={tr('Donor mobile')} value={item.donor_mobile} />
+              {(realDonor(item) || item.source_type !== 'Manual') && <Row label={tr('Donor')} value={staffName(realDonor(item))} />}
+              {(realDonor(item) || item.source_type !== 'Manual') && <Row label={tr('Donor mobile')} value={item.donor_mobile} />}
               <Row label={tr('Source')} value={<SourceLink item={item} user={user} />} />
               <Row label={tr('Received')} value={fmtDate(item.received_on)} />
               <Row label={tr('Location')} value={['In Store', 'In Open Sale'].includes(item.status) ? tr(item.location || '—') : item.status === 'Awaiting Placement' ? tr('Not placed yet')
@@ -93,7 +93,7 @@ export default function ItemHistory() {
               })()}
               {item.history.map((h, i) => (
                 <li key={i} className="border-l-2 border-gold-400 pl-3">
-                  <div className="text-[0.8125rem]"><b className="text-gray-800">{tr(h.action)}</b>{h.detail && <span className="text-gray-700"> — {h.action === 'Written off' && !/^Lost — /.test(h.detail) ? tr(h.detail) : storeDetail(h.detail)}</span>}</div>
+                  <div className="text-[0.8125rem]"><b className="text-gray-800">{tr(h.action)}</b>{h.detail && <span className="text-gray-700"> — {storeDetail(h.detail)}</span>}</div>
                   <div className="text-[0.6875rem] text-gray-500">{fmtStamp(h.at)} · {staffName(h.by)}</div>
                 </li>
               ))}
@@ -185,7 +185,8 @@ function CorrectDialog({ item, form, setForm, onDone }) {
 // The piece's source, linked back to it: a counter donation opens the Donations list on its
 // Donation ID, a hundi custody the Hundi list on its code — for staff who can open that screen.
 function SourceLink({ item, user }) {
-  const text = `${tr(item.source_type)} · ${sourceRef(item)}`
+  // a manual piece: "Purchased · shop · Bill …" / "Opening stock · MSE-…", never "Manual" (QA 2026-12-13, 5-13)
+  const text = item.source_type === 'Manual' ? manualSourceText(item) : `${tr(item.source_type)} · ${sourceRef(item)}`
   const to = item.source_type === 'Donation' && canAccessKey(user, 'donations')
     ? `/admin/donations?q=${encodeURIComponent(item.donation_code || item.source_ref)}`
     : item.source_type === 'Hundi' && canAccessKey(user, 'hundi') ? `/admin/hundi?q=${encodeURIComponent(item.source_ref)}` : null

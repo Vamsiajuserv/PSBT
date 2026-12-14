@@ -36,7 +36,9 @@ function cameFrom(r, lang) {
   if (c.kind === 'Donated') return [`${tr('Donated')}${c.who ? ` · ${personName({ name: c.who }, lang)}` : ''}`, [sourceRef(r), date]]
   if (c.kind === 'Hundi') return [tr('Hundi'), [c.ref, date]]
   if (c.kind === 'Bought') return [`${tr('Purchased')}${c.who ? ` · ${c.who}` : ''}`, [c.bill ? `${tr('Bill')} ${c.bill}` : c.ref, date]]
-  return [tr(!c.kind || c.kind === 'Manual entry' ? 'Purchased item' : c.kind), [c.ref, c.verified_by && `${tr('verified by')} ${staffName(c.verified_by)}`]]
+  // Not bought = "Opening stock", the Source filter's word (QA 2026-12-13, 5-6); the entry's own source under it
+  const how = c.source && !/^Opening/.test(c.source) ? tr(c.source) : ''
+  return [tr('Opening stock'), [c.ref, how, c.verified_by && `${tr('verified by')} ${staffName(c.verified_by)}`]]
 }
 
 // The ⋯ menu of a row: fixed position so the table's scroll box does not clip it
@@ -235,15 +237,18 @@ export default function StockRegister() {
 
       {/* ONE row of status chips (2026-12-12): what the temple holds, then what has left for good */}
       <KpiGrid variant="chips" label={tr('Pieces by status')} className="mb-3 items-center">
-        <StatTile icon={Boxes} color="#8a1c1c" title={tr('All')} value={sum ? num(groupTotal([...IN_HAND, ...GONE_OUT])) : '—'}
-          active={!status && held === 'all'} onClick={() => showGroup('all')} />
-        {/* each group stays together when the row wraps: In hand and its statuses, then Gone out and its statuses */}
-        <span className="inline-flex flex-wrap sm:flex-wrap max-sm:flex-nowrap gap-2 shrink-0 sm:pl-2 sm:border-l sm:border-gray-200">
+        {/* each group stays together when the row wraps: All + In hand and its statuses, then Gone out and its
+            statuses. A group wraps inside itself on a desktop (sm:max-w-full) — a long Telugu chip was cut off at
+            1366 and "All" sat alone on its own row (QA 2026-12-13, 5-17); the phone keeps one swipe row */}
+        <span className="inline-flex flex-wrap max-sm:flex-nowrap gap-2 max-sm:shrink-0 sm:max-w-full">
+          <StatTile icon={Boxes} color="#8a1c1c" title={tr('All')} value={sum ? num(groupTotal([...IN_HAND, ...GONE_OUT])) : '—'}
+            active={!status && held === 'all'} onClick={() => showGroup('all')} />
+          <span className="sm:pl-2 sm:border-l sm:border-gray-200 inline-flex" aria-hidden="true" />
           <StatTile icon={Store} color="#059669" title={tr('In hand')} sub={tr('Everything the temple still holds')} value={sum ? num(groupTotal(IN_HAND)) : '—'}
             active={!status && held === 'in'} onClick={() => showGroup('in')} />
           {shownIn(IN_HAND).map(chip)}
         </span>
-        <span className="inline-flex flex-wrap sm:flex-wrap max-sm:flex-nowrap gap-2 shrink-0 sm:pl-2 sm:border-l sm:border-gray-200">
+        <span className="inline-flex flex-wrap max-sm:flex-nowrap gap-2 max-sm:shrink-0 sm:max-w-full sm:pl-2 sm:border-l sm:border-gray-200">
           <StatTile icon={Archive} color="#6b7280" title={tr('Gone out')} sub={tr('Sold, written off or kept — no longer with the temple')} value={sum ? num(groupTotal(GONE_OUT)) : '—'}
             active={!status && held === 'out'} onClick={() => showGroup('out')} />
           {shownIn(GONE_OUT).map(chip)}

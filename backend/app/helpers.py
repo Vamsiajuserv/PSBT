@@ -165,6 +165,9 @@ def slot_is_over(slot: str | None, now) -> bool:
     if not bounds:
         return False
     start, end = bounds
+    # Whole minutes, like the screen (lib/slots.js): a 05:30 PM pooja is bookable all through 5:30 PM
+    # and over from 5:31 (QA 2026-12-13, 2-24 — the server refused at 17:30:01, the screen at 17:31).
+    now = now.replace(second=0, microsecond=0)
     return now > end if start == end else now >= end
 
 
@@ -197,6 +200,9 @@ def fmt_ist_time(dt: datetime | None, fmt: str = "%I:%M %p") -> str:
     return ist_dt.strftime(fmt)
 
 
+TITHI_VALID_DAYS = 29     # a Pournami / Amavasya plan: its day + the 28 days before the next one
+
+
 def plan_terms(plan, start):
     """Derive (performances_allowed, valid_until) for a pooja plan booked on `start`.
 
@@ -204,6 +210,7 @@ def plan_terms(plan, start):
       • Life Long          → unlimited performances (allowed=None), never expires (valid_until=None)
       • Yearly Thrice      → 3 performances within a 1-year window
       • Yearly Once        → 1 performance within a 1-year window
+      • Tithi (Pournami)   → 1 performance, on the booked tithi day; valid 29 days (until the next one)
       • Monthly            → one per day for the month (~30 days)
       • N-Day festival     → one per day for N days (duration_days)
       • Daily / One-Time   → a single performance on the day
@@ -218,6 +225,11 @@ def plan_terms(plan, start):
 
     if "life" in name or "life" in vtype:
         return None, None
+    # A plan tied to a tithi (Sai Vratam → Pournami) is ONE pooja, on the tithi day it is booked for
+    # (QA 2026-12-13, 2-3 — it was given 30). Its validity ends before the next such day, which is 29 or
+    # 30 days later, so the devotee can book that next Pournami as a new pooja without a "duplicate".
+    if (getattr(plan, "tithi_type", None) or "").strip():
+        return 1, start + timedelta(days=TITHI_VALID_DAYS - 1)
     if "year" in vtype or "yearly" in name:
         allowed = 3 if "thrice" in name else 1
         return allowed, start + timedelta(days=365 * vval)
@@ -335,14 +347,163 @@ def assert_utr(db: Session, utr, *, required: bool) -> str | None:
     return utr
 
 
+# The stored modes that all mean "paid online" — a register's "Online" filter matches each of them
+ONLINE_MODES = ("UPI/QR Code", "Online", "UPI")
+
+_REF_REQUIRED = {
+    "Cheque": "Enter the cheque number for a cheque payment.",
+    "Card": "Enter the card transaction reference for a card payment.",
+    "Bank Transfer": "Enter the bank transfer reference (UTR) for a bank transfer.",
+}
+
+
+def assert_payment_ref(db: Session, mode, ref) -> str | None:
+    """The payment reference every non-cash donation / annadanam bill must carry (QA 2026-12-13, 3-8):
+    Cash → none (any typed one is dropped); Online ("UPI/QR Code" / "Online") and Bank Transfer → the
+    one UTR rule (helpers.assert_utr: required, 6–40 letters / digits, never on two bills); Cheque /
+    Card → the cheque number / card reference, required and kept (6–40 letters / digits)."""
+    mode = getattr(mode, "value", mode)
+    if mode in (None, "", "-", "Cash"):
+        return None
+    if mode in ("UPI/QR Code", "Online"):
+        return assert_utr(db, ref, required=True)
+    ref = (ref or "").strip()
+    if not ref:
+        raise HTTPException(422, _REF_REQUIRED.get(mode, "Enter the payment reference."))
+    if mode == "Bank Transfer":
+        return assert_utr(db, ref, required=True)
+    if not re.fullmatch(r"[A-Za-z0-9]{6,40}", ref):
+        raise HTTPException(422, "The payment reference must be 6–40 letters and digits.")
+    return ref
+
+
+def indian_number(v) -> str:
+    """A whole rupee figure in Indian grouping, as the screens show it: 150000 → "1,50,000"
+    (QA 2026-12-13, 3-27 — the 409 used to read "150,000")."""
+    n = int(round(float(v or 0)))
+    sign, s = ("-" if n < 0 else ""), str(abs(n))
+    if len(s) <= 3:
+        return sign + s
+    head, tail = s[:-3], s[-3:]
+    parts = []
+    while len(head) > 2:
+        parts.insert(0, head[-2:]); head = head[:-2]
+    if head:
+        parts.insert(0, head)
+    return sign + ",".join(parts) + "," + tail
+
+
+def like_text(q) -> str:
+    """A search box's text as a contains-pattern for .ilike(..., escape="\\"): a typed % or _ is
+    matched as itself, not as a wildcard (QA 2026-12-13, 5-11)."""
+    t = str(q or "").strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{t}%"
+
+
+def inr_text(v) -> str:
+    """Money in history / audit / movement text: "₹1,50,000" when whole, "₹633.33" with paise —
+    never rounded to whole rupees (QA 2026-12-13, 4-15)."""
+    from decimal import ROUND_HALF_UP, Decimal as _D
+    try:
+        d = _D(str(v if v is not None else 0)).quantize(_D("0.01"), rounding=ROUND_HALF_UP)
+    except Exception:
+        return f"₹{v}"
+    whole = int(abs(d))
+    paise = int((abs(d) - whole) * 100)
+    text = indian_number(whole)
+    if paise:
+        text += f".{paise:02d}"
+    return ("-" if d < 0 else "") + "₹" + text
+
+
 def assert_positive(amount, label="Amount") -> None:
-    """Reject a missing, zero or negative money value."""
+    """Reject a missing, zero, negative or not-a-number (NaN / Infinity) money value."""
+    import math
     try:
         v = float(amount)
     except (TypeError, ValueError):
         v = 0
-    if v <= 0:
+    if not math.isfinite(v) or v <= 0:
         raise HTTPException(422, f"{label} must be greater than zero.")
+
+
+# ── Input rules shared by the forms (QA 2026-12-13, group C) ──
+# One place for: numbers that are real numbers (no NaN / Infinity), not too big for their column and
+# without more decimals than are stored (no silent rounding); text that is trimmed, not spaces-only and
+# not longer than its column. Every refusal is a 422 with a short, plain message.
+MAX_MONEY = 99_999_999          # Numeric(12, 2) columns hold < 10^10; the screens cap at 99,999,999
+MAX_QTY = 1_000_000
+
+
+def to_number(v, label: str, *, places: int = 2, max_value=MAX_MONEY, positive: bool = True,
+              allow_zero: bool = False, required: bool = True):
+    """The value as a Decimal, or None when blank and not required. 422 when it is not a finite number,
+    has more than `places` decimals, is above `max_value`, or is not > 0 (≥ 0 with allow_zero)."""
+    from decimal import Decimal, InvalidOperation
+    if v is None or (isinstance(v, str) and not v.strip()):
+        if required:
+            raise HTTPException(422, f"{label} is required.")
+        return None
+    if isinstance(v, bool):
+        raise HTTPException(422, f"{label} must be a number.")
+    try:
+        d = Decimal(str(v).strip())
+    except (InvalidOperation, ValueError, TypeError):
+        raise HTTPException(422, f"{label} must be a number.")
+    if not d.is_finite():
+        raise HTTPException(422, f"{label} must be a number.")
+    if positive and (d < 0 or (d == 0 and not allow_zero)):
+        if allow_zero:
+            raise HTTPException(422, f"{label} cannot be negative.")
+        raise HTTPException(422, f"{label} must be greater than zero.")
+    if max_value is not None and d > Decimal(str(max_value)):
+        raise HTTPException(422, f"{label} is too large (at most {max_value:,}).")
+    if abs(d) >= Decimal("1e20"):          # beyond any column; also keeps quantize() in range
+        raise HTTPException(422, f"{label} is too large.")
+    if d.as_tuple().exponent < -places and d != d.quantize(Decimal(1).scaleb(-places)):
+        if places:
+            raise HTTPException(422, f"{label} can have at most {places} decimal places.")
+        raise HTTPException(422, f"{label} must be a whole number.")
+    return d
+
+
+def to_int(v, label: str, *, min_value: int | None = None, max_value: int | None = None, required: bool = True):
+    """A whole number (accepts 5, "5", 5.0); 422 with a plain message otherwise or when out of range."""
+    if v is None or (isinstance(v, str) and not v.strip()):
+        if required:
+            raise HTTPException(422, f"{label} is required.")
+        return None
+    d = to_number(v, label, places=0, max_value=None, positive=False)
+    n = int(d)
+    if min_value is not None and n < min_value:
+        raise HTTPException(422, f"{label} must be at least {min_value}.")
+    if max_value is not None and n > max_value:
+        raise HTTPException(422, f"{label} is too large (at most {max_value:,}).")
+    return n
+
+
+def clean_text(v, label: str, *, max_len: int, required: bool = True, min_len: int = 1) -> str | None:
+    """The text trimmed; None when blank and not required. 422 when it is blank / spaces only but
+    required, shorter than min_len, or longer than max_len (the column size)."""
+    if v is not None and (isinstance(v, bool) or not isinstance(v, (str, int, float))):
+        raise HTTPException(422, f"{label} must be text.")
+    s = str(v if v is not None else "").strip()
+    if not s:
+        if required:
+            raise HTTPException(422, f"{label} is required.")
+        return None
+    if len(s) < min_len:
+        raise HTTPException(422, f"{label} must be at least {min_len} letters.")
+    if len(s) > max_len:
+        raise HTTPException(422, f"{label} can be at most {max_len} letters.")
+    return s
+
+
+def to_bool(v, label: str) -> bool:
+    """A real true / false (JSON booleans only); 422 otherwise — a NOT NULL flag is never set to null."""
+    if isinstance(v, bool):
+        return v
+    raise HTTPException(422, f"{label} must be Yes or No.")
 
 
 def next_seq(db: Session, model, column) -> int:
@@ -435,6 +596,9 @@ def is_valid_pan(pan: str | None) -> bool:
 # ── Pagination Validation ─────────────────────────────────────────────────────
 MAX_PAGE_SIZE = 200  # Maximum items per page (DoS prevention)
 MAX_PAGE_NUMBER = 10000  # Maximum page number (prevents absurd offset values)
+# A register's Excel / PDF export asks for every matching row in one call (size=10000): the register
+# list endpoints allow up to this many so the file and its Total hold every row (QA 2026-12-13, 7-2).
+EXPORT_MAX_SIZE = 10000
 
 
 def sort_expr(col):

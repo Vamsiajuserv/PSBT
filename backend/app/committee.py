@@ -111,19 +111,44 @@ def _next_member_code(db: Session) -> str:
     return f"CM-{seq:04d}"
 
 
+def _age(u: User):
+    """Sort key: the older login first (created earlier; then the lower id)."""
+    from datetime import datetime
+    return (u.created_at is None, u.created_at or datetime.max, u.id or 0)
+
+
+def _other_holders(db: Session, u: User, member_id: int) -> list[User]:
+    """Other logins pointing at the same member row (should be none — QA 2026-12-13, 3-7 / 6-5)."""
+    q = db.query(User).filter(User.committee_member_id == member_id)
+    if u.id is not None:
+        q = q.filter(User.id != u.id)
+    return q.all()
+
+
 def sync_member_for_user(db: Session, u: User) -> None:
     """Keep the internal member record in step with this login (no commit).
 
     A Committee login gets its own member row (created the first time) carrying the login's name,
     Telugu name, mobile, e-mail and designation; the row is active exactly while the login is.
     A login that leaves the Committee role keeps nothing: its old row is switched off (kept, so old
-    records still show the name) and the login no longer points to it."""
+    records still show the name) and the login no longer points to it.
+
+    One member row = one login (QA 2026-12-13, 3-7 / 6-5): two logins on one row would let either
+    approve the other's requests and rename the row. If another login holds this login's row, the older
+    login keeps it and this (newer) one gets a row of its own; a row another login still holds is never
+    switched off here."""
     m = db.get(CommitteeMember, u.committee_member_id) if u.committee_member_id else None
+    others = _other_holders(db, u, m.id) if m is not None else []
     if u.role != "Committee":
-        if m is not None:
+        if m is not None and not others:
             m.active = False
         u.committee_member_id = None
         return
+    if m is not None and any(_age(o) < _age(u) for o in others):
+        import logging
+        logging.getLogger(__name__).warning("[committee] login %s shared member row %s with %s — given its own row",
+                                            u.username, m.id, ", ".join(o.username for o in others))
+        m = None
     if m is None:
         m = CommitteeMember(code=_next_member_code(db), name=u.name)
         db.add(m)
@@ -140,14 +165,37 @@ def sync_member_for_user(db: Session, u: User) -> None:
 def retire_member_of_deleted_user(db: Session, u: User) -> None:
     """A deleted Committee login: its member row is switched off, never deleted (old records name it)."""
     m = db.get(CommitteeMember, u.committee_member_id) if u.committee_member_id else None
-    if m is not None:
+    if m is not None and not _other_holders(db, u, m.id):
         m.active = False
+
+
+def unshare_members(db: Session) -> list[tuple[str, int, int | None]]:
+    """Give every login that shares a member row with an older login its own row (no commit). The older
+    login keeps the existing row (and so the requests already addressed to it). Returns
+    [(username, old member id, new member id)] for the log."""
+    from sqlalchemy import func
+    shared = [mid for (mid,) in db.query(User.committee_member_id).filter(User.committee_member_id.isnot(None))
+              .group_by(User.committee_member_id).having(func.count(User.id) > 1).all()]
+    moved = []
+    for mid in shared:
+        holders = sorted(db.query(User).filter(User.committee_member_id == mid).all(), key=_age)
+        keep, rest = holders[0], holders[1:]
+        for u in rest:
+            u.committee_member_id = None          # a fresh row for a Committee login; none for any other role
+            db.flush()
+            sync_member_for_user(db, u)
+            db.flush()
+            moved.append((u.username, mid, u.committee_member_id))
+        sync_member_for_user(db, keep)            # the row carries the older login's name again
+    db.flush()
+    return moved
 
 
 def sync_all_members(db: Session) -> None:
     """Startup, idempotent: every Committee login has its member row, and a member row is active only
     while an active Committee login holds it. Rows with no login (from the old master screen) are
     switched off — they stay only so old records keep their names."""
+    unshare_members(db)                      # never two logins on one row (QA 2026-12-13, 3-7 / 6-5)
     users = db.query(User).filter(User.role == "Committee").all()
     held = set()
     for u in users:

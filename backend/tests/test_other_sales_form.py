@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
+from tests.waste_fixture import old_paper
 from app.models import Base, User, WasteSale
 from app.routers import waste as w
 from tests.committee_fixture import approver
@@ -34,7 +35,7 @@ class OtherSaleForm(unittest.TestCase):
         self.db.close()
 
     def sell(self, **kw):
-        body = {"material": "Old Paper", "weight_kg": 10, "rate": 20, "buyer_name": "Raju Scrap", "mode": "Cash",
+        body = {"material": old_paper(self.db), "weight_kg": 10, "rate": 20, "buyer_name": "Raju Scrap", "mode": "Cash",
                 "committee_member_id": approver(self.db), **kw}
         return w.create_sale(body, self.req, self.db, self.counter)
 
@@ -55,6 +56,9 @@ class OtherSaleForm(unittest.TestCase):
     def test_buyer_name_is_required_and_kept_short(self):
         self.assertIn("buyer's name", self.refused(422, lambda: self.sell(buyer_name="   ")))
         self.assertIn("120", self.refused(422, lambda: self.sell(buyer_name="R" * 121)))
+        # digits only = a mobile typed into the name box, refused like Auction / Open Sale (QA 2026-12-13, 4-16)
+        self.assertIn("in letters", self.refused(422, lambda: self.sell(buyer_name="12345")))
+        self.assertEqual(self.sell(buyer_name="రాజు 2")["vendor_name"], "రాజు 2")       # Telugu letters are letters
         self.assertIn("120", self.refused(422, lambda: self.sell(material="M" * 121)))
         self.assertEqual(self.sell(buyer_name="  Raju  ")["vendor_name"], "Raju")
 

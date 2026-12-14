@@ -13,6 +13,7 @@ from fastapi import HTTPException
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
+from tests.waste_fixture import old_paper
 from app.helpers import ist_now, ist_today
 from app.models import Base, DailyClosing, Donation, StockItem, StoreLocation, User, WasteSale
 from app.routers import stock_report as sr
@@ -47,7 +48,7 @@ class OtherSaleMoney(unittest.TestCase):
         return cm.exception.detail
 
     def sell(self, user=None, **kw):
-        body = {"material": "Old Paper", "weight_kg": 10, "rate": 20, "buyer_name": "Raju Scrap", "mode": "Cash",
+        body = {"material": old_paper(self.db), "weight_kg": 10, "rate": 20, "buyer_name": "Raju Scrap", "mode": "Cash",
                 "committee_member_id": approver(self.db), **kw}
         return w.create_sale(body, self.req, self.db, user or self.counter)
 

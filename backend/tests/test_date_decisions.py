@@ -23,6 +23,7 @@ from fastapi import HTTPException
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
+from tests.waste_fixture import old_paper
 from app import helpers
 from app import pooja_seasons as ps
 from app.models import (Base, Booking, Donation, DonationCategory, Festival, Pooja, PoojaPlan, Setting, StoreLocation,
@@ -85,7 +86,7 @@ class DateDecisions(unittest.TestCase):
 
     # ── 1. Other Sales: the Administrator's back-date limit is the donations one ──
     def sell(self, paid_at, user=ADMIN):
-        body = {"material": "Old Paper", "weight_kg": 10, "rate": 20, "buyer_name": "Raju Scrap", "mode": "Cash",
+        body = {"material": old_paper(self.db), "weight_kg": 10, "rate": 20, "buyer_name": "Raju Scrap", "mode": "Cash",
                 "paid_at": paid_at, "committee_member_id": approver(self.db)}
         return w.create_sale(body, REQ, self.db, user)
 

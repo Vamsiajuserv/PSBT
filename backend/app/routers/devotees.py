@@ -11,6 +11,7 @@ from ..security import RequireModule, require_admin, log_action, client_ip
 from ..helpers import gen_code, next_code_seq, validate_pagination, encrypt_pan, sort_expr
 from ..helpers import is_indian_mobile, clean_mobile, clean_email  # mobile / email format (2026-11-26)
 from ..helpers import ist_date_of, ist_today, mask_pan
+from ..helpers import clean_text   # one input rule (QA 2026-12-13, group C)
 
 router = APIRouter(prefix="/api/devotees", tags=["devotees"])
 
@@ -370,13 +371,43 @@ def _check_devotee_form(data: dict) -> None:
         raise HTTPException(422, "The date of birth cannot be in the future.")
     if data.get("dob") and data["dob"].year < 1900:          # a typo year such as 0199 (2026-12-10)
         raise HTTPException(422, "Check the year of the date of birth.")
+    # QA 2026-12-13 (2-15): a cleared mobile, an unknown status / language and over-long text were 500s or saved
+    if "mobile" in data and not data["mobile"]:
+        raise HTTPException(422, "Mobile number is required.")
+    if "status" in data and data["status"] not in ("Active", "Inactive"):
+        raise HTTPException(422, "Status must be Active or Inactive.")
+    if "preferred_language" in data and data["preferred_language"] not in ("English", "Telugu"):
+        raise HTTPException(422, "Preferred language must be English or Telugu.")
+    if data.get("name_te") and len(data["name_te"]) > 160:
+        raise HTTPException(422, "The Telugu name can be at most 160 letters.")
     for k, n, msg in (("city", 80, "City can be at most 80 letters."),
                       ("gothram", 80, "Gothram can be at most 80 letters."),
                       ("nakshatram", 80, "Nakshatram can be at most 80 letters."),
+                      ("rasi", 80, "Rasi can be at most 80 letters."),
                       ("address", 500, "Address can be at most 500 letters."),
                       ("notes", 1000, "Notes can be at most 1000 letters.")):
         if data.get(k) and len(data[k]) > n:
             raise HTTPException(422, msg)
+
+
+def _check_family_member(body: dict) -> dict:
+    """A family member: the devotee name rule (letters, 2–120), short relation / age (QA 2026-12-13, 2-15)."""
+    import re
+    if not isinstance(body, dict):
+        raise HTTPException(422, "Family member name is required")
+    name = " ".join(str(body.get("name") or "").split())
+    if not name:
+        raise HTTPException(422, "Family member name is required")
+    if re.search(r"\d", name):
+        raise HTTPException(422, "Name cannot contain numbers")
+    if len(name) < 2:
+        raise HTTPException(422, "Name must be at least 2 characters")
+    if len(name) > 120:
+        raise HTTPException(422, "The name can be at most 120 letters.")
+    return {"name": name,
+            "relation": clean_text(body.get("relation"), "Relation", max_len=40, required=False),
+            "mobile": clean_mobile(body.get("mobile")),
+            "age_dob": clean_text(body.get("age_dob"), "Age / date of birth", max_len=40, required=False)}
 
 
 @router.post("", response_model=DevoteeOut, status_code=201)
@@ -391,9 +422,10 @@ def create_devotee(body: DevoteeCreate, request: Request,
     # Phase 1 Security (PRIV-001): Encrypt PAN at rest
     if data.get("pan_number"):
         data["pan_number"] = encrypt_pan(data["pan_number"])
+    family = [_check_family_member(fm.model_dump()) for fm in body.family]
     d = new_devotee(db, **data)
-    for fm in body.family:
-        d.family.append(FamilyMember(**fm.model_dump()))
+    for fm in family:
+        d.family.append(FamilyMember(**fm))
     db.add(d)
     db.commit()
     db.refresh(d)
@@ -439,13 +471,9 @@ def add_family_member(did: int, body: dict, request: Request,
     d = db.get(Devotee, did)
     if not d:
         raise HTTPException(404, "Devotee not found")
-    name = (body.get("name") or "").strip()
-    if not name:
-        raise HTTPException(422, "Family member name is required")
-    fm = FamilyMember(devotee_id=did, name=name,
-                      relation=(body.get("relation") or "").strip() or None,
-                      mobile=clean_mobile(body.get("mobile")),
-                      age_dob=(body.get("age_dob") or "").strip() or None)
+    fields = _check_family_member(body)
+    name = fields["name"]
+    fm = FamilyMember(devotee_id=did, **fields)
     db.add(fm); db.commit(); db.refresh(fm)
     log_action(db, username=user.username, action="UPDATE", entity="Devotee",
                detail=f"Added family member {name} to {d.name}", ip=client_ip(request))

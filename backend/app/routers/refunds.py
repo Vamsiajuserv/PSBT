@@ -1,6 +1,6 @@
 """Refunds — money paid back out (e.g. a cancelled paid booking). Feeds Daily Closing."""
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy import func
@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import Booking, Donation, Refund
 from ..security import RequireModule, require_admin, log_action, client_ip
+from ..schemas import PaymentMode
 from ..helpers import next_code_seq, assert_positive, assert_txn_date_open, ist_today, ist_date_of
 
 router = APIRouter(prefix="/api/refunds", tags=["refunds"])
@@ -18,6 +19,7 @@ read = RequireModule("Counter", "Reports")
 # Manual refunds are Administrator-only and must point at a real paid record (a cancelled
 # booking's refund is created by the cancel itself, which is also Administrator-only).
 REFUNDABLE = ("Booking", "Donation")
+PAYMENT_MODES = tuple(m.value for m in PaymentMode)
 
 
 def record_refund(db: Session, *, entity_type, entity_id, entity_code, amount, mode,
@@ -104,7 +106,15 @@ def _refundable(db: Session, body: "RefundIn"):
 
 @router.post("", status_code=201)
 def create_refund(body: RefundIn, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
+    # Rounded to paise first, so ₹0.001 is refused as zero instead of saved as a ₹0.00 refund (QA 2026-12-13, 3-19)
+    try:
+        body.amount = float(Decimal(str(body.amount)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+    except (InvalidOperation, ValueError):
+        raise HTTPException(422, "Refund amount must be greater than zero.")
     assert_positive(body.amount, "Refund amount")
+    # Paid back in one of the payment modes (free text 40 letters long used to give a 500 — QA 3-19)
+    if body.mode is not None and body.mode not in PAYMENT_MODES:
+        raise HTTPException(422, "Refund mode must be Cash, UPI/QR Code, Card, Bank Transfer, Cheque or Online.")
     reason = (body.reason or "").strip()
     if len(reason) < 5:
         raise HTTPException(422, "Enter the reason for the refund (at least 5 characters).")

@@ -2,13 +2,13 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import {
   TrendingUp, TrendingDown, BarChart3, PieChart, Activity, ArrowUpRight, ArrowDownRight,
   Calendar, Filter, RotateCcw, Search, Flame, HandHeart, HandCoins, Gavel, Recycle, UtensilsCrossed,
-  IndianRupee, Users, ChevronDown, Download,
+  IndianRupee, Users, ChevronDown, Download, ShoppingBag,
 } from 'lucide-react'
 import { AnalyticsAPI } from '../../api/client.js'
 import { DateField, Select } from '../../components/common/Field.jsx'
 import { toast } from '../../components/common/Dialog.jsx'
 import FitText from '../../components/common/FitText.jsx'
-import { KpiGrid, PageTitle, fmtDate } from '../../components/admin/ui.jsx'
+import { KpiGrid, PageTitle, fmtDate, inr as inrShared } from '../../components/admin/ui.jsx'
 import { T, tr, teTerm, shortUnit } from '../../i18n/LanguageContext.jsx'
 import { useFilterParams } from '../../hooks/useUrlState.js'
 
@@ -20,9 +20,18 @@ const ymdIST = (d) => d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }
 const daysAgoIST = (days) => ymdIST(new Date(Date.now() - days * 24 * 60 * 60 * 1000))
 const fmtRange = (r) => (r ? (r.start === r.end ? fmtDate(r.start) : `${fmtDate(r.start)} – ${fmtDate(r.end)}`) : '')
 
-const inr = (n) => '₹' + Number(n || 0).toLocaleString('en-IN')
+const inr = inrShared   // the shared rule: paise shown as 2 decimals, Indian grouping (QA 2026-12-13)
 const num = (n) => Number(n || 0).toLocaleString('en-IN')
-const pct = (n) => (n >= 0 ? '+' : '') + n.toFixed(1) + '%'
+// null = nothing to compare with (the previous range had no money) — shown as "—" (QA 2026-12-13, 7-11)
+// Axis / tooltip date: "13 Nov" for a day, "Nov 2026" for a month — not the raw "11-13" (QA 2026-12-13, 7-26)
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const axisDate = (s) => {
+  const m = String(s || '').match(/^(\d{4})-(\d{2})(?:-(\d{2}))?/)
+  if (!m) return s
+  const mon = tr(MONTHS[Number(m[2]) - 1] || m[2])
+  return m[3] ? `${m[3]} ${mon}` : `${mon} ${m[1]}`
+}
+const pct = (n) => (n == null ? '—' : (n >= 0 ? '+' : '') + n.toFixed(1) + '%')
 const shortNum = (n) => {
   if (n >= 10000000) return (n / 10000000).toFixed(1) + shortUnit('Cr')
   if (n >= 100000) return (n / 100000).toFixed(1) + shortUnit('L')
@@ -37,6 +46,7 @@ const COLORS = {
   auction: '#7c3aed',
   annadanam: '#ea580c',
   waste: '#10b981',
+  open_sale: '#be185d',
 }
 const ICONS = {
   pooja: Flame,
@@ -45,19 +55,23 @@ const ICONS = {
   auction: Gavel,
   annadanam: UtensilsCrossed,
   waste: Recycle,
+  open_sale: ShoppingBag,
 }
 const LABELS = {
   pooja: 'Pooja Bookings',
   donation: 'Donations',
-  hundi: 'Hundi',
+  hundi: 'Hundi (cash)',
   auction: 'Auctions',
   annadanam: 'Annadanam',
   waste: 'Other Sales',
+  open_sale: 'Open Sale (Stores)',
 }
+// Every money head, in screen order (Open Sale too — QA 2026-12-13, 7-5)
+const METRIC_KEYS = ['pooja', 'donation', 'hundi', 'auction', 'annadanam', 'waste', 'open_sale']
 
 // ── Summary Card ──
 function SummaryCard({ icon: Icon, label, amount, count, growth, growthLabel, color, onClick, active }) {
-  const isPositive = growth >= 0
+  const isPositive = growth == null || growth >= 0
   return (
     <button
       onClick={onClick}
@@ -73,8 +87,8 @@ function SummaryCard({ icon: Icon, label, amount, count, growth, growthLabel, co
       <FitText className="mt-2 text-lg font-extrabold text-gray-800 tabular-nums leading-tight">{inr(amount)}</FitText>
       <div className="flex items-center justify-between gap-1 mt-3 pt-2 border-t border-gray-100">
         <span className="text-[0.75rem] text-gray-400 truncate">{num(count)} {tr('txns')}</span>
-        <span title={growthLabel} className={`text-[0.75rem] font-semibold flex items-center gap-0.5 shrink-0 ${isPositive ? 'text-emerald-600' : 'text-red-600'}`}>
-          {isPositive ? <ArrowUpRight size={14} /> : <ArrowDownRight size={14} />}
+        <span title={growthLabel} className={`text-[0.75rem] font-semibold flex items-center gap-0.5 shrink-0 ${growth == null ? 'text-gray-400' : isPositive ? 'text-emerald-600' : 'text-red-600'}`}>
+          {growth == null ? null : isPositive ? <ArrowUpRight size={14} /> : <ArrowDownRight size={14} />}
           {pct(growth)}
         </span>
       </div>
@@ -155,14 +169,14 @@ function MultiLineChart({ data, metrics, height = 250 }) {
         {/* Data points */}
         {metrics.map(m => (data[m] || []).map((d, i) => (
           <circle key={`${m}-${i}`} cx={xScale(dateIndex[d.date])} cy={yScale(d.amount)} r={3} fill={COLORS[m]} className="hover:r-5 transition-all">
-            <title>{d.date}: {inr(d.amount)}</title>
+            <title>{axisDate(d.date)}: {inr(d.amount)}</title>
           </circle>
         )))}
 
         {/* X-axis labels */}
         {xLabels.map((label) => (
           <text key={label} x={xScale(dateIndex[label])} y={chartHeight - 10} textAnchor="middle" className="text-[10px] fill-gray-500">
-            {label.slice(5)}
+            {axisDate(label)}
           </text>
         ))}
       </svg>
@@ -384,7 +398,7 @@ function FunnelChart({ funnel, pending }) {
 
 // ── Comparison Card ──
 function ComparisonCard({ label, current, previous, growth, range }) {
-  const isPositive = growth >= 0
+  const isPositive = growth == null || growth >= 0
   return (
     <div className="bg-gray-50 rounded-lg p-4">
       <div className="text-[0.75rem] text-gray-500 mb-2">{tr(label)}</div>
@@ -394,8 +408,8 @@ function ComparisonCard({ label, current, previous, growth, range }) {
           <div className="text-[0.75rem] text-gray-400">{tr(`vs ${inr(previous)} prev`)}</div>
           {range && <div className="text-[0.6875rem] text-gray-400 mt-0.5">{range}</div>}
         </div>
-        <div className={`flex items-center gap-1 px-2 py-1 rounded-full text-[0.8125rem] font-semibold ${isPositive ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}>
-          {isPositive ? <TrendingUp size={14} /> : <TrendingDown size={14} />}
+        <div className={`flex items-center gap-1 px-2 py-1 rounded-full text-[0.8125rem] font-semibold ${growth == null ? 'bg-gray-100 text-gray-500' : isPositive ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}>
+          {growth == null ? null : isPositive ? <TrendingUp size={14} /> : <TrendingDown size={14} />}
           {pct(growth)}
         </div>
       </div>
@@ -478,7 +492,7 @@ export default function Analytics() {
 
   // Prepare chart data
   const metricsToShow = selectedMetric === 'all'
-    ? ['pooja', 'donation', 'hundi', 'auction', 'annadanam', 'waste']
+    ? METRIC_KEYS
     : [selectedMetric]
 
   // Donation breakdown for donut
@@ -489,10 +503,14 @@ export default function Analytics() {
   }))
 
   // Payment mode donut
-  const paymentSegments = paymentModes?.summary ? [
-    { label: 'Cash', value: paymentModes.summary.cash.amount, color: '#059669' },
-    { label: 'Online', value: paymentModes.summary.upi.amount, color: '#3b82f6' },
-  ] : []
+  // Every mode of every head (hundi cash included) — its total is the money total (QA 2026-12-13, 7-13)
+  const MODE_COLORS = { Cash: '#059669', Online: '#3b82f6', Card: '#7c3aed', Cheque: '#d97706', 'Bank Transfer': '#0891b2' }
+  const paymentSegments = (paymentModes?.summary?.modes || []).filter((m) => m.amount > 0)
+    .map((m) => ({ label: tr(m.mode), value: m.amount, color: MODE_COLORS[m.mode] || '#6b7280' }))
+  // The tiles' % compares the selected range with the range of the same length just before it
+  const growthNote = summary?.previous
+    ? tr('Change % compares {current} with {previous}').replace('{current}', fmtRange(summary.range)).replace('{previous}', fmtRange(summary.previous))
+    : ''
 
   return (
     <div className="space-y-6">
@@ -517,17 +535,17 @@ export default function Analytics() {
                 ))}
               </div>
               <div className="flex items-center gap-2">
-                <DateField value={draft.start} onChange={(e) => { const v = e.target.value; setDraft((d) => ({ ...d, start: v, end: d.end && v > d.end ? '' : d.end })) }} className="input !py-1.5 !text-sm w-[8.5rem]" />
+                <DateField value={draft.start} onChange={(e) => { const v = e.target.value; setDraft((d) => ({ ...d, start: v, end: d.end && v > d.end ? '' : d.end })) }} className="input !py-1.5 !text-sm w-[9.5rem]" />
                 <span className="text-gray-400">–</span>
-                <DateField value={draft.end} onChange={(e) => setDraftField('end', e.target.value)} min={draft.start} className="input !py-1.5 !text-sm w-[8.5rem]" />
+                <DateField value={draft.end} onChange={(e) => setDraftField('end', e.target.value)} min={draft.start} className="input !py-1.5 !text-sm w-[9.5rem]" />
               </div>
               <div className="flex flex-wrap items-center gap-2 xl:ml-auto">
-              <Select value={draft.granularity} onChange={(e) => setDraftField('granularity', e.target.value)} className="input !py-1.5 !text-sm w-24">
+              <Select value={draft.granularity} onChange={(e) => setDraftField('granularity', e.target.value)} className="input !py-1.5 !text-sm w-auto min-w-[7.5rem]">
                 <option value="daily">{tr('Daily')}</option>
                 <option value="weekly">{tr('Weekly')}</option>
                 <option value="monthly">{tr('Monthly')}</option>
               </Select>
-              <Select value={draft.comparisonPeriod} onChange={(e) => setDraftField('comparisonPeriod', e.target.value)} className="input !py-1.5 !text-sm w-40">
+              <Select value={draft.comparisonPeriod} onChange={(e) => setDraftField('comparisonPeriod', e.target.value)} className="input !py-1.5 !text-sm w-auto min-w-[11rem]">
                 <option value="day">{tr('vs Yesterday')}</option>
                 <option value="week">{tr(COMPARE_LABEL.week)}</option>
                 <option value="month">{tr(COMPARE_LABEL.month)}</option>
@@ -549,9 +567,8 @@ export default function Analytics() {
       {/* Summary Cards */}
       {summary && (
         <KpiGrid variant="cards" className="">
-          {['pooja', 'donation', 'hundi', 'auction', 'annadanam', 'waste'].map(key => {
+          {METRIC_KEYS.map(key => {
             const m = summary.metrics[key] || {}
-            const comp = comparison?.metrics?.[key] || {}
             return (
               <SummaryCard
                 key={key}
@@ -559,8 +576,8 @@ export default function Analytics() {
                 label={LABELS[key]}
                 amount={m.amount || 0}
                 count={m.count || 0}
-                growth={comp.growth_amount || 0}
-                growthLabel={tr(COMPARE_LABEL[comparisonPeriod] || 'vs Last Month')}
+                growth={m.growth_amount ?? null}
+                growthLabel={growthNote}
                 color={COLORS[key]}
                 onClick={() => setSelectedMetric(selectedMetric === key ? 'all' : key)}
                 active={selectedMetric === key}
@@ -569,6 +586,7 @@ export default function Analytics() {
           })}
         </KpiGrid>
       )}
+      {summary && growthNote && <div className="-mt-3 text-[0.75rem] text-gray-500">{growthNote}</div>}
 
       {/* Total Revenue Card */}
       {summary && (
@@ -578,6 +596,10 @@ export default function Analytics() {
               <div className="text-cream/70 text-sm"><T>Total Revenue</T></div>
               <div className="text-3xl font-extrabold mt-1">{inr(summary.total_revenue)}</div>
               <div className="text-cream/60 text-sm mt-1">{num(summary.total_transactions)} {tr('transactions')} · {tr('Avg')} {inr(summary.avg_transaction)}</div>
+              {/* Gold / silver estimate: not money, never in the total (QA 2026-12-13, 7-1) */}
+              {summary.hundi_valuables?.count > 0 && (
+                <div className="text-cream/60 text-[0.75rem] mt-1">{tr('Hundi valuables (est.)')}: {inr(summary.hundi_valuables.amount)} · <T>not in the total</T></div>
+              )}
             </div>
             <div className="flex flex-wrap gap-4">
               {comparison?.total && (
@@ -601,7 +623,7 @@ export default function Analytics() {
             <Activity size={20} className="text-maroon-600" />
             <T>Revenue Trends</T>
           </h2>
-          <Select value={selectedMetric} onChange={(e) => setSelectedMetric(e.target.value)} className="input !py-1.5 !text-sm w-40">
+          <Select value={selectedMetric} onChange={(e) => setSelectedMetric(e.target.value)} className="input !py-1.5 !text-sm w-auto min-w-[10rem]">
             <option value="all">{tr('All Metrics')}</option>
             {Object.entries(LABELS).map(([k, v]) => <option key={k} value={k}>{tr(v)}</option>)}
           </Select>
@@ -647,15 +669,21 @@ export default function Analytics() {
           </h3>
           {paymentSegments.length > 0 && <DonutChart segments={paymentSegments} label={tr('Revenue')} />}
           {paymentModes?.summary && (
-            <div className="grid grid-cols-2 gap-3 mt-4">
-              <div className="bg-emerald-50 rounded-lg p-3 text-center">
-                <div className="text-[0.75rem] text-emerald-700"><T>Cash</T></div>
-                <div className="font-bold text-emerald-800">{paymentModes.summary.cash.pct}%</div>
+            <div className="mt-4 space-y-1.5">
+              {(paymentModes.summary.modes || []).map((m) => (
+                <div key={m.mode} className="flex items-center gap-2 text-[0.8125rem]">
+                  <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: MODE_COLORS[m.mode] || '#6b7280' }} />
+                  <span className="flex-1 text-gray-700">{tr(m.mode)}</span>
+                  <span className="font-semibold text-gray-800 tabular-nums">{inr(m.amount)}</span>
+                  <span className="w-12 text-right text-gray-500 tabular-nums">{m.pct}%</span>
+                </div>
+              ))}
+              <div className="flex items-center gap-2 text-[0.8125rem] pt-1.5 border-t border-gray-100 font-semibold">
+                <span className="flex-1 text-gray-700"><T>Total</T></span>
+                <span className="text-gray-800 tabular-nums">{inr(paymentModes.summary.total)}</span>
+                <span className="w-12" />
               </div>
-              <div className="bg-blue-50 rounded-lg p-3 text-center">
-                <div className="text-[0.75rem] text-blue-700"><T>Online</T></div>
-                <div className="font-bold text-blue-800">{paymentModes.summary.upi.pct}%</div>
-              </div>
+              <div className="text-[0.6875rem] text-gray-500"><T>All heads, hundi cash included.</T></div>
             </div>
           )}
         </div>
@@ -678,9 +706,12 @@ export default function Analytics() {
         <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-5">
           <h3 className="font-serif text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
             <HandCoins size={18} className="text-amber-600" />
-            <T>Hundi Collection Pipeline</T>
+            <T>Hundi Collection Pipeline (cash)</T>
           </h3>
           {hundiFunnel && <FunnelChart funnel={hundiFunnel.funnel} pending={hundiFunnel.pending} />}
+          {hundiFunnel?.valuables?.count > 0 && (
+            <div className="mt-3 text-[0.75rem] text-gray-500">{tr('Hundi valuables (est.)')}: {inr(hundiFunnel.valuables.amount)} · <T>not in the total</T></div>
+          )}
         </div>
       </div>
 

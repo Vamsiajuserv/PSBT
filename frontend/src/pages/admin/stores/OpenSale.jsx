@@ -81,6 +81,7 @@ export default function OpenSale({ view = 'on' }) {
       fields: [{ k: 'price', label: i.pieces > 1 ? tr('Open Sale price per piece (₹)') : tr('Open Sale price (₹)'), type: 'number', required: true, defaultValue: String(i.open_sale_price) }] })
     if (!res) return
     if (!(Number(res.price) > 0)) { toast(tr('Enter a price above zero.'), 'error'); return }
+    if (!/^\d+(\.\d{1,2})?$/.test(String(res.price).trim())) { toast(tr('A price can have at most 2 digits after the point (paise).'), 'error'); return }   // 4-16
     try { await StoresAPI.openSalePrice(i.id, Number(res.price)); toast(tr('Price changed.')); load() }
     catch (ex) { toast(errText(ex, 'Could not change the price.'), 'error') }
   }
@@ -133,7 +134,7 @@ export default function OpenSale({ view = 'on' }) {
             <Select className="input" value={fOn.location_id} onChange={(e) => setFOn({ ...fOn, location_id: e.target.value })}><option value="">{tr('All')}</option>{locations.map((l) => <option key={l.id} value={l.id}>{tr(l.name)}</option>)}</Select></div>
           <button className="btn-maroon !py-2.5 shrink-0"><Search size={14} />{' '}<T>Apply</T></button>
           <button type="button" onClick={() => applyOn(NO_ON)} className="btn-outline !py-2.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>
-          <span className="ml-auto self-center text-[0.8125rem] text-gray-600">{items.reduce((t, i) => t + (i.pieces || 1), 0)} {tr('pieces')}</span>
+          <span className="ml-auto self-center text-[0.8125rem] text-gray-600 whitespace-nowrap">{items.reduce((t, i) => t + (i.pieces || 1), 0)} {tr('pieces')}</span>
         </form>
         </FilterPanel>
         <div className="overflow-x-auto">

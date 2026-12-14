@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react'
-import { FilterPanel, PageTitle } from '../../components/admin/ui.jsx'
+import { FilterPanel, PageTitle, inr as inrShared } from '../../components/admin/ui.jsx'
 import TabBar from '../../components/common/TabBar.jsx'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import {
@@ -57,14 +57,16 @@ const slotName = (sl) => (isTempleHours(sl) ? tr('All day') : clock12(sl))
 const fmtDay = (d, withYear = true) => (d
   ? stamp(new Date(`${d}T00:00:00`).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', ...(withYear ? { year: 'numeric' } : {}) }))
   : '—')
-const inr = (n) => '₹' + Number(n || 0).toLocaleString('en-IN')
+const inr = inrShared   // the shared rule: paise shown as 2 decimals, Indian grouping (QA 2026-12-13)
 
 /** A multi-day plan's window: "until 11 Dec · 0/1 done", "Life long · 12 done"; null for one day. */
 function validity(b) {
   const allowed = b.performances_allowed, done = b.performances_done || 0
   const longer = b.valid_until && b.valid_until !== b.scheduled_date
   if (!longer && !(allowed > 1) && !(allowed == null && /life/i.test(b.plan_name || ''))) return null
-  const until = b.valid_until ? tr('until {date}').replace('{date}', fmtDay(b.valid_until, false)) : tr('Life long')
+  // The year is shown when it is not this year: "until 27 Dec 2027" (QA 2026-12-13, 2-17)
+  const thisYear = String(b.valid_until || '').slice(0, 4) === todayIST().slice(0, 4)
+  const until = b.valid_until ? tr('until {date}').replace('{date}', fmtDay(b.valid_until, !thisYear)) : tr('Life long')
   return `${until} · ${allowed ? `${done}/${allowed}` : done} ${tr('done')}`
 }
 
@@ -194,6 +196,8 @@ export default function Bookings() {
     try {
       const res = await PoojarisAPI.assignBulk([...selected], Number(bulkPoojari))
       toast(tr('${count} booking(s) assigned to ${name}.').replace('${count}', res.assigned).replace('${name}', res.poojari_name ? personName({ name: res.poojari_name }, lang) : tr('poojari')))
+      // cancelled / completed bookings keep their poojari (QA 2026-12-13, 2-5)
+      if (res.skipped_closed) toast(tr('{n} cancelled or completed booking(s) left unchanged.').replace('{n}', res.skipped_closed), 'error')
       stopAssign()
       loadList()
     } catch (ex) {
@@ -267,7 +271,7 @@ export default function Bookings() {
     <>
       {!oneDay && <div className="text-gray-700 whitespace-nowrap">{fmtDay(b.scheduled_date)}</div>}
       <div className={oneDay ? 'font-semibold text-maroon-700' : 'text-[0.75rem] text-gray-600'}>{b.time_slot ? slotName(b.time_slot) : '—'}</div>
-      {b.batch_slot && <div className="text-[0.6875rem] text-gray-500">{tr('Pooja slot')}: {halfLabel(b.batch_slot)}</div>}
+      {b.batch_slot && <div className="text-[0.6875rem] text-gray-500">{tr('Pooja slot')}: <span className="whitespace-nowrap">{halfLabel(b.batch_slot)}</span></div>}
     </>)
   const amountCell = (b) => (
     <>
@@ -277,13 +281,15 @@ export default function Bookings() {
         : <div className="text-[0.6875rem] font-semibold text-red-700">{tr(b.payment_status === 'Failed' ? 'Payment failed' : 'Not paid')}</div>}
     </>)
   const statusBadge = (b) => <span className={`inline-flex px-2.5 py-0.5 rounded-full border text-[0.6875rem] font-semibold whitespace-nowrap ${statusChip(b.status)}`}>{tr(b.status)}</span>
-  const rowHasAction = (b) => canReschedule(b) || (isAdmin && b.status !== 'Cancelled')
+  // A Completed booking cannot be cancelled (the server refuses it) — no Cancel button (QA 2026-12-13, 2-13)
+  const canCancel = (b) => isAdmin && !['Cancelled', 'Completed'].includes(b.status)
+  const rowHasAction = (b) => canReschedule(b) || canCancel(b)
   const actions = (b) => (
     <div className="flex flex-wrap items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
       {canReschedule(b) && (
         <button type="button" onClick={() => reschedule(b)} className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-gray-200 text-[0.75rem] font-semibold text-blue-700 hover:bg-blue-50 hover:border-blue-300 whitespace-nowrap">
           <CalendarClock size={14} />{tr('Reschedule')}</button>)}
-      {isAdmin && b.status !== 'Cancelled' && (
+      {canCancel(b) && (
         <button type="button" onClick={() => cancel(b)} className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-gray-200 text-[0.75rem] font-semibold text-red-700 hover:bg-red-50 hover:border-red-300 whitespace-nowrap">
           <Ban size={14} />{tr('Cancel')}</button>)}
     </div>)

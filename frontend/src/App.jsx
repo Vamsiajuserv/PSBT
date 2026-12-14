@@ -8,7 +8,7 @@ import { canAccessKey } from './auth/access.js'
 import { LanguageProvider, tr } from './i18n/LanguageContext.jsx'
 import { SiteProvider } from './lib/SiteContext.jsx'
 import { scrollPageTop } from './lib/scrollTop.js'
-import { DialogHost } from './components/common/Dialog.jsx'
+import { DialogHost, toast } from './components/common/Dialog.jsx'
 
 // Loading spinner for lazy-loaded pages
 function PageLoader() {
@@ -88,9 +88,21 @@ const MissingItems = lazy(() => import('./pages/admin/stores/MissingItems.jsx'))
 // Per-route module guard. RequireAuth (on the parent) has already ensured a user
 // exists; this sends a signed-in staff member who lacks the screen's module back
 // to their landing screen instead of rendering a page whose every API call would 403.
+// The redirect says why (QA 2026-12-13, 1-16): a short toast, shown once even if React renders twice.
+let lastNotice = { msg: '', at: 0 }
+function RedirectWithNotice({ to, message }) {
+  useEffect(() => {
+    const now = Date.now()
+    if (lastNotice.msg === message && now - lastNotice.at < 1500) return
+    lastNotice = { msg: message, at: now }
+    toast(message, 'info')
+  }, [message])
+  return <Navigate to={to} replace />
+}
+
 function Guard({ k, children }) {
   const { user } = useAuth()
-  if (!canAccessKey(user, k)) return <Navigate to="/admin" replace />
+  if (!canAccessKey(user, k)) return <RedirectWithNotice to="/admin" message="You don't have access to that screen." />
   return children
 }
 
@@ -214,6 +226,8 @@ export default function App() {
         <Route path="stores/item/:tag" element={<Guard k="stores/item"><ItemHistory /></Guard>} />
         <Route path="stores/item/:tag/*" element={<Guard k="stores/item"><ItemHistory /></Guard>} />
         <Route path="stores/locations" element={<Guard k="stores/locations"><StoreLocations /></Guard>} />
+        {/* an unknown staff screen goes to the user's own landing screen, not the public site (QA 2026-12-13, 1-16) */}
+        <Route path="*" element={<RedirectWithNotice to="/admin" message="Page not found — showing your home screen." />} />
       </Route>
 
       <Route path="*" element={<Navigate to="/" replace />} />

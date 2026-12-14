@@ -51,11 +51,13 @@ COLUMN_MIGRATIONS = {
                       ("committee_member_id", "INTEGER REFERENCES committee_members(id)")],
     # Festival Kits: an issue slip made from a kit
     "issue_slips": [("kit_id", "INTEGER REFERENCES festival_kits(id)"), ("kit_name", "VARCHAR(120)")],
+    "issue_lines": [("kept", "INTEGER")],    # pieces of a bundle line kept by the poojari (QA 2026-12-13, 5-12)
     "auction_pieces": [("pieces", "INTEGER DEFAULT 1 NOT NULL")],   # bundles: pieces of one lot line (2026-11-27)
     # Auction / Open Sale buyer who is a devotee (2026-11-27)
     "auction_sales": [("devotee_id", "INTEGER REFERENCES devotees(id)")],
     "open_sales": [("devotee_id", "INTEGER REFERENCES devotees(id)")],
-    "stock_items": [("last_auction_code", "VARCHAR(30)"), ("unsold_count", "INTEGER DEFAULT 0 NOT NULL"),
+    "stock_items": [("tagged_weight_g", "NUMERIC(12,3)"),     # weight at tagging (QA 2026-12-13, 5-2)
+                    ("last_auction_code", "VARCHAR(30)"), ("unsold_count", "INTEGER DEFAULT 0 NOT NULL"),
                     ("open_sale_price", "NUMERIC(12,2)"), ("open_sale_by", "VARCHAR(120)"), ("open_sale_at", "TIMESTAMP"),
                     # Deity-Used Items: offered first at auction
                     ("deity_used", "BOOLEAN DEFAULT FALSE NOT NULL"), ("deity_used_note", "VARCHAR(200)"),
@@ -402,7 +404,10 @@ def run_migrations(engine) -> None:
         conn.execute(text(
             "UPDATE bookings SET performances_allowed = 1 "
             "WHERE performances_allowed IS NULL "
-            "AND (plan_name IS NULL OR plan_name NOT ILIKE '%life%')"
+            "AND (plan_name IS NULL OR plan_name NOT ILIKE '%life%') "
+            # a plan whose Validity Type is Life Long is unlimited whatever its name (QA 2026-12-13, 2-6)
+            "AND NOT EXISTS (SELECT 1 FROM pooja_plans p WHERE p.id = bookings.plan_id "
+            "AND (p.validity_type ILIKE '%life%' OR p.plan_name ILIKE '%life%'))"
         ))
         conn.execute(text(
             "UPDATE bookings SET valid_until = scheduled_date "
@@ -689,3 +694,133 @@ def sync_role_access(engine) -> None:
                 continue
             if (mods or "") != want:
                 conn.execute(text("UPDATE users SET modules = :m WHERE id = :i"), {"m": want, "i": uid})
+
+
+# ── Pournami plans: one pooja, not 30 (QA 2026-12-13, 2-3) ───────────────────
+_TITHI_QUOTA_MARK = "tithi_quota_fix_2026_12_13"
+
+
+def fix_tithi_quotas(engine) -> int:
+    """Once: bookings of a plan tied to a tithi (Sai Vratam → Pournami) were given the Monthly quota of
+    30 poojas, valid 30 days — so the next Pournami fell inside the old ticket (auto-perform recorded it
+    as a free second pooja, and booking that Pournami was refused as a duplicate).
+
+    The rule (helpers.plan_terms): such a booking is ONE pooja, valid 29 days. Only rows that are provably
+    wrong by it change — a not-cancelled booking of a tithi plan holding a quota above 1:
+      * performances_allowed → 1, or the poojas already recorded when more were (old rows performed by
+        hand before the Pournami rule) — performances_done is never changed, and no money is touched;
+      * valid_until → booked day + 28, only where it is exactly the old booked day + 29;
+      * a Confirmed booking whose quota is now used up → Completed, as recording its pooja would have done.
+    Returns how many bookings were changed."""
+    from datetime import date, timedelta
+
+    def _day(v):
+        return date.fromisoformat(str(v)[:10]) if v is not None else None
+
+    with engine.begin() as conn:
+        if conn.execute(text("SELECT 1 FROM settings WHERE skey = :k"), {"k": _TITHI_QUOTA_MARK}).first():
+            return 0
+        rows = conn.execute(text(
+            "SELECT b.id, b.performances_allowed, b.performances_done, b.status, b.scheduled_date, b.valid_until "
+            "FROM bookings b JOIN pooja_plans p ON p.id = b.plan_id "
+            "WHERE TRIM(COALESCE(p.tithi_type, '')) <> '' AND b.status <> 'Cancelled' "
+            "AND b.performances_allowed > 1")).all()
+        for bid, allowed, done, status, start, until in rows:
+            done = done or 0
+            new_allowed = max(1, done)
+            start, until = _day(start), _day(until)
+            new_until = until
+            if start is not None and until is not None and until == start + timedelta(days=29):
+                new_until = start + timedelta(days=28)
+            new_status = "Completed" if status == "Confirmed" and done >= new_allowed else status
+            conn.execute(text("UPDATE bookings SET performances_allowed = :a, valid_until = :u, status = :s "
+                              "WHERE id = :i"), {"a": new_allowed, "u": new_until, "s": new_status, "i": bid})
+            logger.info("[migrate] booking %s: Pournami quota %s → %s, valid until %s → %s, %s → %s",
+                        bid, allowed, new_allowed, until, new_until, status, new_status)
+        conn.execute(text("INSERT INTO settings (skey, svalue, updated_by) VALUES (:k, :v, 'system')"),
+                     {"k": _TITHI_QUOTA_MARK, "v": f"{len(rows)} booking(s)"})
+        return len(rows)
+
+
+# ── One committee-member row per Committee login (QA 2026-12-13, 3-7 / 6-5) ─
+_COMMITTEE_UNSHARE_MARK = "committee_members_unshared_2026_12_13"
+USERS_MEMBER_INDEX = "uq_users_committee_member"
+
+
+def _has_index(conn, name: str) -> bool:
+    if conn.dialect.name == "postgresql":
+        return _index_exists(conn, name)
+    return conn.execute(text("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = :n"), {"n": name}).first() is not None
+
+
+def unshare_committee_members(engine) -> int:
+    """1. Once (marker in settings): two Committee logins pointing at one committee_members row (seen on a
+    copy of the live data: ch.srinivas and qa_committee → member 5) let either approve the other's requests
+    and renamed the row after whichever login synced last. The older login keeps the existing row (and the
+    requests addressed to it); every newer one gets a row of its own (committee.unshare_members). Logged.
+    2. Every startup, while it is missing: a unique index on users.committee_member_id (non-null rows) so it
+    can never happen again — created only when no duplicate is left; otherwise skipped and logged, never
+    failing the startup. Returns how many logins were given their own row."""
+    from sqlalchemy import func
+    from sqlalchemy.orm import Session
+    from .committee import unshare_members
+    from .models import Setting, User
+    moved = []
+    with Session(bind=engine) as db:
+        if not db.query(Setting.id).filter(Setting.skey == _COMMITTEE_UNSHARE_MARK).first():
+            moved = unshare_members(db)
+            for username, old, new in moved:
+                logger.warning("[migrate] login %s shared committee member %s with an older login — now member %s",
+                               username, old, new)
+            db.add(Setting(skey=_COMMITTEE_UNSHARE_MARK, svalue=f"{len(moved)} login(s)", updated_by="system"))
+            db.commit()
+        dup = (db.query(User.committee_member_id).filter(User.committee_member_id.isnot(None))
+               .group_by(User.committee_member_id).having(func.count(User.id) > 1).first())
+    with engine.begin() as conn:
+        if conn.dialect.name == "postgresql":     # the database is shared: never queue behind a long transaction
+            conn.execute(text(f"SET LOCAL lock_timeout = '{MIGRATION_LOCK_TIMEOUT}'"))
+        if _has_index(conn, USERS_MEMBER_INDEX):
+            return len(moved)
+        if dup:
+            logger.warning("[migrate] skipping %s — logins still share committee member %s", USERS_MEMBER_INDEX, dup[0])
+            return len(moved)
+        conn.execute(text(f"CREATE UNIQUE INDEX IF NOT EXISTS {USERS_MEMBER_INDEX} ON users (committee_member_id) "
+                          "WHERE committee_member_id IS NOT NULL"))
+    return len(moved)
+
+
+# ── Gold / silver: the weight a piece was tagged with (QA 2026-12-13, 5-2) ───
+_TAGGED_WEIGHT_MARK = "tagged_weight_backfill_2026_12_13"
+
+
+def backfill_tagged_weight(engine) -> int:
+    """Once (marker in settings): a gold / silver piece whose weight was lowered after tagging (a correction
+    the Committee approved, or weighed lighter on return) used to send its receipt back to "To tag" with the
+    lost grams. New pieces keep their tagging weight in stock_items.tagged_weight_g; for older ones it is
+    rebuilt from their history — the highest of the current weight and every "Weight A g → B g" correction's
+    A. Pieces never corrected keep NULL (= their weight). Returns how many pieces were filled in."""
+    import re
+    from decimal import Decimal, InvalidOperation
+    pat = re.compile(r"Weight ([0-9][0-9,]*(?:\.[0-9]+)?) g →")
+    with engine.begin() as conn:
+        if conn.execute(text("SELECT 1 FROM settings WHERE skey = :k"), {"k": _TAGGED_WEIGHT_MARK}).first():
+            return 0
+        rows = conn.execute(text(
+            "SELECT i.id, i.weight_g, m.detail FROM stock_items i JOIN stock_movements m ON m.item_id = i.id "
+            "WHERE i.weight_g IS NOT NULL AND i.tagged_weight_g IS NULL AND m.action = 'Corrected' "
+            "AND m.detail LIKE '%Weight %'")).all()
+        best: dict[int, Decimal] = {}
+        for iid, w, detail in rows:
+            top = best.get(iid, Decimal(str(w)))
+            for old in pat.findall(detail or ""):
+                try:
+                    top = max(top, Decimal(old.replace(",", "")))
+                except InvalidOperation:
+                    continue
+            best[iid] = top
+        for iid, top in best.items():
+            conn.execute(text("UPDATE stock_items SET tagged_weight_g = :t WHERE id = :i"), {"t": str(top), "i": iid})
+            logger.info("[migrate] stock item %s: tagged weight %s g", iid, top)
+        conn.execute(text("INSERT INTO settings (skey, svalue, updated_by) VALUES (:k, :v, 'system')"),
+                     {"k": _TAGGED_WEIGHT_MARK, "v": f"{len(best)} piece(s)"})
+        return len(best)

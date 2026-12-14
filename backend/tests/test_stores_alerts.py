@@ -129,7 +129,8 @@ class StoresAlerts(unittest.TestCase):
         a = self.alerts("c2")
         self.assertEqual(len(a), 1)
         self.assertEqual((a[0]["params"]["stage"], a[0]["params"]["code"], a[0]["params"]["qty"], a[0]["link"]),
-                         ("count", out["code"], "2", f"/admin/stores/missing?focus={out['code']}"))   # approved with the rest (2026-12-07)
+                         # approved with the rest (2026-12-07); `item` lets an already-decided one open the item (QA 2026-12-13, 7-24)
+                         ("count", out["code"], "2", f"/admin/stores/missing?focus={out['code']}&item=2"))
         self.assertEqual(self.alerts("c1"), [])
         c.approve_shortage(out["id"], self.req, self.db, self.u["c2"])
         self.assertEqual((self.unread("c2"), self.unread("admin")), ([], []))

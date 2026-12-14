@@ -433,7 +433,8 @@ export default function AdminLayout() {
               <button onClick={() => setLang('te')} title="తెలుగు" aria-label={tr("Switch to Telugu")} aria-pressed={lang === 'te'} className={`px-2 py-1 font-telugu outline-none transition-none ${lang === 'te' ? 'bg-[#D4AF37] text-[#4A0515]' : 'text-[#FFF1C7] hover:bg-white/10 active:bg-[#D4AF37] active:text-[#4A0515]'}`}>తెలుగు</button>
             </div>
             {/* Staff alerts — every role; live over SSE */}
-            <AlertBell showSettingsLink={canAccessKey(user, 'notifications')} />
+            {/* until the first-login password change is done the server refuses everything else (QA 2026-12-13, 1-2) */}
+            {!user?.must_change_password && <AlertBell showSettingsLink={canAccessKey(user, 'notifications')} />}
             <div className="hidden sm:block"><FontSizeToggle /></div>
             <div className="flex items-center gap-2 pl-2 lg:pl-3 border-l border-[#D4AF37]/30">
               <div className="w-9 h-9 rounded-full bg-[#D4AF37] text-[#4A0515] grid place-items-center text-xs font-bold shadow-sm" title={`${name} · ${t(roleLabel)}`}>{initials}</div>
@@ -447,7 +448,7 @@ export default function AdminLayout() {
         </header>
 
         <main className="flex-1 px-4 lg:px-6 pt-2 lg:pt-3 pb-[max(2.5rem,env(safe-area-inset-bottom))] max-w-[100rem] w-full mx-auto">
-          <Outlet context={{ role }} />
+          {!user?.must_change_password && <Outlet context={{ role }} />}
         </main>
       </div>
 

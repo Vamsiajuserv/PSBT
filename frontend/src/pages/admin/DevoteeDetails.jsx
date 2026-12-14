@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { inr as inrShared } from '../../components/admin/ui.jsx'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import {
   ArrowLeft, Pencil, Plus, Phone, Mail, MapPin, Calendar, RotateCw, Layers, Languages,
@@ -17,7 +18,7 @@ import { todayIST } from '../../lib/slots.js'
 import { useAuth } from '../../auth/AuthContext.jsx'
 import { canAccessKey, isAdminRole } from '../../auth/access.js'
 
-const inr = (n) => '₹ ' + Number(n || 0).toLocaleString('en-IN')
+const inr = (n) => '₹ ' + inrShared(n).slice(1)   // the shared rule: paise shown as 2 decimals, Indian grouping (QA 2026-12-13)
 const num = (n) => Number(n || 0).toLocaleString('en-IN')
 const fmtDate = (s) => (s ? stamp(new Date(s).toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' })) : '—')
 // Parse datetime as UTC (server returns naive ISO without 'Z')

@@ -63,6 +63,7 @@ export default function UnsoldItems() {
     if (!res) return
     // checked here first (form rules, 2026-12-09): a price above zero, whole pieces
     if (!(Number(res.price) > 0)) { toast(tr('Enter a price above zero.'), 'error'); return }
+    if (!/^\d+(\.\d{1,2})?$/.test(String(res.price).trim())) { toast(tr('A price can have at most 2 digits after the point (paise).'), 'error'); return }   // 4-16
     const pieces = Object.fromEntries(bundles.map((r) => [r.id, Number(res[`n${r.id}`])]))
     const bad = bundles.find((r) => !(Number.isInteger(pieces[r.id]) && pieces[r.id] >= 1 && pieces[r.id] <= r.pieces))
     if (bad) { toast(`${bad.tag_id}: ${tr('enter how many pieces — 1 to')} ${bad.pieces}.`, 'error'); return }
@@ -92,7 +93,7 @@ export default function UnsoldItems() {
           <div className="flex-1 min-w-[12rem] max-w-md"><label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Search ID, item or donor</T></label>
             <div className="relative"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
               <input className="input !pl-9" value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr('PAN-00012, silk, AUC-…')} /></div></div>
-          <div className="text-[0.8125rem] text-gray-600">{/* pieces over pieces — a bundle row counts all its pieces (2026-12-07) */}{view.length !== rows.length ? `${view.reduce((n, r) => n + (r.pieces || 1), 0)} / ` : ''}{rows.reduce((n, r) => n + (r.pieces || 1), 0)} {tr('unsold pieces in store')}</div>
+          <div className="text-[0.8125rem] text-gray-600">{/* pieces over pieces — a bundle row counts all its pieces (2026-12-07) */}{view.length !== rows.length ? `${view.reduce((n, r) => n + (r.pieces || 1), 0)} / ` : ''}{rows.reduce((n, r) => n + (r.pieces || 1), 0)} {tr(rows.reduce((n, r) => n + (r.pieces || 1), 0) === 1 ? 'unsold piece in store' : 'unsold pieces in store')}</div>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">

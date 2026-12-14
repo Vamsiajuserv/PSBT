@@ -10,7 +10,7 @@ import {
 import { toast, promptDialog } from '../../../components/common/Dialog.jsx'
 import { isAdminRole } from '../../../auth/access.js'
 import { useFilterableSortableTable, SortFilterPanel, SortableFilterableTh, filtersToParam } from '../../../components/common/SortableTable.jsx'
-import { StatTile, KpiGrid, Pill, Pager, inr, num, fmtDate, FilterPanel } from '../../../components/admin/ui.jsx'
+import { StatTile, KpiGrid, Pill, Pager, inr, num, fmtDate, FilterPanel, VoidedChips } from '../../../components/admin/ui.jsx'
 import { Receipt, amountInWords } from '../../../components/common/Receipt.jsx'
 import { AnnadanamAPI, DevoteesAPI, SettingsAPI, FestivalsAPI, getErrorMessage } from '../../../api/client.js'
 import { useAuth } from '../../../auth/AuthContext.jsx'
@@ -96,8 +96,8 @@ export function printAnnadanamReceipt(doc, temple, showMobile = false) {
       <div class="header">
         <img src="/images/temple-logo.png" alt="${escapeHtml(brand.title)}" style="width: 70px; height: 70px; border-radius: 50%; margin-bottom: 10px; object-fit: cover;" onerror="this.style.display='none'" />
         <div class="temple-name">${escapeHtml(brand.title)}</div>
-        <div class="temple-place" style="font-size: 13px; color: #555; margin-bottom: 5px;">${escapeHtml(brand.place)}</div>
-        <div class="address">${escapeHtml(address)}</div>
+        ${address ? `<div class="address">${escapeHtml(address)}</div>`
+          : `<div class="temple-place" style="font-size: 13px; color: #555; margin-bottom: 5px;">${escapeHtml(brand.place)}</div>`}
         <div class="address">☎ ${escapeHtml(temple?.phone || '+91 040 2335 3589')}</div>
       </div>
       <div class="title-box">${te ? L('Annadanam Receipt') : 'ANNADANAM RECEIPT'}</div>
@@ -156,13 +156,14 @@ export function AnnadanamReceiptModal({ doc, onClose }) {
       <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-xl shadow-xl w-full max-w-lg my-auto max-h-[90vh] overflow-y-auto">
         <div className="p-4">
           <Receipt title={tr("Annadanam Receipt")} titleTe="అన్నదానం రసీదు" no={doc.code} subNo={fmtDate(doc.paid_at || doc.created_at)} subNoLabel="Date" amount={doc.amount}
+            showTerms={false}
             rows={[
               { en: 'Devotee', value: doc.donor, valueTe: personName({ name: doc.donor }, 'te') },
               ...(showMobile && doc.mobile ? [{ en: 'Mobile', value: doc.mobile }] : []),
               { en: 'No. of Persons', value: doc.plates },
               { en: 'Rate', value: `₹${num(doc.rate || RATE)} / ${tr('person')}` },
               { en: 'Payment Mode', value: modeLabel(doc.mode) },
-              ...(doc.txn_ref ? [{ en: 'Transaction', value: doc.txn_ref, valueTe: doc.txn_ref }] : []),
+              ...(doc.txn_ref ? [{ en: doc.mode === 'Cheque' ? 'Cheque No.' : 'Transaction', value: doc.txn_ref, valueTe: doc.txn_ref }] : []),
             ]}
             footerNote={toWords(doc.amount)} />
         </div>
@@ -222,9 +223,12 @@ export function AnnadanamForm({ onSaved }) {
   async function save(e) {
     e.preventDefault()
     if (saving || !m.devotee) return
+    // The form has noValidate (QA 2026-12-13, 3-23): every required field is checked here, in the app's words
+    if (m.mode === 'UPI/QR Code' && !(m.txn_ref || '').trim()) { setSaveErr(tr('UTR / Transaction ID is required for online payments.')); return }
     if (m.mode === 'UPI/QR Code' && !/^[A-Za-z0-9]{6,40}$/.test((m.txn_ref || '').trim())) {
       setSaveErr(tr('The UTR must be 6–40 letters and digits.')); return
     }
+    if (isAdmin && backdays > 0 && !m.paid_at) { setSaveErr(tr('Please enter the payment date and time.')); return }
     // Paid is a past event; the annadanam is held on or after the day it is paid (2026-12-10)
     const paidDay = isAdmin && m.paid_at ? String(m.paid_at).slice(0, 10) : todayIST()
     if (isAdmin && m.paid_at && paidDay > todayIST()) { setSaveErr(tr('The date cannot be in the future.')); return }
@@ -251,7 +255,7 @@ export function AnnadanamForm({ onSaved }) {
   }
 
   return (
-    <form onSubmit={save} className="flex-1 flex flex-col">
+    <form onSubmit={save} noValidate className="flex-1 flex flex-col">
       <div className="px-6 py-5 space-y-6 flex-1">
         {/* 1. Devotee Details */}
         <div>
@@ -294,8 +298,8 @@ export function AnnadanamForm({ onSaved }) {
               <label className="label"><T>Number of Persons *</T></label>
               <div className="flex items-center border border-gray-200 rounded-lg overflow-hidden w-full">
                 <button type="button" onClick={() => setM({ persons: Math.max(1, m.persons - 1) })} className="w-10 h-11 grid place-items-center text-gray-500 hover:bg-gray-50 border-r border-gray-200"><Minus size={16} /></button>
-                <input type="number" min="1" value={m.persons} onChange={(e) => setM({ persons: Math.max(1, Number(e.target.value) || 1) })} className="no-spin flex-1 w-full text-center font-semibold text-gray-800 outline-none h-11" />
-                <button type="button" onClick={() => setM({ persons: m.persons + 1 })} className="w-10 h-11 grid place-items-center text-gray-500 hover:bg-gray-50 border-l border-gray-200"><Plus size={16} /></button>
+                <input type="number" min="1" max="10000" value={m.persons} onChange={(e) => setM({ persons: Math.min(10000, Math.max(1, Math.floor(Number(e.target.value)) || 1)) })} className="no-spin flex-1 w-full text-center font-semibold text-gray-800 outline-none h-11" />
+                <button type="button" onClick={() => setM({ persons: Math.min(10000, m.persons + 1) })} className="w-10 h-11 grid place-items-center text-gray-500 hover:bg-gray-50 border-l border-gray-200"><Plus size={16} /></button>
               </div>
             </div>
             <div>
@@ -308,7 +312,7 @@ export function AnnadanamForm({ onSaved }) {
             <label className="label"><T>Occasion *</T></label>
             <Combobox
               value={m.occasion}
-              onChange={(e) => setM({ occasion: e.target.value, occasionChoice: e.target.value })}
+              onChange={(e) => setM({ occasion: e.target.value.slice(0, 120), occasionChoice: e.target.value.slice(0, 120) })}
               options={[...OCCASIONS, ...festivals.map((f) => f.name)]}
               placeholder={tr("Select or type occasion")}
               className="input"
@@ -402,7 +406,8 @@ export function AnnadanamRegister() {
   const {
     q, setQ, mode, setMode, start, setStart, end, setEnd, page, setPage, setFilters, applied: A, appliedKey, apply,
   } = useFilterParams({
-    q: '', mode: '', start: monthStartISO(), end: periodToday(), page: 1,   // opens on this month (2026-11-26)
+    // status: '' valid receipts · 'voided' · 'all' — applies at once (QA 2026-12-13, 3-17)
+    q: '', mode: '', status: '', start: monthStartISO(), end: periodToday(), page: 1,   // opens on this month (2026-11-26)
   }, { blankable: ['start', 'end'], draft: ['q', 'mode', 'start', 'end'] })
   // The fields are a draft until Apply; the list and Download use only the APPLIED filters (A) (2026-12-10)
 
@@ -410,11 +415,11 @@ export function AnnadanamRegister() {
   const sortColumns = [
     { key: 'code', label: 'Receipt No.', type: 'text' },
     { key: 'paid_at', label: 'Date & Time', type: 'date' },
-    { key: 'donor', label: 'Devotee Name', type: 'text' },
-    { key: 'mobile', label: 'Mobile Number', type: 'text' },
-    { key: 'plates', label: 'No. of Persons', type: 'num' },
-    { key: 'amount', label: 'Donation Amount (₹)', type: 'money' },
-    { key: 'mode', label: 'Payment Mode', type: 'text', filterable: true, filterOptions: ['Cash', { value: 'UPI/QR Code', label: 'Online' }] },
+    // the mobile sits under the devotee's name, so the table fits its card at 1366 (QA 2026-12-13, 3-25)
+    { key: 'donor', label: 'Devotee', type: 'text' },
+    { key: 'plates', label: 'Persons', type: 'num' },
+    { key: 'amount', label: 'Amount (₹)', type: 'money' },
+    { key: 'mode', label: 'Payment Mode', type: 'text', filterable: true, filterOptions: ['Cash', { value: 'UPI/QR Code', label: 'Online' }, 'Card', 'Cheque', 'Bank Transfer'] },
   ]
   const {
     filteredSortedRows,
@@ -443,7 +448,7 @@ export function AnnadanamRegister() {
   // Fetch all data for export when the filters are applied (Apply / Clear / a link) or a column filter changes
   useEffect(() => {
     if (A.start || A.end) {
-      AnnadanamAPI.list({ q: A.q, mode: A.mode, start: A.start, end: A.end, page: 1, size: 10000, col_filters: filtersToParam(filters) })
+      AnnadanamAPI.list({ q: A.q, mode: A.mode, status: A.status, start: A.start, end: A.end, page: 1, size: 10000, col_filters: filtersToParam(filters) })
         .then((d) => {
           const items = d.items || []
           items.sort((a, b) => (a.paid_at || a.created_at || '').localeCompare(b.paid_at || b.created_at || ''))
@@ -475,7 +480,7 @@ export function AnnadanamRegister() {
     setLoading(true); setLoadErr('')
     try {
       const [d, s] = await Promise.all([
-        AnnadanamAPI.list({ q: A.q, mode: A.mode, start: A.start, end: A.end, page, size: SIZE, sort_by: sorts[0]?.key || 'paid_at', sort_dir: sorts[0]?.direction || 'desc', col_filters: filtersToParam(filters) }),
+        AnnadanamAPI.list({ q: A.q, mode: A.mode, status: A.status, start: A.start, end: A.end, page, size: SIZE, sort_by: sorts[0]?.key || 'paid_at', sort_dir: sorts[0]?.direction || 'desc', col_filters: filtersToParam(filters) }),
         AnnadanamAPI.stats().catch(() => null),
       ])
       setRows(d.items); setTotal(d.total); if (s) setStats(s)
@@ -485,20 +490,22 @@ export function AnnadanamRegister() {
     } finally {
       setLoading(false)
     }
-  }, [A.q, A.mode, A.start, A.end, page, sorts, filters])
+  }, [A.q, A.mode, A.status, A.start, A.end, page, sorts, filters])
   // Load on initial mount, page changes, applied filters (Apply / Clear / a link), or reload trigger
   useEffect(() => { load() }, [page, appliedKey, reloadTrigger, listTrigger]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const ALL_EXPORT_COLS = [{ key: 'code', label: tr('Receipt') }, { key: 'donor', label: tr('Donor') }, { key: 'plates', label: tr('Persons') },
     { key: 'amount', label: tr('Amount (₹)'), type: 'money' }, { key: 'mode', label: tr('Mode') },
     { key: 'scheduled_on', label: tr('Scheduled On') }, { key: 'occasion', label: tr('Occasion') }]
-  // Hide money columns for non-finance roles
-  const EXPORT_COLS = canSeeAmounts ? ALL_EXPORT_COLS : ALL_EXPORT_COLS.filter(c => c.type !== 'money')
+  // Hide money columns for non-finance roles; a Status column when voided receipts are listed (QA 3-17)
+  const EXPORT_COLS = [...(canSeeAmounts ? ALL_EXPORT_COLS : ALL_EXPORT_COLS.filter(c => c.type !== 'money')),
+    ...(A.status ? [{ key: 'statusx', label: tr('Status') }] : [])]
   // Use allFilteredData when date filter applied (ALL records), otherwise use current page
   const dataForExport = (A.start || A.end) ? allFilteredData : displayRows
-  const labelled = dataForExport.map(r => ({ ...r, mode: r.mode === 'UPI/QR Code' ? 'Online' : r.mode }))
+  const labelled = dataForExport.map(r => ({ ...r, mode: r.mode === 'UPI/QR Code' ? 'Online' : r.mode,
+    statusx: r.voided ? `Voided${r.void_reason ? ` — ${r.void_reason}` : ''}` : '' }))
   const exportRows = canSeeAmounts ? labelled : labelled.map(r => ({ ...r, amount: null }))
-  const exportTotal = canSeeAmounts ? { code: 'Total', amount: dataForExport.reduce((s, r) => s + Number(r.amount || 0), 0) } : null
+  const exportTotal = canSeeAmounts ? { code: 'Total', amount: dataForExport.reduce((s, r) => s + (r.voided ? 0 : Number(r.amount || 0)), 0) } : null
   return (
     <>
       {user?.role !== 'Counter Staff' && (
@@ -514,9 +521,9 @@ export function AnnadanamRegister() {
         <FilterPanel>
         <div className="px-5 py-5 flex flex-wrap items-end gap-3">
           <div className="flex-1 min-w-[10rem]">
-            <label className="block text-[0.75rem] text-gray-500 mb-1.5 truncate"><T>Search by Devotee Name / Mobile / Receipt No.</T></label>
+            <label className="block text-[0.75rem] text-gray-500 mb-1.5 truncate"><T>Search</T></label>
             <div className="relative"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("Search here…")} className="input !pl-9" /></div>
+              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("Name, mobile…")} title={tr("Name, mobile or receipt")} className="input !pl-9" /></div>
           </div>
           <div className="w-[8.75rem]">
             <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>From</T></label>
@@ -528,17 +535,18 @@ export function AnnadanamRegister() {
           </div>
           <div className="w-[8rem]">
             <label className="block text-[0.75rem] text-gray-500 mb-1.5 truncate"><T>Payment Mode</T></label>
-            <Select value={mode} onChange={(e) => setMode(e.target.value)} className="input"><option value="">{tr("All")}</option><option value="Cash">{tr("Cash")}</option><option value="UPI/QR Code">{tr("Online")}</option></Select>
+            <Select value={mode} onChange={(e) => setMode(e.target.value)} className="input"><option value="">{tr("All")}</option><option value="Cash">{tr("Cash")}</option><option value="UPI/QR Code">{tr("Online")}</option><option value="Card">{tr("Card")}</option><option value="Cheque">{tr("Cheque")}</option><option value="Bank Transfer">{tr("Bank Transfer")}</option></Select>
           </div>
           {/* Apply + Clear kept together on one line (2026-12-11) */}
           <div className="flex items-center gap-2 shrink-0">
             <button onClick={() => apply({ page: 1 })} className="btn-maroon !py-2.5 !px-3.5 shrink-0"><Search size={14} />{' '}<T>Apply</T></button>
-            <button onClick={() => setFilters({ q: '', mode: '', start: '', end: '', page: 1 })} className="btn-outline !py-2.5 !px-3.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>
+            <button onClick={() => setFilters({ q: '', mode: '', status: '', start: '', end: '', page: 1 })} className="btn-outline !py-2.5 !px-3.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>
           </div>
           <ExportButtons title={tr("Annadanam Register")} columns={EXPORT_COLS} rows={exportRows} total={exportTotal}
-          screen="Annadanam Register" start={A.start} end={A.end} available={total} filters={[['Search', A.q], ['Payment mode', A.mode], ...colFilters(filters, sortColumns)]} />
+          screen="Annadanam Register" start={A.start} end={A.end} available={total} filters={[['Search', A.q], ['Payment mode', A.mode], ['Status', A.status], ...colFilters(filters, sortColumns)]} />
         </div>
         </FilterPanel>
+        <VoidedChips value={A.status} onChange={(v) => setFilters({ status: v, page: 1 })} />
 
         <SortFilterPanel
           sorts={sorts}
@@ -577,24 +585,26 @@ export function AnnadanamRegister() {
             </tr></thead>
             <tbody className="divide-y divide-gray-100">
               {displayRows.map((a) => (
-                <tr key={a.id} data-focus-id={a.code} className="hover:bg-gray-50/60">
+                <tr key={a.id} data-focus-id={a.code} className={a.voided ? 'bg-gray-50/80' : 'hover:bg-gray-50/60'}>
                   <td className="px-4 py-3 font-mono text-[0.75rem] text-gray-500 whitespace-nowrap">{a.code}</td>
                   <td className="px-4 py-3 whitespace-nowrap"><div className="text-gray-700 text-[0.8125rem]">{fmtDate(a.paid_at || a.created_at)}</div><div className="text-[0.6875rem] text-gray-400">{fmtTime(a.paid_at, a.created_at)}</div></td>
-                  <td className="px-4 py-3 font-semibold text-gray-800">{personName({ name: a.donor }, lang)}</td>
-                  <td className="px-4 py-3 text-gray-600">{a.mobile || '—'}</td>
+                  <td className={`px-4 py-3 font-semibold ${a.voided ? 'text-gray-400' : 'text-gray-800'}`}>{personName({ name: a.donor }, lang)}
+                    {a.mobile && <div className="text-[0.75rem] font-normal text-gray-500 whitespace-nowrap">{a.mobile}</div>}
+                    {/* a voided receipt stays in the register, greyed, with its reason (QA 2026-12-13, 3-17) */}
+                    {a.voided && <div className="mt-1 font-normal"><Pill tone="red">Voided</Pill>{a.void_reason && <span className="ml-1.5 text-[0.75rem] text-gray-500">{a.void_reason}</span>}</div>}</td>
                   <td className="px-4 py-3 text-gray-700">{a.plates}</td>
-                  <td className="px-4 py-3 font-semibold text-gray-800">{canSeeAmounts ? num(a.amount) : '—'}</td>
+                  <td className={`px-4 py-3 font-semibold ${a.voided ? 'text-gray-400 line-through' : 'text-gray-800'}`}>{canSeeAmounts ? num(a.amount) : '—'}</td>
                   <td className="px-4 py-3 text-gray-600">{modeLabel(a.mode)}</td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2">
-                      <button onClick={() => setPrintDoc(a)} title={tr("View")} aria-label={tr("View receipt on screen")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-800 hover:text-maroon-700 hover:border-maroon-300"><Eye size={15} /></button>
-                      <button onClick={() => printAnnadanamReceipt(a, temple, showMobile)} title={tr("Print")} aria-label={tr("Print receipt directly")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-800 hover:text-maroon-700 hover:border-maroon-300"><Printer size={15} /></button>
-                      {isAdminRole(user) && <button onClick={() => voidOne(a)} title={tr("Void receipt")} aria-label={tr("Void receipt")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-800 hover:text-red-700 hover:border-red-300"><Ban size={15} /></button>}
+                      {!a.voided && <><button onClick={() => setPrintDoc(a)} title={tr("View")} aria-label={tr("View receipt on screen")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-800 hover:text-maroon-700 hover:border-maroon-300"><Eye size={15} /></button>
+                      <button onClick={() => printAnnadanamReceipt(a, temple, showMobile)} title={tr("Print")} aria-label={tr("Print receipt directly")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-800 hover:text-maroon-700 hover:border-maroon-300"><Printer size={15} /></button></>}
+                      {isAdminRole(user) && !a.voided && <button onClick={() => voidOne(a)} title={tr("Void receipt")} aria-label={tr("Void receipt")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-800 hover:text-red-700 hover:border-red-300"><Ban size={15} /></button>}
                     </div>
                   </td>
                 </tr>
               ))}
-              {rows.length === 0 && <TableStates colSpan={8} loading={loading} error={loadErr} onRetry={load} empty={tr("No annadanam records found.")} />}
+              {rows.length === 0 && <TableStates colSpan={7} loading={loading} error={loadErr} onRetry={load} empty={tr("No annadanam records found.")} />}
             </tbody>
           </table>
         </div>

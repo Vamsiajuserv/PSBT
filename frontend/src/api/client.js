@@ -170,9 +170,12 @@ async function request(path, { method = 'GET', body, auth = true, retries = 0 } 
   // Phase 1 Security (FE-001): Cookie is cleared by backend on logout, but we still
   // clear localStorage for backwards compatibility and user cache cleanup.
   if (res.status === 401) {
+    const hadSession = !!(getToken() || localStorage.getItem('psbt_user'))
     setToken(null)
     localStorage.removeItem('psbt_user')
     if (!window.location.pathname.startsWith('/staff-login')) {
+      // Say why on the login page (QA 2026-12-13, 1-15)
+      if (hadSession) sessionStorage.setItem('psbt_logout_reason', signOutReason(data?.detail))
       window.location.replace('/staff-login')
     }
   }
@@ -186,6 +189,15 @@ async function request(path, { method = 'GET', body, auth = true, retries = 0 } 
     : Array.isArray(detail) ? detail.map((d) => (d?.msg ? { ...d, msg: tr(String(d.msg).replace(/^Value error, /, '')) } : d))
     : detail
   throw new ApiError(res.status, shown)
+}
+
+// A short, plain reason for being signed out, from the server's 401 message (QA 2026-12-13, 1-15)
+function signOutReason(detail) {
+  const d = typeof detail === 'string' ? detail : ''
+  if (/password change/i.test(d)) return 'Your password was changed. Please sign in with the new password.'
+  if (/logged out/i.test(d)) return 'You were signed out. Please sign in again.'
+  if (/inactive or not found/i.test(d)) return 'Your account is switched off. Please contact the Administrator.'
+  return 'Your session has expired. Please sign in again.'
 }
 
 export const api = {
@@ -232,17 +244,10 @@ export const PoojasAPI = {
   create: (b) => api.post('/poojas', b),
   update: (id, b) => api.put(`/poojas/${id}`, b),
   setActive: (id, active) => api.put(`/poojas/${id}/active`, { active }),
-  remove: (id, force = false) => api.del(`/poojas/${id}${force ? '?force=true' : ''}`),
+  remove: (id) => api.del(`/poojas/${id}`),
   // Festival Pricing - for Committee role
   allPlans: () => api.get('/poojas/plans/all'),
   updateCommitteeFee: (planId, fee) => api.put(`/poojas/plans/${planId}/committee-fee`, { fee }),
-}
-
-export const PaymentsAPI = {
-  provider: () => api.get('/payments/provider'),
-  createOrder: (b) => api.post('/payments/order', b),
-  verify: (b) => api.post('/payments/verify', b),
-  status: (ref) => api.get(`/payments/${ref}`),
 }
 
 export const BookingsAPI = {

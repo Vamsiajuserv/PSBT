@@ -43,6 +43,18 @@ def _assert_booking_payable(b) -> None:
         raise HTTPException(409, "This booking is not waiting for payment.")
 
 
+def _assert_counted_day_open(db: Session, b) -> None:
+    """Daily Closing counts a booking's money on the day the booking was made (ist_day(created_at) of a
+    Paid booking). Paying a booking whose day is already closed would change that signed-off day, so it is
+    refused until the Administrator reopens it (QA 2026-12-13, 7-16). The counter pays a booking in the
+    same request that makes it (today, checked open), so this only stops a later payment of an old one."""
+    from .helpers import day_is_closed, ist_date_of, ist_today
+    day = ist_date_of(b.created_at) or ist_today()
+    if day_is_closed(db, day):
+        raise HTTPException(409, f"This booking is counted on {day:%d %b %Y}, which is closed in Daily Closing — "
+                                 "it cannot be paid now.")
+
+
 def create_order(db: Session, *, purpose: str, reference_id: int, method: str | None = None,
                  created_by: str | None = None):
     """Create a PaymentOrder (+ provider order) for a payable entity.
@@ -54,6 +66,7 @@ def create_order(db: Session, *, purpose: str, reference_id: int, method: str | 
         raise HTTPException(404, "Payable item not found")
     if purpose == PURPOSE_SEVA:
         _assert_booking_payable(entity)
+        _assert_counted_day_open(db, entity)
     if amount is None or amount <= 0:
         raise HTTPException(422, "This item has no amount due (committee-decided or free).")
 
@@ -102,6 +115,7 @@ def verify_and_confirm(db: Session, *, po: PaymentOrder, provider_payment_id: st
         if b is None:
             raise HTTPException(404, "Payable item not found")
         _assert_booking_payable(b)   # cancelled / paid elsewhere since the order was created
+        _assert_counted_day_open(db, b)
 
     if po.provider == "razorpay":
         try:

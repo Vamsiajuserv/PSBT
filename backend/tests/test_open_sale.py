@@ -5,6 +5,8 @@ Run from backend/:
     python -m unittest discover -s tests -t .
 """
 import unittest
+
+from app.helpers import ist_date_of
 from datetime import date
 from types import SimpleNamespace
 
@@ -82,6 +84,20 @@ class OpenSaleTests(unittest.TestCase):
         self.status(403, lambda: osr.seller(self.committee))                         # the committee never sells
         self.assertIs(osr.seller(self.counter), self.counter)
         self.assertIs(osr.seller(self.admin), self.admin)
+
+    def test_back_to_store_and_price_wait_for_a_sale(self):
+        """QA 2026-12-13 (4-4): "back to store" / a new price lock the piece like a sale does, so a piece
+        sold at the same moment is never also put back in store."""
+        from tests.lock_spy import locked_tables
+        self.move([1, 2], 200)
+        osr.sell(1, osr.SellIn(buyer_name="Raju"), self.req, self.db, self.counter)
+        with locked_tables() as seen:
+            self.status(409, lambda: osr.back_to_store(1, self.req, self.db, self.committee))
+        self.assertEqual(seen, ["stock_items"])
+        with locked_tables() as seen:
+            self.status(409, lambda: osr.change_price(1, osr.PriceIn(price=300), self.req, self.db, self.committee))
+        self.assertEqual(seen, ["stock_items"])
+        self.assertEqual(self.item(1).status, "Sold")
 
     def test_only_unsold_pieces_in_store(self):
         self.assertIn("unsold", self.status(409, lambda: self.move([3])))           # never auctioned
@@ -165,7 +181,7 @@ class OpenSaleTests(unittest.TestCase):
         d = rep.stock_report_detail(1, TODAY, TODAY, self.db, None)
         self.assertEqual([(x["tag_id"], x["auction"], x["buyer"], x["amount"]) for x in d["sold"]], [("PAN-00001", "Open Sale", "Raju", 200.0)])
         self.assertEqual(d["remaining"][0]["in_open_sale"], 1)
-        head = next(h for h in dc._modules(self.db, self.db.query(OpenSale).one().sold_at.date()) if h["name"] == "Open Sale (Stores)")
+        head = next(h for h in dc._modules(self.db, ist_date_of(self.db.query(OpenSale).one().sold_at)) if h["name"] == "Open Sale (Stores)")
         self.assertEqual((head["cash"], head["count"]), (200.0, 1))
 
 

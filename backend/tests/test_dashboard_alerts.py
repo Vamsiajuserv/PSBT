@@ -81,12 +81,14 @@ class DashboardFigures(unittest.TestCase):
             i = next(n)
             self.db.add(Booking(booking_code=f"BK-{i}", ticket_no=f"TKT-{i}", devotee_name="X", seva_name="Archana",
                                 amount=100, scheduled_date=day, status=status, payment_status=pay, created_at=self.at(day)))
-        booking(self.today); booking(self.today)
+        booking(self.today); booking(self.today); booking(self.today)
         booking(yesterday); booking(yesterday, pay="Pending"); booking(yesterday, status="Cancelled")
         self.db.commit()
         wc = self.run_dash()["week_chart"]
-        self.assertEqual((wc["this_week"], wc["last_week"], wc["change_pct"]), (2, 1, 100.0))
-        self.assertEqual(wc["days"][-1]["count"], 2)
+        # QA 2026-12-13 (7-4): a PAID booking cancelled later still counts on its day, as in Daily Closing
+        # (it was (2, 1, 100.0) when the dashboard dropped paid-then-cancelled bookings); unpaid never counts
+        self.assertEqual((wc["this_week"], wc["last_week"], wc["change_pct"]), (3, 2, 50.0))
+        self.assertEqual(wc["days"][-1]["count"], 3)
 
     def test_auction_tile_is_money_paid_in_the_range_including_lot_buyers(self):
         old = self.today - timedelta(days=5)

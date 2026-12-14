@@ -7,8 +7,9 @@ Tagged pieces are replayed from their movement history, so any past day can be s
 The Store Manager (or Administrator) closes the day: the report is frozen as a snapshot
 with who closed it and when. Unlike cash Daily Closing almost nothing is blocked afterwards —
 Counter Staff may still tag a late donation — the screen then shows "changed after
-closing" against the signed-off figures. The one lock (client, 2026-12-10): a consumable use
-dated on a closed day is refused (consumables._check_use_day) until the Administrator reopens it.
+closing" against the signed-off figures. The one lock (client, 2026-12-10; widened QA 2026-12-13, 6-3):
+consumable stock dated on a closed day cannot change — a use, write-off, count shortage, its approval, a
+cancelled use or a move is refused (consumables._check_use_day / _check_closed) until the Administrator reopens it.
 """
 import json
 from collections import defaultdict
@@ -22,9 +23,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..database import get_db
-from ..helpers import ist_today
+from ..helpers import ist_date_of, ist_today
 from ..models import AuditLog, DonationCategory, ManualStockEntry, StockItem, StoreLocation, StoresDayClosing
-from ..security import RequireModule, RequireRole, require_admin, log_action, client_ip, STORES_OFFICER
+from ..security import RequireModule, RequireRole, get_current_user, require_admin, log_action, client_ip, STORES_OFFICER
 from .stock_report import _piece_histories, _quantity_rows
 from .stores import (PLACED, TAGGED_UNPLACED, ACT_ISSUED, ACT_KEPT, ACT_RETURNED, ACT_MISSING, ACT_FOUND, _who, pending_count,
                      receive_counts, donation_codes, ACT_TAKEN, ACT_PART, ACT_BACK, ACT_INTO, RENAMED)
@@ -34,6 +35,15 @@ BUNDLE_MOVES = (ACT_TAKEN, ACT_PART, ACT_BACK, ACT_INTO)   # pieces between a bu
 router = APIRouter(prefix="/api/stores/day-closing", tags=["stores-day-closing"])
 read = RequireModule("Stores")
 closer = RequireRole(STORES_OFFICER)          # Store Manager + Administrator
+# Viewing a day / the history: the roles the screen is open to (access.js 'stores/day-closing') — Store
+# Manager, Committee, Accountant + Administrator; Counter Staff are refused (QA 2026-12-13, 6-8)
+_viewer_roles = RequireRole(STORES_OFFICER, "Committee", "Accountant")
+
+
+def day_read(user=Depends(get_current_user)):
+    """Stores module (as before) and one of the viewer roles."""
+    return _viewer_roles(read(user))
+
 # Reopen: Administrator only — the Store Manager never reopens their own sign-off
 
 SHELF = ("store", "open")                     # physically on a store shelf (as Stock Check counts)
@@ -97,6 +107,15 @@ def build_day(db: Session, day: date, user=None) -> dict:
     """The Stores Day Closing report for one IST day."""
     items, events = _piece_histories(db)
     codes = donation_codes(db, items.values())
+    # where a manual piece came from, in the register's Source words (QA 2026-12-13, 5-6 / 5-13)
+    from .stores import BOUGHT_SOURCE
+    msrc = dict(db.query(ManualStockEntry.id, ManualStockEntry.source).filter(
+        ManualStockEntry.id.in_({i.manual_entry_id for i in items.values() if i.manual_entry_id} or {0})).all())
+
+    def source_word(item) -> str:
+        if item.source_type == "Manual":
+            return "Purchased" if msrc.get(item.manual_entry_id) == BOUGHT_SOURCE else "Opening stock"
+        return "Hundi" if item.source_type == "Hundi" else "Donated"
     current = {l.id: l.name for l in db.query(StoreLocation).all()}
     named = location_names(db, items, events)          # names in old history → today's names
     kpis = {"received": 0, "placed": 0, "moved": 0, "issued": 0, "returned": 0, "sold": 0, "written_off": 0,
@@ -133,8 +152,9 @@ def build_day(db: Session, day: date, user=None) -> dict:
                     tagged_today = True
                     g = received.setdefault(item.source_ref or "—", {
                         "source_type": item.source_type, "source_ref": item.source_ref,
-                        "donation_code": codes.get(item.donation_id), "donor_name": item.donor_name,
-                        "item_name": item.item_name, "tagged": 0, "placed": 0})
+                        "donation_code": codes.get(item.donation_id),
+                        "donor_name": None if (item.donor_name or "").startswith("Manual — ") else item.donor_name,
+                        "source_word": source_word(item), "item_name": item.item_name, "tagged": 0, "placed": 0})
                     g["tagged"] += k
                 if action in ("Tagged", PLACED) and new in SHELF:
                     kpis["placed"] += k
@@ -182,6 +202,11 @@ def build_day(db: Session, day: date, user=None) -> dict:
                             "opening": r["opening"], "received": r["received"], "used": r["out"], "closing": r["closing"],
                             "low_stock_level": float(level) if level is not None else None,
                             "low": level is not None and r["closing"] <= float(level)})
+        # "used" stays everything that went out (so closings signed before this split still match);
+        # the written-off part (expired / count shortage) is given apart when there is one — the screen
+        # shows Used = used − written_off and Written off (QA 2026-12-13, 6-15)
+        if r["written_off"]:
+            consumables[-1]["written_off"] = r["written_off"]
     # Received by source (Donated / Purchased / Opening & other). Kept apart from the signed
     # "consumables" rows, so a closing signed before this split does not look changed.
     consumables_sources = {r["category_id"]: {"donated": r["received_donated"], "purchased": r["received_purchased"],
@@ -190,6 +215,8 @@ def build_day(db: Session, day: date, user=None) -> dict:
 
     from ..models import IssueLine, IssueSlip, MissingCase
     from .stores_receive import day_receipts
+    from .stores_issue import _shortages_waiting
+    from .consumables import expiry_counts
     store_receipts = day_receipts(db, day)
     kpis["received_at_store"] = len({r["receipt_no"] for r in store_receipts})     # a hundi lists one row per line
     kpis["short_at_store"] = len({r["receipt_no"] for r in store_receipts if r["short"] > 0})
@@ -214,7 +241,11 @@ def build_day(db: Session, day: date, user=None) -> dict:
                       "missing": missing,
                       "pending_tagging": pending_count(db=db, user=user)["total"],
                       "manual_pending": db.query(func.count(ManualStockEntry.id))
-                      .filter(ManualStockEntry.status == "Pending Verification").scalar() or 0},
+                      .filter(ManualStockEntry.status == "Pending Verification").scalar() or 0,
+                      # consumables too (QA 2026-12-13, 6-15): count shortages waiting for the committee,
+                      # and batches past their best-before date with stock left
+                      "count_shortages": _shortages_waiting(db),
+                      "expired_consumables": expiry_counts(db)["expired"]},
     }
 
 
@@ -264,8 +295,29 @@ def _check_day(day: date) -> None:
         raise HTTPException(422, "The date cannot be in the future.")
 
 
+def store_start(db: Session) -> date:
+    """The first day the store has anything on record: the consumables counting start, or the first
+    piece movement / store receipt / manual entry if earlier. Today when nothing is recorded yet."""
+    from ..models import StoreReceipt, StockMovement
+    from .consumables import _start as consumables_start
+    days = [consumables_start(db)]
+    for col in (StockMovement.at, StoreReceipt.received_at, ManualStockEntry.created_at):
+        first = db.query(func.min(col)).scalar()
+        if first is not None:
+            days.append(ist_date_of(first) if isinstance(first, datetime) else first)
+    return min(d for d in days if d is not None)
+
+
+def _check_close_day(db: Session, day: date) -> None:
+    """A day can be closed only from the store's first day to today (QA 2026-12-13, 6-16)."""
+    _check_day(day)
+    start = store_start(db)
+    if day < start:
+        raise HTTPException(422, f"The store's records start on {start:%d %b %Y} — a day before that cannot be closed.")
+
+
 @router.get("")
-def get_day(day: date | None = Query(default=None, alias="date"), db: Session = Depends(get_db), user=Depends(read)):
+def get_day(day: date | None = Query(default=None, alias="date"), db: Session = Depends(get_db), user=Depends(day_read)):
     """The live report for a day, and its signed-off closing if there is one."""
     day = day or ist_today()
     _check_day(day)
@@ -288,7 +340,7 @@ class CloseIn(BaseModel):
 def close_day(body: CloseIn, request: Request, db: Session = Depends(get_db), user=Depends(closer)):
     """Sign off the store for a day: freeze the report with who closed it and when. A day
     the Administrator reopened is closed again here with fresh figures."""
-    _check_day(body.date)
+    _check_close_day(db, body.date)
     c = (db.query(StoresDayClosing).filter(StoresDayClosing.closing_date == body.date).with_for_update().first())
     if c and c.status == "Closed":
         raise HTTPException(409, "This day is already closed.")
@@ -348,7 +400,7 @@ def reopen_day(body: ReopenIn, request: Request, db: Session = Depends(get_db), 
 
 
 @router.get("/history")
-def history(limit: int = 30, db: Session = Depends(get_db), user=Depends(read)):
+def history(limit: int = 30, db: Session = Depends(get_db), user=Depends(day_read)):
     """Recent closings, newest first."""
     rows = (db.query(StoresDayClosing).order_by(StoresDayClosing.closing_date.desc())
             .limit(max(1, min(limit, 366))).all())

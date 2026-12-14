@@ -141,6 +141,7 @@ export default function PoojaMaster() {
   const [status, setStatus] = useState('')
   const [page, setPage] = useState(1)
   const [drawer, setDrawer] = useState(null)
+  const [saving, setSaving] = useState(false)   // one click saves once (FORM-RULES 6)
   const [seasonErr, setSeasonErr] = useState({})   // Season from / to messages, under the fields
   const SIZE = 15
 
@@ -225,7 +226,7 @@ export default function PoojaMaster() {
       if (!pl.validity_type?.trim()) { toast(tr('Plan') + ` ${i + 1}: ` + tr('Validity Type is required.'), 'error'); return }
     }
     const payload = {
-      name: d.name, code: d.code || undefined, category: d.category, description: d.description,
+      name: d.name, code: drawer.mode === 'edit' ? undefined : (d.code || undefined), category: d.category, description: d.description,
       active: d.active,
       ...(festival ? { season_from: d.season_from || null, season_to: d.season_to || null } : {}),
       plans: d.plans.map((pl) => ({
@@ -237,6 +238,8 @@ export default function PoojaMaster() {
         validity_unit: pl.validity_unit || null, time_slots: pl.time_slots || [], active: pl.active,
       })),
     }
+    if (saving) return
+    setSaving(true)
     try {
       if (drawer.mode === 'create') await PoojasAPI.create(payload)
       else await PoojasAPI.update(d.id, payload)
@@ -244,7 +247,7 @@ export default function PoojaMaster() {
       setDrawer(null); load()
     } catch (ex) {
       toast(getErrorMessage(ex, tr('Could not save this pooja — check the details and try again.')), 'error')
-    }
+    } finally { setSaving(false) }
   }
   const setPlan = (i, patch) => setDrawer((dr) => ({ ...dr, data: { ...dr.data, plans: dr.data.plans.map((pl, j) => j === i ? { ...pl, ...patch } : pl) } }))
 
@@ -273,7 +276,34 @@ export default function PoojaMaster() {
           </div>
         </div>
         <SortPanel sorts={sorts} columns={SORT_COLUMNS} onToggle={handleColumnClick} onRemove={removeSort} onClear={clearSorts} />
-        <div className="overflow-x-auto">
+        {/* Phone: one card per pooja — the table hid Edit / Active / Delete off-screen (QA 2026-12-13, 2-18) */}
+        <div className="md:hidden divide-y divide-gray-100">
+          {rows.map((p) => (
+            <div key={p.id} className="px-4 py-3.5 space-y-2">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0"><div className="font-semibold text-gray-800 break-words">{tr(p.name)}</div><div className="text-[0.6875rem] font-mono text-gray-400">{p.code}</div></div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {canWrite && <button onClick={() => openEdit(p)} title={tr("Edit")} aria-label={tr("Edit")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-800 hover:text-maroon-700 hover:border-maroon-300"><Pencil size={15} /></button>}
+                  {isAdmin && <button onClick={() => remove(p)} title={tr("Delete")} aria-label={tr("Delete")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-800 hover:text-red-600 hover:border-red-300"><Trash2 size={15} /></button>}
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {catsOf(p).map((c) => <span key={c} className="inline-flex px-2 py-0.5 rounded-md text-[0.6875rem] font-medium bg-maroon-50 text-maroon-700">{tr(c)}</span>)}
+                {p.plans.map((pl) => <span key={pl.id ?? pl.plan_name} className="inline-flex px-2 py-0.5 rounded-md text-[0.6875rem] font-medium bg-blue-50 text-blue-700">{tr(pl.plan_name)}</span>)}
+              </div>
+              {p.category === 'Festival' && p.season && <div className="text-[0.6875rem] text-gray-600">{tr('Season')}: {fmtDay(p.season.from)} – {fmtDay(p.season.to)}{p.season.over ? ` (${tr('over')})` : ''}</div>}
+              <div className="text-[0.8125rem] text-gray-700">{rateLines(p).map((r, i) => <div key={i}>{r}</div>)}</div>
+              {isAdmin ? (
+                <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <Toggle checked={p.active} onChange={() => toggleActive(p)} title={p.active ? tr('Click to make Inactive') : tr('Click to make Active')} aria-label={tr('Status')} />
+                  <span className={`text-[0.8125rem] font-semibold ${p.active ? 'text-emerald-700' : 'text-gray-500'}`}>{p.active ? tr('Active') : tr('Inactive')}</span>
+                </label>
+              ) : <Pill tone={p.active ? 'green' : 'gray'}>{p.active ? tr('Active') : tr('Inactive')}</Pill>}
+            </div>
+          ))}
+          {rows.length === 0 && <div className="px-5 py-12 text-center text-gray-600"><T>No poojas found.</T></div>}
+        </div>
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-sm">
             <thead><tr className="bg-gray-50/70 text-left text-[0.6875rem] uppercase tracking-wide text-gray-700">
               {['name', 'category'].map((key) => {
@@ -425,7 +455,10 @@ export default function PoojaMaster() {
                 <div className="text-[0.8125rem] font-bold text-maroon-700 mb-3"><T>1. Basic Information</T></div>
                 <div className="space-y-3">
                   <div><label className="label"><T>Pooja Name *</T></label><input required className="input" placeholder={tr("Pooja Name")} value={drawer.data.name} onChange={(e) => setDrawer({ ...drawer, data: { ...drawer.data, name: sanitizeName(e.target.value) } })} /></div>
-                  <div><label className="label"><T>Pooja Code</T></label><input className="input" placeholder={tr("Pooja Code")} value={drawer.data.code} onChange={(e) => setDrawer({ ...drawer, data: { ...drawer.data, code: e.target.value } })} /></div>
+                  <div><label className="label"><T>Pooja Code</T></label>{drawer.mode === 'edit'
+                    // The code is fixed once the pooja is saved (receipts and reports carry it) — QA 2026-12-13, 2-9
+                    ? <input className="input bg-gray-50 text-gray-500 cursor-not-allowed" readOnly aria-readonly="true" value={drawer.data.code || ''} />
+                    : <input className="input" placeholder={tr("Pooja Code")} value={drawer.data.code} onChange={(e) => setDrawer({ ...drawer, data: { ...drawer.data, code: e.target.value } })} />}</div>
                   <div><label className="label"><T>Category *</T></label><Select required className="input" value={drawer.data.category} onChange={(e) => setDrawer({ ...drawer, data: { ...drawer.data, category: e.target.value } })}>{CAT_OPTIONS.map((c) => <option key={c.value} value={c.value}>{tr(c.label)}</option>)}</Select></div>
                   <div><label className="label"><T>Description</T></label><textarea className="input min-h-[4rem]" placeholder={tr("Enter description (optional)")} value={drawer.data.description} onChange={(e) => setDrawer({ ...drawer, data: { ...drawer.data, description: e.target.value } })} /></div>
                   <div><label className="label"><T>Status</T></label>
@@ -508,9 +541,9 @@ export default function PoojaMaster() {
               </div>
             </div>
 
-            <div className="px-6 py-4 border-t border-gray-100 flex gap-3 sticky bottom-0 bg-white">
-              <button type="button" onClick={() => setDrawer(null)} className="btn-outline flex-1 justify-center"><T>Cancel</T></button>
-              <button className="btn-maroon flex-1 justify-center"><Save size={15} />{' '}<T>Save Pooja</T></button>
+            {/* no Cancel — the drawer closes with its X (FORM-RULES 3; QA 2026-12-13, 2-19) */}
+            <div className="px-6 py-4 border-t border-gray-100 flex justify-end gap-3 sticky bottom-0 bg-white">
+              <button disabled={saving} className="btn-maroon justify-center disabled:opacity-60"><Save size={15} />{' '}{saving ? <T>Saving…</T> : <T>Save Pooja</T>}</button>
             </div>
           </form>
         </div>

@@ -6,7 +6,7 @@ from sqlalchemy import or_, func
 from sqlalchemy.orm import Session
 
 from ..database import get_db
-from ..models import AuctionItem, HundiItem, CommitteeMember, Festival, Pooja, WasteMaterial, WasteSale, WasteVendor
+from ..models import AuctionItem, HundiItem, HundiCollectionItem, CommitteeMember, Festival, Pooja, WasteMaterial, WasteSale, WasteVendor
 from ..security import RequireModule, RequireModuleOrRole, require_admin, log_action, client_ip, get_current_user
 from ..helpers import clean_mobile, clean_email  # mobile / email format (2026-11-26)
 
@@ -184,12 +184,32 @@ def hi_list(q: str = "", status: str = "", db: Session = Depends(get_db), user=D
     return {"items": [_hi(x) for x in query.order_by(HundiItem.id.desc()).all()]}
 
 
+# The Hundi Item Master's types and units (HundiItemMaster.jsx) — an unknown type used to count as cash
+# and be "deposited" (QA 2026-12-13, 3-13); misc.CASH_TYPES / VALUABLES_TYPES cover exactly these types.
+HUNDI_ITEM_TYPES = ("Cash", "Coins", "Foreign Currency", "Gold", "Silver", "Jewellery", "Valuables")
+HUNDI_ITEM_UNITS = ("Amount", "Count", "Grams")
+
+
+def _hi_type(body: dict) -> str:
+    v = str(body.get("item_type") or "").strip()
+    if v not in HUNDI_ITEM_TYPES:
+        raise HTTPException(422, "Choose the item type from the list.")
+    return v
+
+
+def _hi_unit(body: dict) -> str | None:
+    v = str(body.get("unit") or "").strip()
+    if v and v not in HUNDI_ITEM_UNITS:
+        raise HTTPException(422, "Choose the unit from the list.")
+    return v or None
+
+
 @hundi_items_router.post("")
 def hi_create(body: dict, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
     name = _require_field(body, "name", 160)
     _unique_name(db, HundiItem, name)
-    x = HundiItem(code=_next_code(db, HundiItem, "HITM-"), name=name, item_type=_optional_field(body, "item_type", 40),
-                  unit=_optional_field(body, "unit", 20), description=_optional_field(body, "description"), active=_active(body))
+    x = HundiItem(code=_next_code(db, HundiItem, "HITM-"), name=name, item_type=_hi_type(body),
+                  unit=_hi_unit(body), description=_optional_field(body, "description"), active=_active(body))
     db.add(x); db.commit(); db.refresh(x)
     log_action(db, username=user.username, action="CREATE", entity="HundiItem", detail=x.name, ip=client_ip(request))
     return _hi(x)
@@ -206,9 +226,9 @@ def hi_update(iid: int, body: dict, request: Request, db: Session = Depends(get_
             _unique_name(db, HundiItem, name, exclude_id=x.id)
         x.name = name
     if "item_type" in body:
-        x.item_type = _optional_field(body, "item_type", 40)
+        x.item_type = _hi_type(body)
     if "unit" in body:
-        x.unit = _optional_field(body, "unit", 20)
+        x.unit = _hi_unit(body)
     if "description" in body:
         x.description = _optional_field(body, "description")
     if "active" in body:
@@ -223,8 +243,13 @@ def hi_delete(iid: int, request: Request, db: Session = Depends(get_db), user=De
     x = db.get(HundiItem, iid)
     if not x:
         raise HTTPException(404, "Item not found")
-    log_action(db, username=user.username, action="DELETE", entity="HundiItem", detail=x.name, ip=client_ip(request))
+    # An item already counted stays (flows doc section 13) — 409, and no DELETE in the audit trail
+    # (QA 2026-12-13, 3-4: was a 500 after logging a delete that never happened)
+    if db.query(HundiCollectionItem.id).filter(HundiCollectionItem.hundi_item_id == iid).first():
+        raise HTTPException(409, "This item is used in hundi counts and cannot be deleted. Mark it Inactive instead.")
+    name = x.name
     db.delete(x); db.commit()
+    log_action(db, username=user.username, action="DELETE", entity="HundiItem", detail=name, ip=client_ip(request))
 
 
 # ── Committee Member Master ──────────────────────────────────────────────────

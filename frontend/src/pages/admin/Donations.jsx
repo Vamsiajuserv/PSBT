@@ -6,7 +6,7 @@ import {
 } from 'lucide-react'
 import { toast, promptDialog, confirmDialog } from '../../components/common/Dialog.jsx'
 import { useFilterableSortableTable, SortFilterPanel, SortableFilterableTh, filtersToParam } from '../../components/common/SortableTable.jsx'
-import { PageTitle, StatTile, KpiGrid, Pill, Pager, inr, num, fmtDate, FilterPanel } from '../../components/admin/ui.jsx'
+import { PageTitle, StatTile, KpiGrid, Pill, Pager, inr, num, fmtDate, FilterPanel, VoidedChips } from '../../components/admin/ui.jsx'
 import TabBar from '../../components/common/TabBar.jsx'
 import { TableStates, LOAD_ERROR } from '../../components/common/states.jsx'
 import ExportButtons from '../../components/common/ExportButtons.jsx'
@@ -30,6 +30,8 @@ import usePickList from '../../hooks/usePickList.js'
 
 const TYPE_LABEL = { Cash: 'Cash Donation', Material: 'Material Donation', Sponsorship: 'Sponsorship', Annadanam: 'Annadanam' }
 const MODES = ['Cash', 'UPI/QR Code']
+// The filter reaches every mode the API stores (Card / Cheque / Bank Transfer too) — QA 2026-12-13, 3-22
+const FILTER_MODES = ['Cash', 'UPI/QR Code', 'Card', 'Cheque', 'Bank Transfer']
 const todayStamp = () => {
   const d = new Date()
   return stamp(d.toLocaleString('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }))
@@ -75,6 +77,7 @@ export default function Donations() {
   const [total, setTotal] = useState(0)
   const [stats, setStats] = useState(null)
   const [cats, setCats] = useState([])
+  const [allCats, setAllCats] = useState([])
   // Stores & Inventory: after a material donation in a Tagged category, tag its pieces
   const [tagSource, setTagSource] = useState(null)
   const [drawer, setDrawer] = useState(null)
@@ -122,7 +125,8 @@ export default function Donations() {
     q, setQ, type, setType, category, setCategory, mode, setMode,
     start, setStart, end, setEnd, page, setPage, setFilters, applied: A, appliedKey, apply,
   } = useFilterParams({
-    q: '', type: '', category: '', mode: '', start: monthStartISO(), end: periodToday(), page: 1,   // opens on this month (2026-11-26)
+    // status: '' valid receipts · 'voided' · 'all' — applies at once, like a chip (QA 2026-12-13, 3-17)
+    q: '', type: '', category: '', mode: '', status: '', start: monthStartISO(), end: periodToday(), page: 1,   // opens on this month (2026-11-26)
   }, { blankable: ['start', 'end'], draft: ['q', 'type', 'category', 'mode', 'start', 'end'] })
   // The fields are a draft until Apply; the list and Download use only the APPLIED filters (A) (2026-12-10)
 
@@ -133,7 +137,7 @@ export default function Donations() {
     { key: 'donation_type', label: 'Donation Type', type: 'text', filterable: true, filterOptions: ['Cash', 'Material', 'Sponsorship'] },
     { key: 'category_name', label: 'Category', type: 'text' },
     { key: 'amount', label: 'Amount / Material', type: 'money' },
-    { key: 'mode', label: 'Payment Mode', type: 'text', filterable: true, filterOptions: ['Cash', { value: 'UPI/QR Code', label: 'Online' }] },
+    { key: 'mode', label: 'Payment Mode', type: 'text', filterable: true, filterOptions: ['Cash', { value: 'UPI/QR Code', label: 'Online' }, 'Card', 'Cheque', 'Bank Transfer'] },
     { key: 'donated_on', label: 'Donated On', type: 'date' },
     { key: 'receipt_no', label: 'Receipt No.', type: 'text' },
   ]
@@ -169,7 +173,7 @@ export default function Donations() {
   useEffect(() => {
     if (A.start || A.end) {
       setLoadingExport(true)
-      DonationsAPI.list({ q: A.q, type: A.type, category: A.category, mode: A.mode, start: A.start, end: A.end, page: 1, size: 10000, col_filters: filtersToParam(filters) })
+      DonationsAPI.list({ q: A.q, type: A.type, category: A.category, mode: A.mode, status: A.status, start: A.start, end: A.end, page: 1, size: 10000, col_filters: filtersToParam(filters) })
         .then((d) => {
           const items = d.items || []
           items.sort((a, b) => (a.donated_on || '').localeCompare(b.donated_on || ''))
@@ -203,19 +207,21 @@ export default function Donations() {
     setLoading(true); setLoadErr('')
     try {
       const [d, s] = await Promise.all([
-        DonationsAPI.list({ q: A.q, type: A.type, category: A.category, mode: A.mode, start: A.start, end: A.end, page, size: SIZE, sort_by: sorts[0]?.key || 'donated_on', sort_dir: sorts[0]?.direction || 'desc', col_filters: filtersToParam(filters) }),
+        DonationsAPI.list({ q: A.q, type: A.type, category: A.category, mode: A.mode, status: A.status, start: A.start, end: A.end, page, size: SIZE, sort_by: sorts[0]?.key || 'donated_on', sort_dir: sorts[0]?.direction || 'desc', col_filters: filtersToParam(filters) }),
         DonationsAPI.stats().catch(() => null),
       ])
       setRows(d.items); setTotal(d.total); if (s) setStats(s)
     } catch (ex) {
       setLoadErr(getErrorMessage(ex, LOAD_ERROR)); setRows([]); setTotal(0)
     } finally { setLoading(false) }
-  }, [A.q, A.type, A.category, A.mode, A.start, A.end, page, sorts, filters, view])
+  }, [A.q, A.type, A.category, A.mode, A.status, A.start, A.end, page, sorts, filters, view])
   // Load on initial mount, page changes, applied filters (Apply / Clear / a link), reload trigger, or switching back to this view
   useEffect(() => { load() }, [page, appliedKey, reloadTrigger, listTrigger, view]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    DonationCategoriesAPI.list().then((r) => setCats(r.items.filter((c) => c.active))).catch(() => toast(tr('Failed to load donation categories'), 'error'))
+    // The drawer offers only active categories; the Category filter lists every one, so donations under a
+    // switched-off category can still be found (QA 2026-12-13, 3-22)
+    DonationCategoriesAPI.list().then((r) => { setAllCats(r.items || []); setCats((r.items || []).filter((c) => c.active)) }).catch(() => toast(tr('Failed to load donation categories'), 'error'))
   }, [])
   // Settings › Donations & Payments: how far back the Administrator may date a donation, and the
   // amount above which the counter is asked to confirm (2026-11-15)
@@ -409,16 +415,18 @@ export default function Donations() {
     { key: 'fund', label: tr('Category') }, { key: 'amount', label: tr('Amount (₹)'), type: 'money' },
     { key: 'mode', label: tr('Mode') }, { key: 'txn_ref', label: tr('UTR') }, { key: 'g80x', label: tr('80G') }]
   // Hide money columns for non-finance roles
-  const EXPORT_COLS = canSeeAmounts ? ALL_EXPORT_COLS : ALL_EXPORT_COLS.filter(c => c.type !== 'money')
+  const EXPORT_COLS = [...(canSeeAmounts ? ALL_EXPORT_COLS : ALL_EXPORT_COLS.filter(c => c.type !== 'money')),
+    ...(A.status ? [{ key: 'statusx', label: tr('Status') }] : [])]
   // Material donations are goods: qty+unit instead of ₹0, and no payment mode.
   // Use allFilteredData when date filter applied (ALL records), otherwise use current page
   const dataForExport = (A.start || A.end) ? allFilteredData : displayRows
   const exportRows = dataForExport.map((d) => ({
-    ...d, g80x: d.g80 ? 'Yes' : 'No',
+    ...d, g80x: d.g80 ? 'Yes' : 'No', statusx: d.voided ? `Voided${d.void_reason ? ` — ${d.void_reason}` : ''}` : '',
     amount: canSeeAmounts ? (d.donation_type === 'Material' ? (Number(d.amount) > 0 ? d.amount : null) : d.amount) : null,
     mode: d.donation_type === 'Material' ? '—' : (d.mode === 'UPI/QR Code' ? 'Online' : d.mode),
   }))
-  const exportTotal = canSeeAmounts ? { receipt_no: 'Total', amount: dataForExport.reduce((s, d) => s + Number(d.amount || 0), 0) } : null
+  // voided receipts are listed (status filter) but never counted (QA 2026-12-13, 3-17)
+  const exportTotal = canSeeAmounts ? { receipt_no: 'Total', amount: dataForExport.reduce((s, d) => s + (d.voided ? 0 : Number(d.amount || 0)), 0) } : null
   return (
     <div>
       {/* Donations | Annadanam: the main TabBar in the title row, page centre (2026-12-11) */}
@@ -426,7 +434,7 @@ export default function Donations() {
         middle={showAnnadanam ? <TabBar align="start" label={tr('Donation views')} value={view} onChange={(v) => view !== v && switchView(v)}
           items={[['donations', 'Donations'], ['annadanam', 'Annadanam']].map(([v, l]) => ({ value: v, label: tr(l) }))} /> : undefined}
         actions={<span className="inline-flex items-center gap-2">{view === 'donations' && <ExportButtons title={tr("Donation Register")} columns={EXPORT_COLS} rows={exportRows} total={exportTotal}
-          screen="Donation Register" start={A.start} end={A.end} available={total} filters={[['Search', A.q], ['Type', A.type], ['Category', A.category], ['Payment mode', A.mode], ...colFilters(filters, sortColumns)]} />}{canWrite ? <button onClick={() => { setDrawer({ ...newDonation(), donation_type: view === 'annadanam' && annadanamTab ? 'Annadanam' : 'Cash' }); setDq(''); setDevResults([]); setFormErr(null); setMobileError('') }} className="btn-maroon !py-2.5"><Plus size={16} />{' '}<T>Record Donation</T></button> : <span className="px-2.5 py-1 rounded-full text-[0.6875rem] font-semibold bg-blue-50 text-blue-700"><T>View only</T></span>}</span>} />
+          screen="Donation Register" start={A.start} end={A.end} available={total} filters={[['Search', A.q], ['Type', A.type], ['Category', A.category], ['Payment mode', A.mode], ['Status', A.status], ...colFilters(filters, sortColumns)]} />}{canWrite ? <button onClick={() => { setDrawer({ ...newDonation(), donation_type: view === 'annadanam' && annadanamTab ? 'Annadanam' : 'Cash' }); setDq(''); setDevResults([]); setFormErr(null); setMobileError('') }} className="btn-maroon !py-2.5"><Plus size={16} />{' '}<T>Record Donation</T></button> : <span className="px-2.5 py-1 rounded-full text-[0.6875rem] font-semibold bg-blue-50 text-blue-700"><T>View only</T></span>}</span>} />
 
 
       {view === 'annadanam' ? <AnnadanamRegister key={annadanamKey} /> : <>
@@ -446,10 +454,12 @@ export default function Donations() {
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
         <FilterPanel>
         <div className="px-5 py-5 flex flex-wrap items-end gap-2.5">
-          <div className="flex-1 min-w-[9rem]">
-            <label className="block text-[0.75rem] text-gray-500 mb-1.5 truncate"><T>Search by Devotee Name / Mobile</T></label>
+          {/* Telugu labels and buttons are longer: the search takes its own row there, so Apply / Clear stay
+              beside the other filters instead of dropping alone to a second row (QA 2026-12-13, 3-26) */}
+          <div className={lang === 'te' ? 'w-full' : 'flex-1 min-w-[9rem]'}>
+            <label className="block text-[0.75rem] text-gray-500 mb-1.5 truncate"><T>Search</T></label>
             <div className="relative"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("Search name or mobile number…")} className="input !pl-9" /></div>
+              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("Name, mobile…")} title={tr("Name, mobile or receipt")} className="input !pl-9" /></div>
           </div>
           <div className="w-[8.75rem]">
             <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>From</T></label>
@@ -459,25 +469,26 @@ export default function Donations() {
             <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>To</T></label>
             <DateField value={end} onChange={(e) => setEnd(e.target.value)} min={start} className="input" />
           </div>
-          <div className="w-[8rem]">
+          <div className="w-[7.5rem]">
             <label className="block text-[0.75rem] text-gray-500 mb-1.5 truncate"><T>Donation Type</T></label>
             <Select value={type} onChange={(e) => setType(e.target.value)} className="input"><option value="">{tr("All")}</option><option value="Cash">{tr("Cash Donation")}</option><option value="Material">{tr("Material Donation")}</option><option value="Sponsorship">{tr("Sponsorship")}</option></Select>
           </div>
           <div className="w-[7.5rem]">
             <label className="block text-[0.75rem] text-gray-500 mb-1.5 truncate"><T>Category</T></label>
-            <Select value={category} onChange={(e) => setCategory(e.target.value)} className="input"><option value="">{tr("All")}</option>{[...new Map(cats.map((c) => [c.name, c])).values()].map((c) => <option key={c.id} value={c.name}>{teTerm(c.name)}</option>)}</Select>
+            <Select value={category} onChange={(e) => setCategory(e.target.value)} className="input"><option value="">{tr("All")}</option>{[...new Map(allCats.map((c) => [c.name, c])).values()].map((c) => <option key={c.id} value={c.name}>{teTerm(c.name)}{c.active ? '' : ` (${tr('inactive')})`}</option>)}</Select>
           </div>
           <div className="w-[7.5rem]">
             <label className="block text-[0.75rem] text-gray-500 mb-1.5 truncate"><T>Payment Mode</T></label>
-            <Select value={mode} onChange={(e) => setMode(e.target.value)} className="input"><option value="">{tr("All")}</option>{MODES.map((m) => <option key={m}>{m}</option>)}</Select>
+            <Select value={mode} onChange={(e) => setMode(e.target.value)} className="input"><option value="">{tr("All")}</option>{FILTER_MODES.map((m) => <option key={m} value={m}>{tr(m === 'UPI/QR Code' ? 'Online' : m)}</option>)}</Select>
           </div>
           {/* Apply + Clear kept together, so Clear is never left alone on a second line (2026-12-11) */}
           <div className="flex items-center gap-2 shrink-0">
             <button onClick={() => apply({ page: 1 })} className="btn-maroon !py-2.5 !px-3.5 shrink-0"><Search size={14} />{' '}<T>Apply</T></button>
-            <button onClick={() => setFilters({ q: '', type: '', category: '', mode: '', start: '', end: '', page: 1 })} className="btn-outline !py-2.5 !px-3.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>
+            <button onClick={() => setFilters({ q: '', type: '', category: '', mode: '', status: '', start: '', end: '', page: 1 })} className="btn-outline !py-2.5 !px-3.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>
           </div>
         </div>
         </FilterPanel>
+        <VoidedChips value={A.status} onChange={(v) => setFilters({ status: v, page: 1 })} />
 
         <SortFilterPanel
           sorts={sorts}
@@ -516,21 +527,24 @@ export default function Donations() {
             </tr></thead>
             <tbody className="divide-y divide-gray-100">
               {displayRows.map((d) => (
-                <tr key={d.id} data-focus-id={d.donation_code || d.receipt_no} className="hover:bg-gray-50/60">
+                <tr key={d.id} data-focus-id={d.donation_code || d.receipt_no} className={d.voided ? 'bg-gray-50/80 text-gray-400' : 'hover:bg-gray-50/60'}>
                   <td className="px-4 py-3 font-mono text-[0.75rem]">
                     <div className="text-maroon-600 whitespace-nowrap">{d.donation_code || d.receipt_no}</div>
                     {d.donation_code && d.receipt_no && <div className="text-gray-500 whitespace-nowrap">{d.receipt_no}</div>}</td>
-                  <td className="px-4 py-3 font-semibold text-gray-800">{personName({ name: d.donor_name, name_te: d.donor_name_te }, lang)}</td>
+                  <td className={`px-4 py-3 font-semibold ${d.voided ? 'text-gray-400' : 'text-gray-800'}`}>{personName({ name: d.donor_name, name_te: d.donor_name_te }, lang)}
+                    {/* a voided receipt stays in the register, greyed, with its reason (QA 2026-12-13, 3-17) */}
+                    {d.voided && <div className="mt-1 font-normal"><Pill tone="red">Voided</Pill>{d.void_reason && <span className="ml-1.5 text-[0.75rem] text-gray-500">{d.void_reason}</span>}</div>}</td>
                   <td className="px-4 py-3 text-gray-700">{teTerm(d.fund)}{d.g80 && <span className="ml-1.5 px-1.5 py-0.5 rounded text-[0.625rem] font-bold bg-emerald-50 text-emerald-700 align-middle">80G</span>}
                     <div className="text-[0.75rem] text-gray-500">{tr(TYPE_LABEL[d.donation_type] || d.donation_type)}</div></td>
-                  <td className="px-4 py-3 font-semibold text-gray-800">{canSeeAmounts ? amountCell(d) : '—'}{storeLink(d)}
+                  {/* Counter Staff see the goods' quantity (only the ₹ value is hidden from them) — QA 2026-12-13, 3-15 */}
+                  <td className={`px-4 py-3 font-semibold ${d.voided ? 'text-gray-400 line-through' : 'text-gray-800'}`}>{canSeeAmounts ? amountCell(d) : (d.donation_type === 'Material' && d.quantity ? `${num(d.quantity)} ${tr(d.unit || '')}`.trim() : '—')}{!d.voided && storeLink(d)}
                     {d.donation_type !== 'Material' && d.mode && d.mode !== '-' && <div className="text-[0.75rem] font-normal text-gray-500">{tr(d.mode === 'UPI/QR Code' ? 'Online' : d.mode)}</div>}</td>
                   <td className="px-4 py-3 whitespace-nowrap"><div className="text-gray-700 text-[0.8125rem]">{fmtDate(d.donated_on)}</div><div className="text-[0.6875rem] text-gray-400">{fmtTime(d.created_at)}</div></td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2">
-                      <button onClick={() => { setDirectPrint(true); setPrintDoc(d) }} title={tr("Print")} aria-label={tr("Print receipt directly")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-800 hover:text-maroon-700 hover:border-maroon-300"><Printer size={15} /></button>
-                      <button onClick={() => { setDirectPrint(false); setPrintDoc(d) }} title={tr("View")} aria-label={tr("View receipt on screen")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-800 hover:text-maroon-700 hover:border-maroon-300"><Eye size={15} /></button>
-                      {canVoid && <button onClick={() => voidDonation(d)} title={tr("Void donation")} aria-label={tr("Void donation")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-800 hover:text-red-700 hover:border-red-300"><Ban size={15} /></button>}
+                      {!d.voided && <button onClick={() => { setDirectPrint(true); setPrintDoc(d) }} title={tr("Print")} aria-label={tr("Print receipt directly")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-800 hover:text-maroon-700 hover:border-maroon-300"><Printer size={15} /></button>}
+                      {!d.voided && <button onClick={() => { setDirectPrint(false); setPrintDoc(d) }} title={tr("View")} aria-label={tr("View receipt on screen")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-800 hover:text-maroon-700 hover:border-maroon-300"><Eye size={15} /></button>}
+                      {canVoid && !d.voided && <button onClick={() => voidDonation(d)} title={tr("Void donation")} aria-label={tr("Void donation")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-800 hover:text-red-700 hover:border-red-300"><Ban size={15} /></button>}
                     </div>
                   </td>
                 </tr>
@@ -566,7 +580,7 @@ export default function Donations() {
               <AnnadanamForm
                 onSaved={(created) => { setDrawer(null); setAnnadanamKey((k) => k + 1); setAnnadanamDoc(created) }} />
             ) : (
-          <form onSubmit={save} autoComplete="off" className="flex-1 flex flex-col">
+          <form onSubmit={save} noValidate autoComplete="off" className="flex-1 flex flex-col">   {/* save() checks every field, all at once (QA 2026-12-13, 3-23) */}
             <div className="px-6 py-5 space-y-5 flex-1">
               <div>
                 <label className="label"><T>Devotee (optional — leave blank for walk-in)</T></label>
@@ -652,7 +666,7 @@ export default function Donations() {
                     // balance kept in Litres; pieces are whole numbers, weights / volumes may have decimals (2026-11-15)
                     const whole = fundCat?.tracking === 'Tagged' || /^(nos|pieces?|packet|count|number)$/i.test((fundCat?.unit || '').trim())
                     return (<>
-                      <div data-err-field="quantity"><label className="label"><T>Quantity *</T></label><NumberField required step={whole ? '1' : '0.001'} min={whole ? '1' : '0.001'} max="999999" allowDecimal={!whole} value={drawer.quantity} onChange={(e) => { setDrawer({ ...drawer, quantity: e.target.value }); clearErr('quantity') }} /><ErrText f="quantity" /></div>
+                      <div data-err-field="quantity"><label className="label"><T>Quantity *</T></label><NumberField required step={whole ? '1' : '0.01'} min={whole ? '1' : '0.01'} max="999999" allowDecimal={!whole} value={drawer.quantity} onChange={(e) => { setDrawer({ ...drawer, quantity: e.target.value }); clearErr('quantity') }} /><ErrText f="quantity" /></div>
                       <div><label className="label"><T>Unit</T></label><div className="input bg-gray-50 text-gray-700">{fundCat?.unit ? tr(fundCat.unit) : '—'}</div></div>
                     </>)
                   })()}
@@ -730,6 +744,7 @@ export default function Donations() {
           <div onClick={(e) => e.stopPropagation()} className="w-full max-w-lg my-auto">
             <div id="print-area">
               <Receipt title={tr("Donation Receipt")} titleTe="విరాళం రసీదు" no={printDoc.receipt_no} subNo={fmtDate(printDoc.donated_on)} subNoLabel="Date"
+                showTerms={false}   // the pooja-ticket terms do not apply to a donation (QA 2026-12-13, 3-16)
                 {...(printDoc.donation_type === 'Material'
                   ? (printDoc.est_value != null
                     ? { amount: printDoc.est_value, amountLabel: 'Estimated Value',
@@ -742,7 +757,7 @@ export default function Donations() {
                   { en: 'Type', value: TYPE_LABEL[printDoc.donation_type], valueTe: te(printDoc.donation_type) },
                   ...(printDoc.donation_type === 'Material' && printDoc.quantity ? [{ en: metalOf(printDoc.fund) && isGrams(printDoc.unit) ? 'Weight' : 'Quantity', value: `${num(printDoc.quantity)} ${printDoc.unit || ''}`.trim() }] : [{ en: 'Payment Mode', value: printDoc.mode === 'UPI/QR Code' ? 'Online' : printDoc.mode }]),
                   ...(printDoc.item_desc ? [{ en: 'Item', value: printDoc.item_desc }] : []),
-                  ...(printDoc.txn_ref ? [{ en: 'Transaction', value: printDoc.txn_ref, valueTe: printDoc.txn_ref }] : []),
+                  ...(printDoc.txn_ref ? [{ en: printDoc.mode === 'Cheque' ? 'Cheque No.' : 'Transaction', value: printDoc.txn_ref, valueTe: printDoc.txn_ref }] : []),
                   // the donor's PAN (masked by the API, like every PAN it returns) — needed on an 80G receipt
                   ...(printDoc.pan ? [{ en: 'PAN', value: printDoc.pan, valueTe: printDoc.pan }] : []),
                   { en: 'Tax Exemption', value: printDoc.g80 ? tr('Eligible (80G)') : '—' },

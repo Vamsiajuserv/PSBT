@@ -139,7 +139,7 @@ export default function StoresOverview() {
                       ? <Link to={itemPath(a.ref)} className="font-mono text-[0.8125rem] font-semibold text-maroon-700 hover:underline">{a.ref}</Link>
                       : <span className="font-mono text-[0.8125rem] font-semibold text-gray-700">{a.ref}</span>}
                     <b className="text-[0.8125rem] text-gray-800">{tr(a.action)}</b>
-                    {a.detail && <span className="text-[0.8125rem] text-gray-600 min-w-0 flex-1">{a.action === 'Written off' && !/^Lost — /.test(a.detail) ? tr(a.detail) : storeDetail(a.detail)}</span>}
+                    {a.detail && <span className="text-[0.8125rem] text-gray-600 min-w-0 flex-1">{storeDetail(a.detail)}</span>}
                     <span className="text-[0.6875rem] text-gray-500 whitespace-nowrap ml-auto">{fmtStamp(a.at)} · {staffName(a.by)}</span>
                   </li>
                 ))}

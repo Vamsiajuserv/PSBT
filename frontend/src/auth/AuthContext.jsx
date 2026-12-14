@@ -1,9 +1,13 @@
-import React, { createContext, useContext, useEffect, useState } from 'react'
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
 import { AuthAPI, getToken, setToken } from '../api/client.js'
+import { toast } from '../components/common/Dialog.jsx'
 
 const AuthCtx = createContext(null)
 const USER_KEY = 'psbt_user'
+// Why this tab was signed out / switched, shown once on the login page or as a toast (QA 2026-12-13, 1-4 / 1-15)
+export const LOGOUT_REASON_KEY = 'psbt_logout_reason'
+const SWITCH_NOTICE_KEY = 'psbt_switch_notice'
 
 function loadUser() {
   try { return JSON.parse(localStorage.getItem(USER_KEY)) } catch { return null }
@@ -12,6 +16,8 @@ function loadUser() {
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(loadUser)
   const [ready, setReady] = useState(false)
+  const userRef = useRef(user)
+  userRef.current = user
 
   // On boot, if we have a token, confirm it's still valid.
   useEffect(() => {
@@ -33,9 +39,36 @@ export function AuthProvider({ children }) {
         if (alive) signOut()
       }
       if (alive) setReady(true)
+      const notice = sessionStorage.getItem(SWITCH_NOTICE_KEY)
+      if (alive && notice) {
+        sessionStorage.removeItem(SWITCH_NOTICE_KEY)
+        setTimeout(() => toast(notice, 'info'), 0)
+      }
     }
     boot()
     return () => { alive = false }
+  }, [])
+
+  // One browser, one signed-in staff member (QA 2026-12-13, 1-4). The session (token + user) is shared by
+  // every tab, so when another tab signs out or signs in as someone else this tab follows at once — it
+  // must never show one person's menu while acting as another.
+  useEffect(() => {
+    function onStorage(e) {
+      if (e.storageArea !== localStorage || (e.key !== USER_KEY && e.key !== null)) return
+      const next = loadUser()
+      const cur = userRef.current
+      if (!next) {
+        if (cur) sessionStorage.setItem(LOGOUT_REASON_KEY, 'You were signed out in another tab.')
+        setUser(null)       // RequireAuth sends a staff screen to the login page
+      } else if (cur && cur.id !== next.id) {
+        sessionStorage.setItem(SWITCH_NOTICE_KEY, 'Someone signed in as another user in another tab — this tab now shows that user.')
+        window.location.replace('/admin')      // fresh start: the old user's menus, lists and filters go
+      } else {
+        setUser(next)       // same person (e.g. a new token after a password change) or a sign-in elsewhere
+      }
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
   }, [])
 
   function applyUser(u) {

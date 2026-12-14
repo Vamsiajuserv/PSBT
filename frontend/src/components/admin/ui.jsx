@@ -226,6 +226,23 @@ export function KpiGrid({ children, className, variant = 'strip', label, ...rest
 }
 
 // Filters on a phone fold behind one "Filters (n)" button; on a tablet / laptop they show as before.
+// Which receipts a money register lists (QA 2026-12-13, 3-17): the valid ones (default), only the voided
+// ones, or all — voided rows are shown greyed with their reason and never counted. Applies at once.
+export function VoidedChips({ value = '', onChange }) {
+  const { t } = useLang()
+  const opts = [['', 'Valid receipts'], ['voided', 'Voided'], ['all', 'All']]
+  return (
+    <div role="group" aria-label={t('Receipts shown')} className="px-5 pb-3 -mt-1 flex flex-wrap items-center gap-1.5">
+      <span className="text-[0.75rem] text-gray-500 mr-1">{t('Show')}:</span>
+      {opts.map(([v, l]) => (
+        <button key={v || 'valid'} type="button" aria-pressed={value === v} onClick={() => value !== v && onChange(v)}
+          className={`px-3 py-1 rounded-full text-[0.75rem] font-semibold border ${value === v ? 'bg-maroon-700 text-cream border-maroon-700' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'}`}>
+          {t(l)}</button>
+      ))}
+    </div>
+  )
+}
+
 export function FilterPanel({ active = 0, children, className = '' }) {
   const { t } = useLang()
   const [open, setOpen] = React.useState(false)
@@ -328,6 +345,11 @@ export const Td = ({ children, className = '' }) => <td className={`px-4 py-3.5 
 
 // Server-side pager. Renders as two siblings (count + controls) so it drops into
 // a `flex items-center justify-between` footer. Buttons enable/disable off total.
+// "1 entries" → "1 entry", "1 pieces" → "1 piece" (QA 2026-12-13, 5-20) — plain English words only;
+// a Telugu or a longer label stays as it is
+export const singular = (u) => (typeof u !== 'string' || !/^[a-z]+( [a-z]+)*$/.test(u) ? u
+  : u.endsWith('ies') ? `${u.slice(0, -3)}y` : u.endsWith('ses') ? u.slice(0, -2) : u.endsWith('s') ? u.slice(0, -1) : u)
+
 export function Pager({ page, size, total, onPage, unit = 'records' }) {
   const { t } = useLang()
   const pageCount = Math.max(1, Math.ceil((total || 0) / size))
@@ -339,7 +361,7 @@ export function Pager({ page, size, total, onPage, unit = 'records' }) {
   const btn = 'px-3 h-8 rounded-lg border border-gray-200 text-[0.75rem] sm:text-[0.8125rem] text-gray-600 disabled:opacity-40 hover:border-maroon-300 focus:outline-none focus:ring-2 focus:ring-maroon-500 focus:ring-offset-1'
   return (
     <>
-      <span className="text-[0.75rem] sm:text-[0.8125rem] text-gray-500">{t('Showing')} {from} {t('to')} {to} {t('of')} {num(total)} {t(unit)}</span>
+      <span className="text-[0.75rem] sm:text-[0.8125rem] text-gray-500">{t('Showing')} {from} {t('to')} {to} {t('of')} {num(total)} {total === 1 && t(unit) === unit ? singular(unit) : t(unit)}</span>
       {total > 0 && <nav className="flex items-center gap-1 sm:gap-1.5" role="navigation" aria-label={t('Pagination')}>
         <button disabled={page <= 1} onClick={() => go(page - 1)} aria-label={t('Previous page')} className={btn}>{t('Previous')}</button>
         <span className="px-2 sm:px-3 h-8 grid place-items-center rounded-lg bg-maroon-700 text-cream text-[0.75rem] sm:text-[0.8125rem] font-semibold" aria-current="page">{page} / {pageCount}</span>

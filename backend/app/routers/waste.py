@@ -1,10 +1,12 @@
 """Waste Material Sales — vendor register, weighing, sale, payment."""
+import math
+import re
 from datetime import date
 import decimal
 from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import func, or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from .. import staff_alerts
 from ..database import get_db
@@ -14,9 +16,10 @@ from ..security import RequireModule, RequireModuleOrRole, RequireRole, require_
 from ..helpers import (gen_code, next_code_seq, assert_positive, assert_txn_date_open, assert_utr, ist_now, ist_today,
                        assert_not_after_now, IST_OFFSET,
                        validate_pagination, sort_expr, apply_column_filters)
-from ..helpers import ist_paid_day, ist_date_of
+from ..helpers import ist_paid_day, ist_date_of, EXPORT_MAX_SIZE
 from ..security import ADMIN_ROLES
 from ..helpers import clean_mobile  # mobile / email format (2026-11-26)
+from ..helpers import to_number, to_int, clean_text, to_bool, MAX_MONEY   # one input rule (QA 2026-12-13, group C)
 from ..committee import pick_member, check_approver, by_label   # one chosen member approves (2026-12-10)
 
 router = APIRouter(prefix="/api/waste", tags=["waste"])
@@ -27,12 +30,28 @@ write = RequireModule("Counter", write=True)
 committee = RequireRole("Committee")
 
 
+# A stored NaN / Infinity (QA 2026-12-13, 4-2: saved before the rule) must never break a list or a total:
+# sums leave such rows out (NaN sorts above every number in Postgres) and rows show 0.
+_FINITE_AMOUNT = (WasteSale.amount < 10 ** 10) & (WasteSale.amount > -(10 ** 10))
+
+
+def _num(x) -> float:
+    try:
+        v = float(x) if x is not None else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+    return v if math.isfinite(v) else 0.0
+
+
 @router.get("/stats")
 def stats(db: Session = Depends(get_db), user=Depends(read)):
     today = ist_today()
     stamp = ist_paid_day(WasteSale.paid_at, WasteSale.created_at)
-    total_amount = float(db.query(func.coalesce(func.sum(WasteSale.amount), 0)).filter(WasteSale.status != "Void").scalar() or 0)
-    today_amount = float(db.query(func.coalesce(func.sum(WasteSale.amount), 0)).filter(WasteSale.status != "Void", stamp == today).scalar() or 0)
+    # Money = paid and not voided — the Daily Closing rule; a rejected sale is still counted until the
+    # Administrator voids it, the vendor paid (app/money.py, QA 2026-12-13, 4-8)
+    from ..money import waste_live
+    total_amount = _num(db.query(func.coalesce(func.sum(WasteSale.amount), 0)).filter(waste_live(), _FINITE_AMOUNT).scalar())
+    today_amount = _num(db.query(func.coalesce(func.sum(WasteSale.amount), 0)).filter(waste_live(), _FINITE_AMOUNT, stamp == today).scalar())
     today_txns = db.query(func.count(WasteSale.id)).filter(stamp == today).scalar() or 0
     total_records = db.query(func.count(WasteSale.id)).scalar() or 0
     # Verification stats
@@ -99,7 +118,7 @@ def _vendor(v: WasteVendor) -> dict:
 def _sale(s: WasteSale) -> dict:
     return {"id": s.id, "code": s.code, "buyer_name": s.vendor_name, "vendor_name": s.vendor_name,
             "mobile": s.mobile, "material": s.material, "unit": s.unit or "Kilogram (kg)",
-            "weight_kg": float(s.weight_kg), "rate": float(s.rate), "amount": float(s.amount), "void_reason": s.void_reason,
+            "weight_kg": _num(s.weight_kg), "rate": _num(s.rate), "amount": _num(s.amount), "void_reason": s.void_reason,
             "mode": s.mode, "txn_ref": s.txn_ref,
             "paid_at": s.paid_at.isoformat() if s.paid_at else None,
             "verified_by": s.verified_by, "verification_status": s.verification_status or "Pending",
@@ -142,17 +161,30 @@ def list_vendors_master(q: str = "", status: str = "", db: Session = Depends(get
     return {"items": [_vendor(v) for v in query.order_by(WasteVendor.id.desc()).all()]}
 
 
+def _vendor_name(db: Session, name, phone, skip_id: int | None = None) -> str:
+    """Name required (trimmed, ≤ 120 letters); the same name + mobile twice is one vendor (QA 2026-12-13, 4-11)."""
+    name = clean_text(name, "Vendor name", max_len=120)
+    q = db.query(WasteVendor).filter(func.lower(WasteVendor.name) == name.lower(), WasteVendor.active.is_(True))
+    q = q.filter(WasteVendor.phone == phone) if phone else q.filter(or_(WasteVendor.phone.is_(None), WasteVendor.phone == ""))
+    if skip_id is not None:
+        q = q.filter(WasteVendor.id != skip_id)
+    hit = q.first()
+    if hit:
+        raise HTTPException(409, f"This vendor is already in the list ({hit.code}).")
+    return name
+
+
 @router.post("/vendors")
 def create_vendor(body: dict, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
-    # Validate required fields
-    name = (body.get("name") or "").strip()
-    if not name:
-        raise HTTPException(400, "Vendor name is required")
+    # Validate everything before anything is written (QA 2026-12-13, 4-11)
+    phone = clean_mobile(body.get("phone"))
+    name = _vendor_name(db, body.get("name"), phone)
+    active = to_bool(body["active"], "Active") if body.get("active") is not None else True
+    materials = _vendor_materials(db, body.get("material_types"))
     # Use atomic counter to avoid duplicate code issues after deletions
     max_id = db.query(func.max(WasteVendor.id)).scalar() or 0
     seq = next_code_seq(db, "waste_vendor", max_id)
-    v = WasteVendor(code=gen_code("WV", seq, 2), name=name, phone=clean_mobile(body.get("phone")),
-                    material_types=_vendor_materials(db, body.get("material_types")), active=body.get("active", True))
+    v = WasteVendor(code=gen_code("WV", seq, 2), name=name, phone=phone, material_types=materials, active=active)
     db.add(v); db.commit(); db.refresh(v)
     log_action(db, username=user.username, action="CREATE", entity="WasteVendor", detail=v.name, ip=client_ip(request))
     return _vendor(v)
@@ -163,13 +195,14 @@ def update_vendor(vid: int, body: dict, request: Request, db: Session = Depends(
     v = db.get(WasteVendor, vid)
     if not v:
         raise HTTPException(404, "Vendor not found")
-    if "phone" in body:
-        body["phone"] = clean_mobile(body["phone"])
-    for k in ("name", "phone", "active"):
-        if k in body:
-            setattr(v, k, body[k])
-    if "material_types" in body:
-        v.material_types = _vendor_materials(db, body["material_types"], existing=v.material_types)
+    # Only the fields sent change; each is checked like on create (QA 2026-12-13, 4-11)
+    phone = clean_mobile(body["phone"]) if "phone" in body else v.phone
+    active = to_bool(body["active"], "Active") if "active" in body else v.active
+    name = _vendor_name(db, body["name"] if "name" in body else v.name, phone, skip_id=v.id) \
+        if ("name" in body or "phone" in body or ("active" in body and active)) else v.name
+    materials = _vendor_materials(db, body["material_types"], existing=v.material_types) \
+        if "material_types" in body else v.material_types
+    v.name, v.phone, v.active, v.material_types = name, phone, active, materials
     db.commit(); db.refresh(v)
     log_action(db, username=user.username, action="UPDATE", entity="WasteVendor", detail=v.name, ip=client_ip(request))
     return _vendor(v)
@@ -186,6 +219,10 @@ def delete_vendor(vid: int, request: Request, db: Session = Depends(get_db), use
     log_action(db, username=user.username, action="DELETE", entity="WasteVendor", detail=v.name, ip=client_ip(request))
     db.delete(v)
     db.commit()
+
+
+# The units the Other Sales form offers (WasteSales.jsx / WasteMaterialMaster.jsx UNITS)
+SALE_UNITS = ("Kilogram (kg)", "Tonne", "Piece", "Bundle")
 
 
 # Column mapping for server-side sorting (Waste Sales)
@@ -215,9 +252,10 @@ def list_sales(q: str = "", material: str = "", mode: str = "",
                sort_by: str = "", sort_dir: str = "desc", col_filters: str = "",
                page: int = 1, size: int = 50,
                db: Session = Depends(get_db), user=Depends(read)):
-    # Validate pagination parameters (DoS prevention)
-    page, size = validate_pagination(page, size)
-    query = db.query(WasteSale)
+    # Validate pagination parameters (DoS prevention); the export asks for every row (QA 2026-12-13, 4-20)
+    page, size = validate_pagination(page, size, max_size=EXPORT_MAX_SIZE)
+    # the chosen committee member is read per row by _sale(): load it with the rows, not one query each (4-20)
+    query = db.query(WasteSale).options(joinedload(WasteSale.committee_member))
     if q:
         like = f"%{q}%"
         query = query.filter((WasteSale.vendor_name.ilike(like)) | (WasteSale.mobile.ilike(like)) | (WasteSale.code.ilike(like)))
@@ -246,7 +284,9 @@ def list_sales(q: str = "", material: str = "", mode: str = "",
         query = query.order_by(WasteSale.paid_at.desc().nullslast(), WasteSale.id.desc())
 
     rows = query.offset((page - 1) * size).limit(size).all()
-    total_amount = float(db.query(func.coalesce(func.sum(WasteSale.amount), 0)).scalar() or 0)
+    # The money of the filtered rows, voided ones left out (QA 2026-12-13, 4-2)
+    total_amount = _num(query.order_by(None).filter(WasteSale.status != "Void", _FINITE_AMOUNT)
+                        .with_entities(func.coalesce(func.sum(WasteSale.amount), 0)).scalar())
     return {"total": total, "total_amount": total_amount, "items": [_sale(s) for s in rows]}
 
 
@@ -267,15 +307,37 @@ def create_sale(body: dict, request: Request, db: Session = Depends(get_db), use
         raise HTTPException(422, "Enter the buyer's name.")
     if len(buyer) > 120:
         raise HTTPException(422, "The buyer's name can be at most 120 letters.")
-    try:
-        weight = Decimal(str(body["weight_kg"]))
-        rate = Decimal(str(body["rate"]))
-    except (ValueError, TypeError, decimal.InvalidOperation):
-        raise HTTPException(422, "Invalid weight or rate value")
-    assert_positive(weight, "Weight")
-    assert_positive(rate, "Rate")
+    if not re.search(r"[^\W\d_]", buyer):     # digits only = a mobile typed in — same as Auction / Open Sale (4-16)
+        raise HTTPException(422, "Enter the buyer's name in letters — it goes on the receipt.")
+    # Real numbers only — "NaN" / "Infinity" / too big / more decimals than are kept are refused
+    # BEFORE anything is written (QA 2026-12-13, 4-2 / 4-12)
+    weight = to_number(body["weight_kg"], "Weight", places=2, max_value=1_000_000)
+    rate = to_number(body["rate"], "Rate", places=2, max_value=MAX_MONEY)
     # Amount is always weight × rate — never trusted from the client.
-    amount = weight * rate
+    amount = (weight * rate).quantize(Decimal("0.01"), rounding=decimal.ROUND_HALF_UP)
+    if amount > MAX_MONEY:
+        raise HTTPException(422, "The amount (weight × rate) is too large.")
+    assert_positive(amount, "Amount")
+    # Material from the Other Material Master, active only (flows doc section 7; QA 2026-12-13, 4-5)
+    mat_name = str(body["material"]).strip()
+    mat = db.query(WasteMaterial).filter(func.lower(WasteMaterial.name) == mat_name.lower()).first()
+    if not mat:
+        raise HTTPException(422, "Choose a material from Other Material Master.")
+    if not mat.active:
+        raise HTTPException(422, "This material is switched off in Other Material Master — choose another one.")
+    # Unit: one of the screen's units, or the material's own unit from the master (≤ 20 letters)
+    unit = str(body.get("unit") or mat.unit or "Kilogram (kg)").strip()
+    if unit not in SALE_UNITS and unit != (mat.unit or ""):
+        raise HTTPException(422, "Choose the unit from the list.")
+    # Vendor (optional): must exist and be active (QA 2026-12-13, 4-5)
+    vendor_id = to_int(body.get("vendor_id"), "Vendor", min_value=1, required=False)
+    if vendor_id is not None:
+        vendor = db.get(WasteVendor, vendor_id)
+        if not vendor:
+            raise HTTPException(404, "Vendor not found")
+        if not vendor.active:
+            raise HTTPException(422, "This vendor is switched off — choose an active vendor.")
+    mobile = clean_mobile(body.get("mobile"))
     mode = body.get("mode") or "Cash"
     if mode not in ("Cash", "UPI/QR Code"):
         raise HTTPException(422, "Choose Cash or Online as the payment mode.")
@@ -306,12 +368,11 @@ def create_sale(body: dict, request: Request, db: Session = Depends(get_db), use
     member = pick_member(db, body.get("committee_member_id"), "Choose the committee member who will verify this sale.")
     year = paid_dt.year
     seq = next_code_seq(db, "waste_sale", db.query(func.max(WasteSale.id)).scalar() or 0)
-    vendor_id = body.get("vendor_id")
     s = WasteSale(code=f"WMS-{year}-{str(seq).zfill(4)}",
-                  vendor_id=(int(vendor_id) if vendor_id not in (None, "") else None),
+                  vendor_id=vendor_id,
                   vendor_name=buyer,
-                  mobile=clean_mobile(body.get("mobile")), material=body["material"],
-                  unit=body.get("unit", "Kilogram (kg)"), weight_kg=weight, rate=rate, amount=amount,
+                  mobile=mobile, material=mat.name,
+                  unit=unit, weight_kg=weight, rate=rate, amount=amount,
                   mode=mode, txn_ref=ref, paid_at=paid_dt, payment_ref=ref,
                   verification_status="Pending", committee_member_id=member.id,
                   status="Paid", created_by=user.username)
@@ -340,16 +401,23 @@ def delete_sale(sid: int, body: DonationVoidIn, request: Request, db: Session = 
 
 
 # ── Committee Verification ──────────────────────────────────────────────────
+def _locked_sale(db: Session, sid: int) -> WasteSale:
+    s = db.query(WasteSale).filter(WasteSale.id == sid).with_for_update().populate_existing().first()
+    if not s:
+        raise HTTPException(404, "Sale not found")
+    return s
+
+
 @router.put("/sales/{sid}/verify")
 def verify_sale(sid: int, body: dict, request: Request, db: Session = Depends(get_db), user=Depends(committee)):
     from datetime import datetime, timezone
-    s = db.get(WasteSale, sid)
-    if not s:
-        raise HTTPException(404, "Sale not found")
+    s = _locked_sale(db, sid)
     if s.status == "Void":
-        raise HTTPException(400, "Cannot verify a voided sale")
-    if s.verification_status == "Verified":
-        raise HTTPException(400, "Sale already verified")
+        raise HTTPException(409, "Cannot verify a voided sale")
+    # Decided once (QA 2026-12-13, 4-10 / 4-14): a rejected sale is not verified later, and two verifies
+    # sent together give one decision (the row is locked)
+    if s.verification_status in ("Rejected", "Verified"):
+        raise HTTPException(409, f"This sale is already {s.verification_status.lower()}.")
     # Never the person who recorded it; only the member chosen (or the Administrator on their behalf)
     on_behalf = check_approver(db, user, s.committee_member_id, recorded_by=s.created_by,
                                self_msg="The person who recorded the sale cannot verify it — a different committee member must attest.")
@@ -368,17 +436,17 @@ def verify_sale(sid: int, body: dict, request: Request, db: Session = Depends(ge
 @router.put("/sales/{sid}/reject")
 def reject_sale(sid: int, body: dict, request: Request, db: Session = Depends(get_db), user=Depends(committee)):
     from datetime import datetime, timezone
-    s = db.get(WasteSale, sid)
-    if not s:
-        raise HTTPException(404, "Sale not found")
+    s = _locked_sale(db, sid)
     if s.status == "Void":
-        raise HTTPException(400, "Cannot reject a voided sale")
+        raise HTTPException(409, "Cannot reject a voided sale")
     # Decided once — a second rejection would alert Counter Staff + Administrator again (2026-12-08)
     if s.verification_status in ("Rejected", "Verified"):
         raise HTTPException(409, f"This sale is already {s.verification_status.lower()}.")
-    reason = (body.get("reason") or "").strip()
+    reason = (body.get("reason") or "").strip() if isinstance(body.get("reason"), (str, type(None))) else ""
     if not reason:
         raise HTTPException(422, "Rejection reason is required")
+    if len(reason) > 300:   # the column holds 300 (QA 2026-12-13, 4-12)
+        raise HTTPException(422, "The reason can be at most 300 letters.")
     # Never the person who recorded it; only the member chosen (or the Administrator on their behalf)
     on_behalf = check_approver(db, user, s.committee_member_id, recorded_by=s.created_by,
                                self_msg="The person who recorded the sale cannot reject it — a different committee member must review.")

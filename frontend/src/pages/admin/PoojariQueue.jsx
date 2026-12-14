@@ -253,7 +253,7 @@ export default function PoojariQueue() {
       lines.push([r.performed_on || startDate, r.time_slot || '', q(r.pooja), r.plan || '', q(r.devotee_name), ...(withMobile ? [r.mobile || ''] : []),
         r.ticket_no || r.booking_code || '', q(poojariOf(r)), statusOf(r)].join(','))
     }
-    const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' }))
+    const url = URL.createObjectURL(new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' }))
     const a = document.createElement('a')
     a.href = url
     a.download = `Pooja_Queue_${startDate}${startDate !== endDate ? `_to_${endDate}` : ''}.csv`

@@ -8,16 +8,32 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import Poojari, Booking, BookingPerformance
 from ..schemas import PoojariCreate, PoojariUpdate
-from ..security import RequireModule, require_admin, log_action, client_ip
+from ..security import RequireModule, RequireRole, require_admin, log_action, client_ip
 from ..helpers import gen_code, ist_today, ist_now, normalize_slot, parse_slot_bounds
 from .almanac import off_tithi_ids
 from ..helpers import clean_mobile  # mobile / email format (2026-11-26)
+from ..helpers import clean_text   # one input rule (QA 2026-12-13, group C)
 
 router = APIRouter(prefix="/api/poojaris", tags=["poojaris"])
 
 # Allow Counter module for read (needed for Counter billing page)
 read = RequireModule("Bookings", "Counter")
 write = RequireModule("Bookings", write=True)
+# Assigning / unassigning a booking's poojari: the Administrator and Counter Staff only, as on the screens
+# (Bookings "Assign poojari", Poojari Queue for the Administrator). The Poojari keeps Bookings write for the
+# old complete endpoint, but may not move bookings between poojaris (QA 2026-12-13, 1-3 / 2-5).
+assign_guard = RequireRole("Counter Staff")
+# A cancelled or finished booking keeps its poojari (a performance is corrected through /performer)
+CLOSED_STATUSES = ("Cancelled", "Completed")
+
+
+def _assignable_poojari(db: Session, poojari_id: int) -> Poojari:
+    p = db.get(Poojari, poojari_id)
+    if not p:
+        raise HTTPException(404, "Poojari not found")
+    if p.deleted or not p.active:
+        raise HTTPException(422, "This poojari is inactive or removed — choose an active poojari.")
+    return p
 
 
 def _dict(p: Poojari) -> dict:
@@ -56,13 +72,39 @@ def list_master(q: str = "", status: str = "", db: Session = Depends(get_db), us
     return {"items": [_dict(p) for p in query.order_by(Poojari.id.desc()).all()]}
 
 
+def _check_poojari(data: dict) -> dict:
+    """The Poojari Master form's rules on the server (QA 2026-12-13, 2-16): a name in letters (2–120,
+    no digits), Telugu name ≤ 160, specialization ≤ 160; `data` is cleaned in place."""
+    if "name" in data:
+        name = " ".join(str(data.get("name") or "").split())
+        if not name:
+            raise HTTPException(422, "Name is required")
+        if any(ch.isdigit() for ch in name):
+            raise HTTPException(422, "Name cannot contain numbers")
+        if len(name) < 2:
+            raise HTTPException(422, "Name must be at least 2 characters")
+        if len(name) > 120:
+            raise HTTPException(422, "The name can be at most 120 letters.")
+        data["name"] = name
+    if "name_te" in data:
+        data["name_te"] = clean_text(data["name_te"], "Telugu name", max_len=160, required=False)
+    if "specialization" in data:
+        data["specialization"] = clean_text(data["specialization"], "Specialization", max_len=160, required=False)
+    if "active" in data and data["active"] is None:
+        data.pop("active")                    # null = no change (the column is NOT NULL)
+    if "phone" in data:
+        data["phone"] = clean_mobile(data["phone"])
+    return data
+
+
 @router.post("")
 def create_poojari(body: PoojariCreate, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
+    data = _check_poojari(body.model_dump())
     seq = (db.query(func.count(Poojari.id)).scalar() or 0) + 1
     while db.query(Poojari).filter(Poojari.code == gen_code("PR", seq, 2)).first():
         seq += 1
-    p = Poojari(code=gen_code("PR", seq, 2), name=body.name, phone=clean_mobile(body.phone),
-                email=body.email, specialization=body.specialization,
+    p = Poojari(code=gen_code("PR", seq, 2), name=data["name"], name_te=data["name_te"], phone=data["phone"],
+                email=body.email, specialization=data["specialization"],
                 active=body.active)
     db.add(p); db.commit(); db.refresh(p)
     log_action(db, username=user.username, action="CREATE", entity="Poojari", detail=p.name, ip=client_ip(request))
@@ -74,9 +116,7 @@ def update_poojari(pid: int, body: PoojariUpdate, request: Request, db: Session 
     p = db.get(Poojari, pid)
     if not p:
         raise HTTPException(404, "Poojari not found")
-    data = body.model_dump(exclude_unset=True)
-    if "phone" in data:
-        data["phone"] = clean_mobile(data["phone"])
+    data = _check_poojari(body.model_dump(exclude_unset=True))
     for k, v in data.items():
         setattr(p, k, v)
     db.commit(); db.refresh(p)
@@ -470,22 +510,22 @@ class BulkAssignIn(BaseModel):
 
 
 @router.post("/assign-bulk")
-def assign_bulk(body: BulkAssignIn, request: Request, db: Session = Depends(get_db), user=Depends(write)):
-    """Assign a poojari to multiple bookings at once."""
+def assign_bulk(body: BulkAssignIn, request: Request, db: Session = Depends(get_db), user=Depends(assign_guard)):
+    """Assign a poojari to multiple bookings at once. Cancelled / completed bookings are left as they are."""
     if not body.booking_ids:
         raise HTTPException(400, "No booking IDs provided")
 
-    p = None
-    if body.poojari_id:
-        p = db.get(Poojari, body.poojari_id)
-        if not p:
-            raise HTTPException(404, "Poojari not found")
+    p = _assignable_poojari(db, body.poojari_id) if body.poojari_id else None
 
     assigned = 0
     skipped_expired = 0
+    skipped_closed = 0
     for bid in body.booking_ids:
         b = db.get(Booking, bid)
         if not b:
+            continue
+        if b.status in CLOSED_STATUSES:
+            skipped_closed += 1
             continue
         # DEF-002: Skip expired time slots when assigning (allow unassigning)
         if body.poojari_id and _is_slot_expired(b):
@@ -503,7 +543,7 @@ def assign_bulk(body: BulkAssignIn, request: Request, db: Session = Depends(get_
     log_action(db, username=user.username, action="UPDATE", entity="Booking",
                detail=f"Bulk assigned {p.name if p else 'none'} → {assigned} bookings", ip=client_ip(request))
     return {"ok": True, "assigned": assigned, "poojari_name": p.name if p else None,
-            "skipped_expired": skipped_expired}
+            "skipped_expired": skipped_expired, "skipped_closed": skipped_closed}
 
 
 @router.post("/performer")
@@ -536,17 +576,17 @@ def set_performer(body: PerformerIn, request: Request, db: Session = Depends(get
 
 
 @router.post("/assign")
-def assign(body: AssignIn, request: Request, db: Session = Depends(get_db), user=Depends(write)):
+def assign(body: AssignIn, request: Request, db: Session = Depends(get_db), user=Depends(assign_guard)):
     b = db.get(Booking, body.booking_id)
     if not b:
         raise HTTPException(404, "Booking not found")
+    if b.status in CLOSED_STATUSES:
+        raise HTTPException(409, "This booking is cancelled or completed — its poojari cannot be changed.")
     # DEF-002: Prevent assignment to expired time slots
     if body.poojari_id and _is_slot_expired(b):
         raise HTTPException(400, "Cannot assign poojari to an expired time slot")
     if body.poojari_id:
-        p = db.get(Poojari, body.poojari_id)
-        if not p:
-            raise HTTPException(404, "Poojari not found")
+        p = _assignable_poojari(db, body.poojari_id)
         b.poojari_id = p.id
         b.poojari_name = p.name
     else:

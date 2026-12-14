@@ -5,7 +5,7 @@
 // Store Manager + Admin, other material → Store Manager, sponsorship / annadanam / big cash →
 // Admin). If the live stream cannot connect, the bell re-reads the list every 30 seconds.
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { Bell, BellRing, CheckCheck, Volume2, VolumeX, X, Settings2, ArrowRight } from 'lucide-react'
 import { AlertsAPI, ApiError } from '../../api/client.js'
 import { tr, clock12, getLang, useLang } from '../../i18n/LanguageContext.jsx'
@@ -13,6 +13,7 @@ import { alertText, accentOf, setAlertUnread, announceAlerts, ALERTS_EVENT } fro
 
 const SOUND_KEY = 'psbt_alert_sound'
 const TOAST_MS = 9000
+const TOAST_FRESH_MS = 120000     // only alerts raised in the last 2 minutes pop up
 const POLL_MS = 30000
 
 const storeGet = (k) => { try { return localStorage.getItem(k) } catch { return null } }
@@ -48,6 +49,7 @@ function chime() {
 export default function AlertBell({ showSettingsLink = false }) {
   useLang()                                    // re-render on language change
   const navigate = useNavigate()
+  const onCounter = useLocation().pathname.startsWith('/admin/counter')
   const [items, setItems] = useState([])
   const [unread, setUnread] = useState(0)
   const [open, setOpen] = useState(false)
@@ -69,6 +71,9 @@ export default function AlertBell({ showSettingsLink = false }) {
   }, [])
 
   const addToast = useCallback((a) => {
+    // an alert replayed on (re)connect is not news — it stays in the bell, no pop-up over the screen (2-11)
+    const at = a.created_at ? Date.parse(/([zZ]|[+-]\d\d:?\d\d)$/.test(a.created_at) ? a.created_at : `${a.created_at}+05:30`) : NaN   // stored as the IST wall clock
+    if (!Number.isNaN(at) && Date.now() - at > TOAST_FRESH_MS) return
     setToasts((ts) => [a, ...ts.filter((t) => t.id !== a.id)].slice(0, 3))
     setTimeout(() => setToasts((ts) => ts.filter((t) => t.id !== a.id)), TOAST_MS)
   }, [])
@@ -208,7 +213,9 @@ export default function AlertBell({ showSettingsLink = false }) {
       )}
 
       {/* Toasts */}
-      <div className="fixed bottom-4 right-4 left-4 sm:left-auto sm:w-[22rem] z-[60] flex flex-col gap-2 pointer-events-none" aria-live="polite">
+      {/* On the Counter the bottom-right holds the Total and the Bill button: the toasts sit above it,
+          so a click meant for Bill never opens an alert (QA 2026-12-13, 2-11) */}
+      <div className={`fixed ${onCounter ? 'bottom-32' : 'bottom-4'} right-4 left-4 sm:left-auto sm:w-[22rem] z-[60] flex flex-col gap-2 pointer-events-none`} aria-live="polite">
         {toasts.map((a) => {
           const t = alertText(a)
           return (

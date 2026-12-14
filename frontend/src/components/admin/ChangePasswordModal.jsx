@@ -10,7 +10,7 @@ import { toast } from '../common/Dialog.jsx'
 import { validatePassword, getPasswordStrength } from '../../lib/validation.js'
 
 export default function ChangePasswordModal() {
-  const { user, completeLogin } = useAuth()
+  const { user, completeLogin, logout } = useAuth()
   const { t } = useLang()
   const [form, setForm] = useState({ current: '', newPwd: '', confirm: '' })
   const [showCurrent, setShowCurrent] = useState(false)
@@ -175,7 +175,7 @@ export default function ChangePasswordModal() {
           <button
             type="submit"
             disabled={!canSubmit}
-            className="w-full btn-primary py-2.5 flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+            className="w-full btn-maroon py-2.5 flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {saving ? (
               <>
@@ -189,6 +189,11 @@ export default function ChangePasswordModal() {
               </>
             )}
           </button>
+          {/* A way out for someone who does not know the temporary password (QA 2026-12-13, 1-11) */}
+          <div className="text-center mt-3">
+            <button type="button" disabled={saving} onClick={() => logout()}
+              className="text-[0.75rem] font-semibold text-maroon-600 hover:underline disabled:opacity-50"><T>Sign out</T></button>
+          </div>
         </div>
       </form>
     </div>

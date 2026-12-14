@@ -22,7 +22,7 @@ from app.routers import misc as r
 from app.routers import stores as st
 from app.routers import stock_report as rep
 from pydantic import ValidationError
-from app.schemas import (AuctionEditIn, AuctionPaymentIn, AuctionReauctionIn, AuctionRejectIn, AuctionResultIn,
+from app.schemas import (DonationVoidIn, AuctionEditIn, AuctionPaymentIn, AuctionReauctionIn, AuctionRejectIn, AuctionResultIn,
                          AuctionStockCreate, LotResultIn)
 from tests.officer_fixture import OFFICER_ID, add_officer
 
@@ -136,6 +136,36 @@ class Lots(unittest.TestCase):
         self.assertEqual((s["by_status"]["Sold"]["count"], s["by_status"]["In Store"]["count"]), (6, 4))
         self.assertEqual(s["by_status"]["Sold"]["sold_amount"], 3001.0)
         self.assertTrue(s["balanced"])
+
+    # ── two clicks at the same moment (QA 2026-12-13, 4-1 / 4-3) ──
+    def test_paid_buyer_is_never_marked_not_paying_and_back(self):
+        from tests.lock_spy import locked_tables
+        au = self.create(ids=[1, 2])
+        au = self.result(au, [{"buyer_name": "Ravi", "piece_ids": self.pid(au, "PAN-00001"), "amount": 450},
+                              {"buyer_name": "Sita", "piece_ids": self.pid(au, "PAN-00002"), "amount": 450}])
+        ravi, sita = au.sales[0].id, au.sales[1].id
+        lots.collect_sale_payment(au.id, ravi, AuctionPaymentIn(mode="Cash"), self.req, self.db, self.counter)
+        with locked_tables() as seen:
+            self.assertIn("already paid", self.status(409, lambda: lots.buyer_did_not_pay(
+                au.id, ravi, DonationVoidIn(reason="did not come"), self.req, self.db, self.admin)))
+        self.assertEqual(seen[:2], ["auctions", "auction_sales"])            # auction, then the buyer
+        lots.buyer_did_not_pay(au.id, sita, DonationVoidIn(reason="did not come"), self.req, self.db, self.admin)
+        self.assertIn("not paying", self.status(409, lambda: lots.collect_sale_payment(
+            au.id, sita, AuctionPaymentIn(mode="Cash"), self.req, self.db, self.counter)))
+        self.assertEqual((self.item(1).status, self.item(2).status), ("Sold", "In Store"))
+
+    def test_every_auction_change_locks_the_row_first(self):
+        from tests.lock_spy import locked_tables
+        au = self.create(ids=[3])
+        au = self.result(au, [{"buyer_name": "Ravi", "piece_ids": self.pid(au, "PAN-00003"), "amount": 450}], approve=False)
+        with locked_tables() as seen:
+            self.approve(au)
+        self.assertEqual(seen[0], "auctions")
+        with locked_tables() as seen:                                       # a second approval waits, then is refused
+            self.status(409, lambda: self.approve(au))
+        self.assertEqual(seen[0], "auctions")
+        moves = self.db.query(StockMovement).filter(StockMovement.item_id == 3, StockMovement.action == "Sold").count()
+        self.assertEqual(moves, 1)                                          # the outcome is applied once
 
     def test_buyer_payment_refused_once_today_is_closed(self):
         au = self.create(ids=[1, 2])
@@ -324,6 +354,60 @@ class Lots(unittest.TestCase):
         a = d["auctions"][0]
         self.assertEqual((a["code"], a["pieces"], a["sold"], a["unsold"], a["amount"], a["paid"]), (au.code, 3, 1, 2, 1000.0, "1/1"))
         self.assertEqual(d["remaining"][0]["unsold_before"], ["PAN-00002 (×1)", "PAN-00003 (×1)"])
+
+    # ── QA 2026-12-13 group L ──
+    def test_buyer_amount_split_in_proportion_to_each_base(self):
+        """4-13: ₹333.33 for a base-100 and a base-150 piece is 133.33 / 200.00, not 166.66 / 166.67."""
+        au = self.create(ids=[1, 2], prices={1: 100, 2: 150})
+        au = self.result(au, [{"buyer_name": "Ravi", "piece_ids": self.pid(au, "PAN-00001", "PAN-00002"), "amount": "333.33"}])
+        got = {p.tag_id: p.sold_amount for p in au.pieces}
+        self.assertEqual(got, {"PAN-00001": Decimal("133.33"), "PAN-00002": Decimal("200.00")})
+        self.assertEqual(sum(got.values()), Decimal("333.33"))                          # every paisa kept
+        self.assertEqual(float(self.item(2).sold_amount), 200.0)
+        # the movement and history keep the paise (4-15)
+        moves = [m.detail for m in self.db.query(StockMovement).filter(StockMovement.item_id == 1, StockMovement.action == "Sold")]
+        self.assertTrue(any("₹133.33" in d for d in moves), moves)
+        self.assertIn("for \\u20b9333.33", au.history)                                  # JSON-escaped ₹
+
+    def test_split_by_base_helper(self):
+        P = lambda b: SimpleNamespace(base_price=b)
+        self.assertEqual(lots.split_by_base(Decimal("100"), [P(1), P(1), P(1)]),
+                         [Decimal("33.33"), Decimal("33.33"), Decimal("33.34")])
+        self.assertEqual(lots.split_by_base(Decimal("600"), [P(100), P(500)]), [Decimal("100.00"), Decimal("500.00")])
+        self.assertEqual(lots.split_by_base(Decimal("10"), [P(0), P(0)]), [Decimal("5.00"), Decimal("5.00")])   # no base: equal
+        self.assertEqual(lots.split_by_base(Decimal("10"), []), [])
+
+    def test_money_text_keeps_paise_and_indian_grouping(self):
+        """4-15: history / audit / movement text never rounds to whole rupees."""
+        from app.helpers import inr_text
+        self.assertEqual([inr_text(633.33), inr_text(150000), inr_text("166.665"), inr_text(None), inr_text(-12.5)],
+                         ["₹633.33", "₹1,50,000", "₹166.67", "₹0", "-₹12.50"])
+        self.assertEqual((lots._inr(Decimal("633.33")), r._inr(120)), ("₹633.33", "₹120"))
+
+    def test_base_price_and_amount_have_at_most_two_decimals(self):
+        """4-16: 100.555 used to be stored as 100.56."""
+        with self.assertRaises(ValidationError) as cm:
+            stock([1], base="100.555")
+        self.assertIn("at most 2 digits", str(cm.exception))
+        stock([1], base="100.55")                                                        # two decimals: fine
+        with self.assertRaises(ValidationError):
+            LotResultIn(lines=[{"buyer_name": "Ravi", "buyer_mobile": "9000000101", "piece_ids": [1], "amount": "450.001"}])
+        from app.routers import open_sale as osr
+        with self.assertRaises(ValidationError):
+            osr.MoveIn(piece_ids=[1], price="10.555")
+        with self.assertRaises(ValidationError):
+            osr.PriceIn(price="10.555")
+        self.assertEqual(osr.PriceIn(price="10.55").price, Decimal("10.55"))
+
+    def test_all_list_leaves_out_voided_auctions_like_the_all_count(self):
+        """4-17: a voided auction showed in "All" with its winner and amount; the All chip (stats.total) did not count it."""
+        keep, gone = self.create(ids=[1]), self.create(ids=[2])
+        r.delete_auction(gone.id, self.req, self.db, self.admin)
+        listed = r.list_auctions(db=self.db, user=self.admin)
+        self.assertEqual([a["code"] for a in listed["items"]], [keep.code])
+        self.assertEqual(listed["total"], r.auction_stats(self.db, self.admin)["total"])
+        voided = r.list_auctions(status="Void", db=self.db, user=self.admin)              # still findable on purpose
+        self.assertEqual([a["code"] for a in voided["items"]], [gone.code])
 
 
 if __name__ == "__main__":

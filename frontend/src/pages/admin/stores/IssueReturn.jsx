@@ -87,6 +87,8 @@ export default function IssueReturn() {
                         ? <span className="ml-1.5 text-[0.6875rem] font-semibold text-amber-700 whitespace-nowrap">{tr('Kept by poojari')} {fmtDate(parseAsUTC(l.returned_at))}</span>
                         : <span className="ml-1.5 text-[0.6875rem] font-semibold text-emerald-700 whitespace-nowrap">✓ {tr('Returned')} {fmtDate(parseAsUTC(l.returned_at))}</span>)}
                       {l.returned_at && l.condition === 'Damaged' && <span className="text-red-600"> ({tr('Damaged')})</span>}
+                      {/* a bundle line partly kept: how many came back and how many the poojari kept (QA 2026-12-13, 5-12) */}
+                      {l.returned_at && l.condition !== 'Kept' && l.kept > 0 && <span className="text-amber-700 text-[0.75rem]"> · {l.back} {tr('back')} · {l.kept} {tr('kept by poojari')}</span>}
                     </div>))}</div></td>
                   <td className="px-3 py-3 text-gray-800">{staffName(s.issued_to)}</td>
                   <td className="px-3 py-3 text-gray-700">{tr(s.purpose)}</td>

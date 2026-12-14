@@ -80,7 +80,7 @@ export default function ConsumableHistory({ items, tabs }) {
   } : undefined
   const fileCols = [['date', 'Date'], ['item', 'Item'], ['what', 'What happened'], ['ref', 'Receipt / slip'], ['detail', 'Donor / purpose'],
     ['in', 'In'], ['out', 'Out'], ['balance', 'Balance'], ['where', 'Where'], ['by', 'By']].map(([key, label]) => ({ key, label: tr(label) }))
-  const fileRows = all.map((e) => ({ date: fmtDate(e.date), item: `${tr(e.item)} (${tr(e.unit || '')})`, what: tr(whatLabel(e.what)) + (STATUS_TONE[e.status] ? ` — ${tr(e.status)}` : '') + (e.moved != null ? ` (${q3(e.moved)})` : ''),
+  const fileRows = all.map((e) => ({ date: fmtDate(e.date), item: `${tr(e.item)} (${tr(e.unit || '')})`, what: tr(e.found_in_count ? 'Found in count' : whatLabel(e.what)) + (STATUS_TONE[e.status] ? ` — ${tr(e.status)}` : '') + (e.moved != null ? ` (${q3(e.moved)})` : ''),
     ref: e.donation_code ? `${e.donation_code} · ${e.ref}` : e.ref, detail: details(e, lang),
     in: e.in != null ? q3(e.in) : e.waiting != null ? `(${q3(e.waiting)} ${tr('waiting')})` : '', out: e.out != null ? q3(e.out) : '',
     balance: q3(e.balance), where: where(e), by: staffName(e.by_name || e.by) }))
@@ -129,7 +129,7 @@ export default function ConsumableHistory({ items, tabs }) {
                 <tr key={`${e.kind}-${e.ref}-${k}`} className={off ? 'text-gray-400' : 'hover:bg-gray-50/60'}>
                   <td className="px-3 py-2.5 whitespace-nowrap">{fmtDate(e.date)}</td>
                   <td className="px-3 py-2.5 font-semibold text-gray-800">{tr(e.item)}</td>
-                  <td className="px-3 py-2.5"><Pill tone={WHAT_TONE[e.what] || 'gray'}>{tr(whatLabel(e.what))}</Pill>
+                  <td className="px-3 py-2.5"><Pill tone={WHAT_TONE[e.what] || 'gray'}>{tr(e.found_in_count ? 'Found in count' : whatLabel(e.what))}</Pill>
                     {STATUS_TONE[e.status] && <span className="ml-1"><Pill tone={STATUS_TONE[e.status]}>{tr(e.status)}</Pill></span>}
                     <div className="font-mono text-[0.8125rem] text-gray-500 mt-0.5">{sourceRef(e, e.ref)}</div></td>
                   <td className="px-3 py-2.5 text-[0.875rem]">{details(e, lang)}

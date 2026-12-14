@@ -125,7 +125,7 @@ export default function WasteSales() {
   const statusBadge = (status) => {
     const s = status || 'Pending'
     if (s === 'Verified') return <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.6875rem] font-semibold bg-emerald-50 text-emerald-700"><CheckCircle size={12} /> {tr('Verified')}</span>
-    if (s === 'Rejected') return <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.6875rem] font-semibold bg-red-50 text-red-700"><XCircle size={12} /> {tr('Rejected')}</span>
+    if (s === 'Rejected') return <span title={tr('Rejected — still counted until voided')} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.6875rem] font-semibold bg-red-50 text-red-700"><XCircle size={12} /> {tr('Rejected — still counted until voided')}</span>
     return <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[0.6875rem] font-semibold bg-amber-50 text-amber-700"><Clock size={12} /> {tr('Pending')}</span>
   }
 
@@ -138,7 +138,7 @@ export default function WasteSales() {
       setVerifyModal(null)
       load()
     } catch (ex) {
-      alert(getErrorMessage(ex, tr('Verification failed')))
+      toast(getErrorMessage(ex, tr('Verification failed')), 'error')   // the app's message, not the browser's (4-19)
     } finally { setDeciding(false) }
   }
 
@@ -151,7 +151,7 @@ export default function WasteSales() {
       setRejectModal(null); setRejectReason('')
       load()
     } catch (ex) {
-      alert(getErrorMessage(ex, tr('Rejection failed')))
+      toast(getErrorMessage(ex, tr('Rejection failed')), 'error')
     } finally { setDeciding(false) }
   }
 
@@ -324,6 +324,8 @@ export default function WasteSales() {
     setFieldErrors({})
     // Every field is checked before sending; the message shows above the buttons (FORM-RULES 2026-12-09)
     const err = !(m.buyer_name || m.vendor_name || '').trim() ? tr("Enter the buyer's name.")
+      // digits only = a mobile typed into the name box — refused like Auction / Open Sale (QA 2026-12-13, 4-16)
+      : !/\p{L}/u.test(m.buyer_name || m.vendor_name || '') ? tr("Enter the buyer's name in letters — it goes on the receipt.")
       : !(m.material || '').trim() ? tr('Material type is required')
       : !(Number(m.quantity) > 0) ? tr('Quantity must be greater than zero.')
       : !(Number(m.rate) > 0) ? tr('Rate must be greater than zero.')
@@ -360,7 +362,7 @@ export default function WasteSales() {
   }
 
   const ALL_EXPORT_COLS = [{ key: 'code', label: tr('Sale ID') }, { key: 'vendor_name', label: tr('Buyer / Vendor') }, { key: 'material', label: tr('Material') },
-    { key: 'weight_kg', label: tr('Weight (kg)') }, { key: 'rate', label: tr('Rate (₹)'), type: 'money' },
+    { key: 'weight_kg', label: tr('Quantity') }, { key: 'unit', label: tr('Unit') }, { key: 'rate', label: tr('Rate (₹)'), type: 'money' },   // units differ by material (4-21)
     { key: 'amount', label: tr('Amount (₹)'), type: 'money' }, { key: 'mode', label: tr('Mode') }]
   // Hide money columns for non-finance roles
   const EXPORT_COLS = canSeeAmounts ? ALL_EXPORT_COLS : ALL_EXPORT_COLS.filter(c => c.type !== 'money')
@@ -368,14 +370,15 @@ export default function WasteSales() {
   const dataForExport = (A.start || A.end) ? allFilteredData : displayRows
   const labelled = dataForExport.map(r => ({ ...r, mode: r.mode === 'UPI/QR Code' ? 'Online' : r.mode }))
   const exportRows = canSeeAmounts ? labelled : labelled.map(r => ({ ...r, rate: null, amount: null }))
+  // The same money rule as Daily Closing and Reports: a paid sale counts until it is voided — a
+  // rejected sale too (the vendor paid), until the Administrator voids it (QA 2026-12-13, 4-8)
   const exportTotal = canSeeAmounts ? { code: 'Total', amount: dataForExport
-    // voided and rejected sales stay listed but are not money received — keep them out of the total
-    .filter((r) => r.status !== 'Void' && r.verification_status !== 'Rejected')
+    .filter((r) => r.status === 'Paid')
     .reduce((s, r) => s + Number(r.amount || 0), 0) } : null
   return (
     <div>
       <PageTitle title={tr("Other Sales")} subtitle={tr("Record other material sales and print receipts.")}
-        actions={<span className="inline-flex items-center gap-2"><ExportButtons title={tr("Other Material Sales Register")} columns={EXPORT_COLS} rows={exportRows} total={exportTotal}
+        actions={<span className="flex !flex-wrap items-center gap-2 !shrink min-w-0"><ExportButtons title={tr("Other Material Sales Register")} columns={EXPORT_COLS} rows={exportRows} total={exportTotal}
           screen="Other Material Sales Register" start={A.start} end={A.end} available={total} filters={[['Search', A.q], ['Material', A.material], ['Payment mode', A.mode], ...colFilters(filters, sortColumns)]} />{canWrite ? <button onClick={openNewSale} className="btn-maroon !py-2.5"><Plus size={16} />{' '}<T>Record Other Material Sale</T></button> : <span className="px-2.5 py-1 rounded-full text-[0.6875rem] font-semibold bg-blue-50 text-blue-700"><T>View only</T></span>}</span>} />
 
       {user?.role !== 'Counter Staff' && (
@@ -384,7 +387,7 @@ export default function WasteSales() {
           <StatTile icon={CalendarDays} color="#059669" bg="bg-emerald-50" title={tr("Today's Sales Amount")} value={stats ? inr(stats.today_amount) : '—'} sub={`${tr('Today')} (${fmtDate(new Date().toISOString())})`} />
           <StatTile icon={Clock} color="#d97706" bg="bg-amber-50" title={tr("Pending Verification")} value={stats ? num(stats.pending) : '—'} sub={tr("Awaiting committee review")} />
           <StatTile icon={CheckCircle} color="#059669" bg="bg-emerald-50" title={tr("Verified")} value={stats ? num(stats.verified) : '—'} sub={tr("Committee approved")} />
-          <StatTile icon={Ban} color="#6b7280" bg="bg-gray-50" title={tr("Voided / Rejected")} value={stats ? num((stats.voided || 0) + (stats.rejected || 0)) : '—'} sub={tr("Cancelled records")} />
+          <StatTile icon={Ban} color="#6b7280" bg="bg-gray-50" title={tr("Voided / Rejected")} value={stats ? num((stats.voided || 0) + (stats.rejected || 0)) : '—'} sub={tr("Rejected sales stay counted until voided")} />
         </KpiGrid>
       )}
 
@@ -396,11 +399,11 @@ export default function WasteSales() {
             <div className="relative"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
               <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("Search here…")} className="input !pl-9" /></div>
           </div>
-          <div className="w-[8rem]">
+          <div className="w-[9.5rem]">
             <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>From</T></label>
             <DateField value={start} onChange={(e) => { setStart(e.target.value); if (end && e.target.value > end) setEnd('') }} className="input" />
           </div>
-          <div className="w-[8rem]">
+          <div className="w-[9.5rem]">
             <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>To</T></label>
             <DateField value={end} onChange={(e) => setEnd(e.target.value)} min={start} className="input" />
           </div>
@@ -505,7 +508,7 @@ export default function WasteSales() {
                   <label className="label"><T>Vendor</T></label>
                   <Select className="input" value={drawer.vendor_id} onChange={(e) => onVendor(e.target.value)}>
                     <option value="">{tr("Other / walk-in buyer / devotee")}</option>
-                    {vendors.map((v) => <option key={v.id} value={v.id}>{personName(v, lang)}{v.phone ? ` — ${v.phone}` : ''}</option>)}
+                    {vendors.filter((v) => v.active).map((v) => <option key={v.id} value={v.id}>{personName(v, lang)}{v.phone ? ` — ${v.phone}` : ''}</option>)}
                   </Select>
                 </div>
                 {drawer.vendor_id ? (
@@ -740,7 +743,7 @@ export default function WasteSales() {
             <div className="px-6 py-5">
               <div className="bg-gray-50 rounded-xl p-4 space-y-2 text-[0.8125rem] mb-4">
                 <div className="flex justify-between"><span className="text-gray-500"><T>Buyer</T>:</span><span className="font-semibold text-gray-800">{staffName(rejectModal.buyer_name)}</span></div>
-                <div className="flex justify-between"><span className="text-gray-500"><T>Material</T>:</span><span className="text-gray-700">{matLabel(rejectModal.material)} — {money2(rejectModal.weight_kg)} {unitShort(rejectModal.unit)}</span></div>
+                <div className="flex justify-between"><span className="text-gray-500"><T>Material</T>:</span><span className="text-gray-700">{matLabel(rejectModal.material)} — {money2(rejectModal.weight_kg)} {tr(unitShort(rejectModal.unit))}</span></div>
                 <div className="flex justify-between"><span className="text-gray-500"><T>Amount</T>:</span><span className="font-semibold text-gray-800">₹{money2(rejectModal.amount)}</span></div>
               </div>
               <label className="label"><T>Rejection Reason *</T></label>

@@ -35,7 +35,6 @@ export default function ManualEntries() {
   const { lang } = useLang()
   const canWrite = canManageStores(user)   // Store Manager + Administrator (2026-11-16)
   const isCommittee = user?.role === 'Committee' || ['Admin', 'Administrator'].includes(user?.role)
-  const rowActs = isCommittee || canWrite         // no empty Actions column for a view-only role (2026-12-08)
   const { categories, activeLocations } = useStoresMeta()
   // Tagged items are then tagged piece by piece; Quantity items just add to the Consumables balance
   const material = categories.filter((c) => c.tracking === 'Tagged' || c.tracking === 'Quantity')
@@ -62,6 +61,11 @@ export default function ManualEntries() {
   const [page, setPage] = useState(1)
   const [total, setTotal] = useState(0)
   const [rows, setRows] = useState([])
+  // Actions only when some row on this page has one — no empty column for a view-only role (2026-12-08) nor for
+  // the Committee on a page with nothing waiting (QA 2026-12-13, 5-20)
+  const canVerifyRow = (m) => isCommittee && m.status === 'Pending Verification' && canApprove(user, m, m.created_by)
+  const canTagRow = (m) => canWrite && m.status === 'Verified' && trackingOf(m.category_id) === 'Tagged' && !m.tagging?.complete
+  const rowActs = rows.some((m) => canVerifyRow(m) || canTagRow(m))
   const [loading, setLoading] = useState(true)
   const [loadErr, setLoadErr] = useState('')
   const [drawer, setDrawer] = useState(null)
@@ -100,7 +104,7 @@ export default function ManualEntries() {
       : !isQty && !drawer.location_id ? tr('Choose the store location for these pieces.')
       : isQty && drawer.expiry_date && drawer.expiry_date < todayIST() ? tr('This stock is already past its best-before date — do not add it to stock.')
       : bought && drawer.bill_date && drawer.bill_date > todayIST() ? tr('The bill date cannot be in the future.')
-      : bought && drawer.bill_no.trim() && drawer.bill_date && drawer.bill_date < addDaysISO(todayIST(), -BILL_BACK_DAYS) ? tr('The bill date can be at most {n} days back.').replace('{n}', BILL_BACK_DAYS)
+      : bought && drawer.bill_date && drawer.bill_date < addDaysISO(todayIST(), -BILL_BACK_DAYS) ? tr('The bill date can be at most {n} days back.').replace('{n}', BILL_BACK_DAYS)
       : !bought && drawer.donor_mobile.trim() && !validatePhone(drawer.donor_mobile.trim()).valid ? validatePhone(drawer.donor_mobile.trim()).error
       : !bought && drawer.reason.trim().length < 5 ? tr('Enter the reason (at least 5 characters).')
       // without a bill no.: ONE committee member verifies it (2026-12-10)
@@ -115,7 +119,8 @@ export default function ManualEntries() {
         expiry_date: isQty && drawer.expiry_date ? drawer.expiry_date : null,
         committee_member_id: !(bought && drawer.bill_no.trim()) ? Number(drawer.committee_member_id) : null,
         ...(bought ? { shop_name: drawer.shop_name.trim() || null, bill_no: drawer.bill_no.trim() || null,
-          bill_date: drawer.bill_no.trim() ? drawer.bill_date || null : null, bill_amount: drawer.bill_amount !== '' ? Number(drawer.bill_amount) : null } : {}),
+          // the bill date is kept with or without a bill no. (QA 2026-12-13, 5-15: it was dropped silently)
+          bill_date: drawer.bill_date || null, bill_amount: drawer.bill_amount !== '' ? Number(drawer.bill_amount) : null } : {}),
       })
       toast(m.status === 'Verified' ? `${m.code}: ${isQty ? tr('added to Consumables.') : tr('saved — now give each piece its ID.')}`
         : `${m.code} ${tr('sent to the committee for verification.')}`)
@@ -182,25 +187,25 @@ export default function ManualEntries() {
             <tbody className="divide-y divide-gray-100">
               {rows.map((m) => (
                 <tr key={m.id} data-focus-id={m.code} className="hover:bg-gray-50/60 align-top">
-                  <td className="px-4 py-3"><div className="font-mono text-[0.78rem]">{m.code}</div><div className="text-[0.6875rem] text-gray-400">{staffName(m.created_by)} · {fmtStamp(m.created_at)}</div></td>
+                  <td className="px-4 py-3"><div className="font-mono text-[0.78rem]">{m.code}</div><div className="text-[0.6875rem] text-gray-400">{staffName(m.created_by_name || m.created_by)} · {fmtStamp(m.created_at)}</div></td>
                   <td className="px-4 py-3"><div className="font-semibold text-gray-800">{tr(m.item_name)}</div><div className="text-[0.75rem] text-gray-500">{m.quantity} {tr(m.unit || '')} · {tr(m.location || '—')}</div>
                     {m.expiry_date && <div className="text-[0.6875rem] text-amber-700">{tr('Expiry date')} {fmtDate(m.expiry_date)}</div>}</td>
                   <td className="px-4 py-3 text-gray-700">{tr(sourceLabel(m.source))}{m.donor_name && <div className="text-[0.75rem] text-gray-500">{personName({ name: m.donor_name }, lang)}</div>}
                     {m.source === BOUGHT && (m.shop_name || m.bill_no) && <div className="text-[0.75rem] text-gray-500">{[m.shop_name, m.bill_no && `${tr('Bill')} ${m.bill_no}`, m.bill_amount != null && `₹${Number(m.bill_amount).toLocaleString('en-IN')}`].filter(Boolean).join(' · ')}</div>}</td>
                   <td className="px-4 py-3 text-gray-700 max-w-[18rem]">{tr(m.reason)}</td>
                   <td className="px-4 py-3"><Pill tone={STATUS_TONE[m.status]}>{tr(m.status)}</Pill>
-                    {m.verified_by && <div className="text-[0.6875rem] text-gray-500 mt-1">{staffName(m.verified_by)}</div>}
+                    {m.verified_by && <div className="text-[0.6875rem] text-gray-500 mt-1">{staffName(m.verified_by_name || m.verified_by)}</div>}
                     {m.status === 'Pending Verification' && <ApproverNote row={m} className="mt-1" />}
                     {m.rejection_reason && <div className="text-[0.6875rem] text-red-600 mt-1">{tr(m.rejection_reason)}</div>}
                     {m.tagging && <div className={`text-[0.6875rem] mt-1 ${m.tagging.complete ? 'text-emerald-700' : 'text-amber-700'}`}>
                       {m.tagging.complete ? `✓ ${tr('All tagged')}` : `${tr('Tagged')} ${m.tagging.done} / ${m.tagging.needed}`}</div>}</td>
                   {rowActs && (
                   <td className="px-4 py-3"><div className="flex gap-1.5 flex-nowrap">
-                    {isCommittee && m.status === 'Pending Verification' && canApprove(user, m, m.created_by) && (<>
+                    {canVerifyRow(m) && (<>
                       <button onClick={() => verify(m)} title={tr('Verify')} aria-label={tr('Verify')} className="w-8 h-8 grid place-items-center rounded-lg border border-emerald-200 text-emerald-700 hover:bg-emerald-50"><CheckCircle2 size={15} /></button>
                       <button onClick={() => reject(m)} title={tr('Reject')} aria-label={tr('Reject')} className="w-8 h-8 grid place-items-center rounded-lg border border-red-200 text-red-600 hover:bg-red-50"><XCircle size={15} /></button>
                     </>)}
-                    {canWrite && m.status === 'Verified' && trackingOf(m.category_id) === 'Tagged' && !m.tagging?.complete && <button onClick={() => setTagging({ type: 'Manual', id: m.id })} title={tr('Tag items')} aria-label={tr('Tag items')} className="w-8 h-8 grid place-items-center rounded-lg border border-maroon-200 text-maroon-700 hover:bg-maroon-50"><Tag size={15} /></button>}
+                    {canTagRow(m) && <button onClick={() => setTagging({ type: 'Manual', id: m.id })} title={tr('Tag items')} aria-label={tr('Tag items')} className="w-8 h-8 grid place-items-center rounded-lg border border-maroon-200 text-maroon-700 hover:bg-maroon-50"><Tag size={15} /></button>}
                   </div></td>)}
                 </tr>
               ))}

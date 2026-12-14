@@ -996,6 +996,10 @@ class StockItem(Base):
     description = Column(String(200), nullable=True)          # "Pancha, silk border"
     details = Column(String(120), nullable=True)              # size / colour
     weight_g = Column(Numeric(12, 3), nullable=True)          # gold / silver
+    # gold / silver: the weight this piece used up of its receipt / hundi line when tagged (QA 2026-12-13, 5-2).
+    # A lower weight the Committee approves later (a loss) changes weight_g only, so the source stays fully
+    # tagged; an upward correction raises both. NULL on older rows = weight_g (stores.tagged_weight).
+    tagged_weight_g = Column(Numeric(12, 3), nullable=True)
     purity = Column(String(20), nullable=True)                # legacy: not written since 2026-11-20 (client)
     est_value = Column(Numeric(12, 2), nullable=True)
     location_id = Column(Integer, ForeignKey("store_locations.id"), nullable=True)
@@ -1233,6 +1237,9 @@ class IssueLine(Base):
     condition = Column(String(20), nullable=True)                        # Good | Damaged
     return_note = Column(String(200), nullable=True)
     return_location_id = Column(Integer, ForeignKey("store_locations.id"), nullable=True)
+    # a bundle line partly kept by the poojari: how many of its pieces were kept (the rest came back) —
+    # shown on the slip, left out of "Returned today" (QA 2026-12-13, 5-12)
+    kept = Column(Integer, nullable=True)
 
     slip = relationship("IssueSlip", back_populates="lines")
 

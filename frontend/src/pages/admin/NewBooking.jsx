@@ -997,13 +997,13 @@ export default function NewBooking() {
             {error && <div className="bg-red-50 border border-red-200 text-red-700 text-[0.8125rem] rounded-lg px-3 py-2" role="alert">{error}</div>}
             {/* a greyed-out Confirm & Pay always says why (FORM-RULES 2026-12-09) */}
             {!error && payIssue && <div className="text-[0.75rem] text-amber-700">{payIssue}</div>}
-            <button onClick={pay} disabled={busy || !!payIssue} className="btn-maroon w-full justify-center !py-3 disabled:opacity-50">
-              {busy ? <><Loader2 size={15} className="animate-spin" /> {tr('Processing…')}</> : <><CreditCard size={15} /> {tr('Confirm & Pay')} ₹{money2(total)}</>}</button>
-            <div className="flex items-center gap-2">
+            {/* Reset · main button (FORM-RULES 5); no Cancel — "Back to Bookings" above leaves the screen (2-19) */}
+            <div className="flex items-stretch gap-2">
               {/* Reset (client, 2026-11-20): Start over — clears the whole booking on screen (no API call) */}
-              <ResetButton label={tr('Start over')} disabled={busy} dirty={dirty || !!devotee} className="justify-center shrink-0 !py-1.5 text-[0.8125rem]"
+              <ResetButton label={tr('Start over')} disabled={busy} dirty={dirty || !!devotee} className="justify-center shrink-0 text-[0.8125rem]"
                 onReset={() => { startNew(); setGothram(''); setNakshatram(''); setRasi(''); setBeneficiary(''); setParticipants([]); setSpecialNotes('') }} />
-              <button onClick={leave} className="flex-1 text-[0.8125rem] text-gray-500 hover:text-maroon-700 py-1"><T>Cancel</T></button>
+              <button onClick={pay} disabled={busy || !!payIssue} className="btn-maroon flex-1 min-w-0 justify-center !py-3 disabled:opacity-50">
+                {busy ? <><Loader2 size={15} className="animate-spin" /> {tr('Processing…')}</> : <><CreditCard size={15} /> {tr('Confirm & Pay')} ₹{money2(total)}</>}</button>
             </div>
           </div>
         </div>

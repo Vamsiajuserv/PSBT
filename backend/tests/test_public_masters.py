@@ -124,7 +124,7 @@ class MasterEdits(DB):
         upd = lambda body: ms.hi_update(x["id"], body, REQ, db=self.db, user=ADMIN)
         self.assertEqual(status(lambda: upd({"name": ""})), 422)
         self.assertEqual(status(lambda: upd({"name": None})), 422)
-        create({"name": "Coins"})
+        create({"name": "Coins", "item_type": "Coins"})        # a type from the list is required (QA 2026-12-13, 3-13)
         self.assertEqual(status(lambda: upd({"name": "Coins"})), 409)
         self.assertEqual(upd({"name": "Currency Notes", "active": False})["active"], False)
         self.assertEqual(self.db.get(HundiItem, x["id"]).name, "Currency Notes")

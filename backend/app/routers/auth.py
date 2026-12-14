@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import pyotp
 from fastapi import APIRouter, Depends, HTTPException, status, Request, Response
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..config import settings
@@ -11,7 +12,7 @@ from ..models import User, AuditLog, Setting, RevokedToken
 from ..schemas import LoginIn, TwoFAIn, PasswordChangeIn, TokenOut, UserOut
 from ..security import (
     verify_password, hash_password, create_token, decode_token, log_action,
-    get_current_user, client_ip, get_token_from_request,
+    get_current_user, client_ip, get_token_from_request, ADMIN_ROLES,
 )
 
 # Track used 2FA challenge tokens to prevent replay attacks.
@@ -135,26 +136,91 @@ def _max_attempts(db: Session) -> int:
     return n if n >= 1 else DEFAULT_MAX_ATTEMPTS
 
 
-def _recent_failures(db: Session, username: str) -> int:
+# Who the lock counts against (QA 2026-12-13, 1-10). A wrong password from ONE computer (IP) locks that
+# account on that computer only, after max_login_attempts in the window — so a stranger can no longer
+# lock the Administrator (or anyone) out of the temple's own PCs by typing wrong passwords. Guessing from
+# many computers is still capped: ACCOUNT_CAP_FACTOR × max_login_attempts failures from any IPs lock the
+# account everywhere — EXCEPT an active Administrator, who is never locked everywhere (only per computer),
+# so the temple can always sign in to unlock things. Only password failures count (entity "Auth"):
+# wrong 2FA codes have their own limit below. A bcrypt hash per try keeps the remaining rate slow.
+ACCOUNT_CAP_FACTOR = 4
+
+
+def _failure_rows(db: Session, account: str, ip: str | None = None):
+    """Password failures (oldest first) for this account in the window — from one IP when given."""
     since = datetime.now(timezone.utc) - timedelta(minutes=LOCKOUT_WINDOW_MIN)
-    return (db.query(AuditLog)
-            .filter(AuditLog.action == "LOGIN", AuditLog.status == "FAILURE",
-                    AuditLog.username == username, AuditLog.ts >= since)
-            .count())
+    q = (db.query(AuditLog.ts)
+         .filter(AuditLog.action == "LOGIN", AuditLog.entity == "Auth", AuditLog.status == "FAILURE",
+                 AuditLog.username == account, AuditLog.ts >= since))
+    if ip is not None:
+        q = q.filter(AuditLog.ip == ip)
+    return [r[0] for r in q.order_by(AuditLog.ts.asc()).all()]
+
+
+def _recent_failures(db: Session, username: str, ip: str | None = None) -> int:
+    return len(_failure_rows(db, username, ip))
+
+
+def _wait_minutes(rows: list, limit: int) -> int:
+    """Whole minutes until the lock lifts: when enough of the oldest failures leave the window."""
+    if len(rows) < limit:
+        return 0
+    ts = rows[len(rows) - limit]
+    if ts is None:
+        return LOCKOUT_WINDOW_MIN
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    left = (ts + timedelta(minutes=LOCKOUT_WINDOW_MIN) - datetime.now(timezone.utc)).total_seconds()
+    return max(1, min(LOCKOUT_WINDOW_MIN, -(-int(left) // 60)))
+
+
+def find_login(db: Session, typed: str) -> User | None:
+    """The account a typed login name means (QA 2026-12-13, 1-5 / 1-12), in this order:
+      1. the username exactly as typed;
+      2. the username in any letter case — only when exactly one login has it (two logins that differ only
+         in letter case, an old leftover, must be typed exactly);
+      3. the Employee ID in any letter case (unique per user).
+    So a username always wins over another user's Employee ID."""
+    t = (typed or "").strip()
+    if not t:
+        return None
+    u = db.query(User).filter(User.username == t).first()
+    if u:
+        return u
+    lk = t.lower()
+    rows = db.query(User).filter(func.lower(User.username) == lk).limit(2).all()
+    if rows:
+        return rows[0] if len(rows) == 1 else None
+    rows = db.query(User).filter(func.lower(User.employee_id) == lk).limit(2).all()
+    return rows[0] if len(rows) == 1 else None
+
+
+def _locked(db: Session, user: User | None, account: str, ip: str, max_attempts: int) -> int:
+    """Minutes left when this sign-in is locked, else 0."""
+    wait = _wait_minutes(_failure_rows(db, account, ip), max_attempts)
+    if wait:
+        return wait
+    if user is not None and user.is_active and user.role in ADMIN_ROLES:
+        return 0          # never locked everywhere — see ACCOUNT_CAP_FACTOR
+    return _wait_minutes(_failure_rows(db, account), max_attempts * ACCOUNT_CAP_FACTOR)
 
 
 @router.post("/login", response_model=TokenOut)
 def login(body: LoginIn, request: Request, response: Response, db: Session = Depends(get_db)):
     ip = client_ip(request)
     max_attempts = _max_attempts(db)
-    if _recent_failures(db, body.username) >= max_attempts:
-        log_action(db, username=body.username, action="DENIED", entity="Auth",
+    user = find_login(db, body.username)
+    # Failures are counted against the account, whichever way it was typed (username in any case or
+    # Employee ID); an unknown name against the lower-case text typed.
+    account = user.username if user else (body.username or "").strip().lower()[:60]
+    wait = _locked(db, user, account, ip, max_attempts)
+    if wait:
+        log_action(db, username=account, action="DENIED", entity="Auth",
                    detail=f"Locked: >= {max_attempts} failed logins in {LOCKOUT_WINDOW_MIN}m",
                    status_="FAILURE", ip=ip)
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
-                            "Too many failed login attempts. Please try again later.")
+                            f"Too many failed sign-in attempts. Please try again in {wait} minute(s).")
 
-    user = db.query(User).filter(User.username == body.username).first()
     # Always run a bcrypt verify (dummy hash when the user is unknown) so response
     # time does not reveal whether the username exists.
     pw_ok = verify_password(body.password, user.password_hash if user else _DUMMY_HASH)
@@ -163,7 +229,7 @@ def login(body: LoginIn, request: Request, response: Response, db: Session = Dep
     if not user or not pw_ok or not user.is_active or no_login:
         reason = ("Officer — no login" if no_login else
                   "Account disabled" if (user and pw_ok and not user.is_active) else "Invalid credentials")
-        log_action(db, username=body.username, action="LOGIN", entity="Auth",
+        log_action(db, username=account, action="LOGIN", entity="Auth",
                    detail=reason, status_="FAILURE", ip=ip)
         # Uniform 401 for wrong-credential AND disabled account (no credential oracle).
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid username or password")
@@ -202,6 +268,10 @@ def _recent_2fa_failures(db: Session, username: str) -> int:
 def verify_2fa(body: TwoFAIn, request: Request, response: Response, db: Session = Depends(get_db)):
     ip = client_ip(request)
 
+    # Six digits only — a typo with letters or spaces does not use up one of the tries (QA 2026-12-13, 1-13)
+    if not (len(body.code) == 6 and body.code.isascii() and body.code.isdigit()):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Enter the 6-digit code from your authenticator app.")
+
     # Check if this challenge token has already been used (replay attack prevention)
     if _is_token_used(body.challenge_token):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED,
@@ -213,6 +283,12 @@ def verify_2fa(body: TwoFAIn, request: Request, response: Response, db: Session 
     user = db.get(User, int(payload["sub"]))
     if not user or not user.totp_secret:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid challenge")
+    # Re-check the account at the 2FA step: switched off, turned Officer (no login) or 2FA turned off
+    # since the password step → no token (QA 2026-12-13, 1-14). Same answer as a bad password.
+    if not user.is_active or user.role == "Officer" or not user.twofa_enabled:
+        log_action(db, username=user.username, action="DENIED", entity="2FA",
+                   detail="Account disabled or changed after the password step", status_="FAILURE", ip=ip)
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid username or password")
 
     # Check for 2FA lockout (too many failed attempts)
     if _recent_2fa_failures(db, user.username) >= MAX_2FA_ATTEMPTS:
@@ -226,7 +302,8 @@ def verify_2fa(body: TwoFAIn, request: Request, response: Response, db: Session 
     if not pyotp.TOTP(user.totp_secret).verify(body.code, valid_window=2):
         log_action(db, username=user.username, action="LOGIN", entity="2FA",
                    detail="Invalid OTP", status_="FAILURE", ip=ip)
-        remaining = MAX_2FA_ATTEMPTS - _recent_2fa_failures(db, user.username) - 1
+        # The failure just logged is already counted (QA 2026-12-13, 1-13: it said one try fewer than allowed)
+        remaining = MAX_2FA_ATTEMPTS - _recent_2fa_failures(db, user.username)
         if remaining <= 0:
             raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
                                 "Too many failed verification attempts. Please wait and try again.")
@@ -278,7 +355,8 @@ def change_password(body: PasswordChangeIn, request: Request, response: Response
     user.must_change_password = False
     # Whole seconds: a JWT's iat is whole seconds, so a token issued later in this same
     # second (the new one below) must not count as "before" the change.
-    user.password_changed_at = datetime.now(timezone.utc).replace(microsecond=0)
+    # naive UTC — see users.py (a database not on UTC shifted an aware value; QA 2026-12-13)
+    user.password_changed_at = datetime.now(timezone.utc).replace(microsecond=0, tzinfo=None)
     db.commit()
     db.refresh(user)
 

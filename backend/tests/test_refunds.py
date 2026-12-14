@@ -79,12 +79,12 @@ class Refunds(unittest.TestCase):
 
     def test_cancel_after_a_partial_refund_pays_back_only_the_rest(self):
         self.refund(300)
-        bk.cancel_booking(1, {}, REQ, self.db, ADMIN)                       # full refund asked for
+        bk.cancel_booking(1, {"reason": "Devotee asked"}, REQ, self.db, ADMIN)                       # full refund asked for
         self.assertEqual(self.refunded(), [300.0, 700.0])                  # ₹1,000 in all — never ₹1,300
 
     def test_cancel_after_a_full_refund_records_nothing_more(self):
         self.refund(1000)
-        bk.cancel_booking(1, {"refund_amount": 500}, REQ, self.db, ADMIN)
+        bk.cancel_booking(1, {"refund_amount": 500, "reason": "Devotee asked"}, REQ, self.db, ADMIN)
         self.assertEqual(self.refunded(), [1000.0])
 
     def test_void_after_a_partial_refund_pays_back_only_the_rest(self):
@@ -94,7 +94,7 @@ class Refunds(unittest.TestCase):
 
     def test_cancel_refused_when_today_is_closed(self):
         self.close_today()
-        self.refused(409, lambda: bk.cancel_booking(1, {}, REQ, self.db, ADMIN))
+        self.refused(409, lambda: bk.cancel_booking(1, {"reason": "Devotee asked"}, REQ, self.db, ADMIN))
         self.db.rollback()
         self.assertEqual(self.db.get(Booking, 1).status, "Confirmed")
 

@@ -7,6 +7,7 @@ import { toast } from '../../../components/common/Dialog.jsx'
 import { T, tr, getLang, gramUnit } from '../../../i18n/LanguageContext.jsx'
 import { useTemple } from '../../../lib/SiteContext.jsx'
 import TempleHeading from '../../../components/common/TempleHeading.jsx'
+import { addDaysISO } from '../../../lib/planTerms.js'
 import { staffName, HowMany, BundleBadge, itemsText } from './shared.jsx'
 import ResetButton from '../../../components/common/ResetButton.jsx'
 import CommitteeMemberSelect from '../../../components/admin/CommitteeMemberSelect.jsx'
@@ -59,6 +60,7 @@ export function IssueDrawer({ preset = [], onClose, onDone }) {
     if (f.issued_to.trim().length < 2) { setErr(tr('Enter who the items are issued to.')); return }
     if (f.purpose.trim().length < 2) { setErr(tr('Choose or type the purpose.')); return }
     if (f.return_by && f.return_by < today()) { setErr(tr('The return date cannot be in the past.')); return }
+    if (f.return_by && f.return_by > addDaysISO(today(), 365)) { setErr(tr('The return date can be at most 1 year ahead.')); return }
     busy.current = true; setSaving(true); setErr('')
     try {
       const pieces = Object.fromEntries(picked.filter((i) => i.bundle).map((i) => [i.id, Number(howMany[i.id])]))
@@ -114,7 +116,7 @@ export function IssueDrawer({ preset = [], onClose, onDone }) {
               <Combobox required value={f.purpose} onChange={(e) => setF({ ...f, purpose: e.target.value })}
                 options={meta.purposes.map((p) => ({ value: p, label: tr(p) }))} placeholder={tr('Select or type')} className="input" /></div>
             <div><label className="label"><T>Return by (optional)</T></label>
-              <DateField value={f.return_by} min={today()} onChange={(e) => setF({ ...f, return_by: e.target.value })} className="input" /></div>
+              <DateField value={f.return_by} min={today()} max={addDaysISO(today(), 365)} onChange={(e) => setF({ ...f, return_by: e.target.value })} className="input" /></div>
             <div><label className="label"><T>Notes</T></label>
               <input className="input" maxLength={500} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} placeholder={tr('e.g. For Karthika deepotsavam')} /></div>
           </div>
@@ -163,7 +165,7 @@ export function PieceIssueSlip({ slip, onClose }) {
                 <td className="py-1.5 font-mono font-semibold">{l.tag_id}</td>
                 <td className="py-1.5">{tr(l.description || l.item_name)}{itemsText(l)}</td>
                 <td className="py-1.5 text-right">{l.weight_g != null ? `${qty(l.weight_g)} ${gramUnit()}` : '—'}</td>
-                <td className="py-1.5 text-right text-[0.75rem]">{l.returned_at ? `${fmtDate(parseAsUTC(l.returned_at))}${l.condition === 'Damaged' ? ` · ${tr('Damaged')}` : l.condition === 'Kept' ? ` · ${tr('Kept by poojari')}` : ''}` : '☐'}</td>
+                <td className="py-1.5 text-right text-[0.75rem]">{l.returned_at ? `${fmtDate(parseAsUTC(l.returned_at))}${l.condition === 'Damaged' ? ` · ${tr('Damaged')}` : l.condition === 'Kept' ? ` · ${tr('Kept by poojari')}` : ''}${l.condition !== 'Kept' && l.kept > 0 ? ` · ${l.back} ${tr('back')} · ${l.kept} ${tr('kept by poojari')}` : ''}` : '☐'}</td>
               </tr>))}</tbody>
           </table>
           <div className="mt-3 space-y-2 text-[0.875rem]">
@@ -242,8 +244,8 @@ export function ReturnDialog({ slip, locations, onClose, onDone }) {
             <div key={l.id} className={`grid grid-cols-12 gap-2 items-center rounded-lg border p-2 ${rows[l.id].tick ? 'border-gray-200' : 'border-gray-100 opacity-60'}`}>
               <label className="col-span-12 sm:col-span-5 flex items-center gap-2 text-[0.8125rem]">
                 <input type="checkbox" checked={rows[l.id].tick} onChange={(e) => set(l.id, { tick: e.target.checked })} className="accent-maroon-700 w-4 h-4" />
-                <span className="font-mono font-semibold text-maroon-700">{l.tag_id}</span>
-                <span className="truncate">{tr(l.description || l.item_name)}{itemsText(l)}{l.weight_g != null ? ` · ${qty(l.weight_g)} ${gramUnit()}` : ''}</span>
+                <span className="font-mono font-semibold text-maroon-700 whitespace-nowrap">{l.tag_id}</span>
+                <span className="min-w-0 break-words">{tr(l.description || l.item_name)}{itemsText(l)}{l.weight_g != null ? ` · ${qty(l.weight_g)} ${gramUnit()}` : ''}</span>
               </label>
               <div className="col-span-5 sm:col-span-3">
                 <Select className="input !py-1.5" value={rows[l.id].condition} onChange={(e) => set(l.id, { condition: e.target.value })} aria-label={tr('Condition')}>
@@ -259,9 +261,10 @@ export function ReturnDialog({ slip, locations, onClose, onDone }) {
                   <span className="text-gray-500 whitespace-nowrap">{tr('of')} {l.pieces} — {tr('the rest come back')}</span>
                 </div>)}
               {l.weight_g != null && (
-                <div className="col-span-12 sm:col-span-6 sm:col-start-6 flex items-center gap-2 text-[0.75rem]">
+                <div className="col-span-12 sm:col-span-7 sm:col-start-6 flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.75rem]">
                   <span className="text-gray-600 whitespace-nowrap">{tr('Weight now (g) *')}</span>
-                  <input type="number" min="0.001" step="0.001" required className="input !py-1.5" value={rows[l.id].weight} onChange={(e) => set(l.id, { weight: e.target.value })} />
+                  {/* a usable width — the box was squeezed to ~30 px (QA 2026-12-13, 5-19) */}
+                  <input type="number" min="0.001" step="0.001" required className="input !py-1.5 !w-28 shrink-0" aria-label={tr('Weight now (g) *')} value={rows[l.id].weight} onChange={(e) => set(l.id, { weight: e.target.value })} />
                   <span className="text-gray-500 whitespace-nowrap">{tr('was')} {qty(l.weight_g)} {gramUnit()}</span>
                   {rows[l.id].weight !== '' && Math.abs(Number(rows[l.id].weight) - l.weight_g) > 0.01 && <span className="text-amber-700 font-semibold whitespace-nowrap">⚠ {tr('to committee')}</span>}
                 </div>)}

@@ -135,10 +135,11 @@ export default function MissingItems() {
         <form onSubmit={(e) => { e.preventDefault(); apply(f) }} className="border-b border-gray-100">
           <div className="px-5 pt-4 pb-3 flex flex-wrap items-center gap-2">
             <TabBar size="sm" align="start" className="shrink-0" label={tr('Show')} value={tab} onChange={(k) => showList(k, '')}
-              items={[{ value: 'open', label: tr('Open'), count: sum ? num(sum.awaiting_committee + sum.missing_now) : null }, { value: 'closed', label: tr('Closed') }]} />
+              items={[{ value: 'open', label: tr('Open'), count: sum ? num(sum.awaiting_committee + sum.missing_now + (sum.shortages_waiting || 0)) : null }, { value: 'closed', label: tr('Closed') }]} />
             {tab === 'open' ? (
               <div role="group" aria-label={tr('Show')} className="flex flex-wrap items-center gap-2">
-                {[['awaiting', Hourglass, '#b45309', 'Awaiting committee', sum?.awaiting_committee, 'Write-offs and gold / silver changes to approve'],
+                {/* the count shortages waiting in the box above are committee approvals too (QA 2026-12-13, 6-9) */}
+                {[['awaiting', Hourglass, '#b45309', 'Awaiting committee', sum ? sum.awaiting_committee + (sum.shortages_waiting || 0) : null, 'Write-offs, gold / silver changes and stock count shortages to approve'],
                   ['missing', SearchX, '#dc2626', 'Missing now', sum?.missing_now, 'Not found yet — keep looking']].map(([k, Icon, color, label, n, hint]) => {
                   const on = part === k
                   return (
@@ -220,7 +221,7 @@ export default function MissingItems() {
                   </div></td>)}
                 </tr>))}
               {rows.length === 0 && <TableStates colSpan={rowActs ? 8 : 7} loading={loading} error={loadErr} onRetry={load}
-                empty={filtered ? tr('No pieces match these filters.') : tab === 'open' ? tr('Nothing is waiting here.') : tr('No closed cases yet.')} />}
+                empty={filtered ? tr('No pieces match these filters.') : tab === 'open' ? (sum?.shortages_waiting ? tr('Only the stock count shortages above are waiting.') : tr('Nothing is waiting here.')) : tr('No closed cases yet.')} />}
             </tbody>
           </table>
         </div>

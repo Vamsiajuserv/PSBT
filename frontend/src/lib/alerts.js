@@ -167,7 +167,7 @@ function storesText(p, join) {
         action: tr('Open Write-offs & Approvals and approve or reject it') }
     case 'manual':
       return { title: tr('Stock entry waiting for verification'), body: join(head, p.what && tr(p.what), p.by && `${tr('Entered by')} ${p.by}`),
-        action: join(p.reason && `${tr('Reason')}: ${p.reason}`, tr('Open Manual Entries and verify or reject it')) }
+        action: join(p.reason && `${tr('Reason')}: ${p.reason}`, tr('Open Purchased Items and verify or reject it')) }
     case 'shortage':
       return { title: tr('Fewer items arrived at the store'), body: join(head, p.what, p.by && `${tr('Received by')} ${p.by}`),
         action: join(p.reason && `${tr('Reason')}: ${tr(p.reason)}`, tr('Open Donation Items → Shortages; close it once checked')) }

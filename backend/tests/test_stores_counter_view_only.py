@@ -36,9 +36,19 @@ class CounterViewsStock(unittest.TestCase):
 
     def test_counter_still_views_stock(self):
         counter = login("Counter Staff")
-        for router, path in [(stores.router, "/api/stores/items"), (stores.router, "/api/stores/locations"),
-                             (stock_report.router, "/api/stores/report")]:
+        for router, path in [(stores.router, "/api/stores/items"), (stores.router, "/api/stores/locations")]:
             guard(router, path, "GET")(user=counter)
+
+    def test_counter_cannot_read_stock_reports(self):
+        # Stock Reports (valuations) are hidden from Counter Staff on screen; the API refuses them too
+        # (QA 2026-12-13, 6-8 / 7-12 — this test used to let the counter read /api/stores/report)
+        for path in ("/api/stores/report", "/api/stores/report/detail", "/api/stores/reports/generate",
+                     "/api/stores/reports/catalog"):
+            with self.assertRaises(HTTPException) as e:
+                guard(stock_report.router, path, "GET")(user=login("Counter Staff"))
+            self.assertEqual(e.exception.status_code, 403)
+            for role in ("Store Manager", "Committee", "Accountant", "Administrator"):
+                guard(stock_report.router, path, "GET")(user=login(role))
 
     def test_counter_keeps_open_sale_and_auction_billing(self):
         counter = login("Counter Staff")

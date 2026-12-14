@@ -389,7 +389,10 @@ export default function Auction() {
       load()
     } catch (ex) { toast(errText(ex, 'Could not mark the auction as not paid.'), 'error') }
   }
-  async function remove(a) { if (await confirmDialog({ title: `${tr('Delete auction')} "${tr(a.item)}"?`, message: tr('It will be marked Void and excluded from totals.'), tone: 'danger', confirmLabel: tr('Delete') })) { await AuctionAPI.remove(a.id); toast(tr('Auction voided.')); load() } }
+  async function remove(a) { if (await confirmDialog({ title: `${tr('Delete auction')} "${tr(a.item)}"?`, message: tr('It will be marked Void and excluded from totals.'), tone: 'danger', confirmLabel: tr('Delete') })) {
+    try { await AuctionAPI.remove(a.id); toast(tr('Auction voided.')); load() }
+    catch (ex) { toast(errText(ex, tr('Could not void the auction.')), 'error') }   // e.g. a buyer paid meanwhile (4-19)
+  } }
   const setM = (patch) => setDrawer((d) => ({ ...d, ...patch }))
 
   // The member present (or the Administrator, on their behalf) approves the RESULT (2026-12-10)
@@ -500,14 +503,18 @@ export default function Auction() {
       // a lot: each buyer pays on their own — list the modes used
       ? [...new Set((r.sales || []).filter((x) => x.payment_status === 'Paid').map((x) => tr(modeLabel(x.payment_mode))))].join(', ')
       : r.payment_status === 'Paid' ? tr(modeLabel(r.payment_mode)) : '' }))
-  const exportRows = canSeeAmounts ? dataForExport : dataForExport.map(r => ({ ...r, base_amount: null, current_amount: null }))
-  const exportTotal = canSeeAmounts ? { code: 'Total', current_amount: dataForExport.reduce((s, a) => s + Number(a.current_amount || 0), 0) } : null
+  // A scheduled / running lot's "current amount" is only its base price and an unsold one sold nothing:
+  // the Highest Bid column and its total count completed (sold) auctions only (QA 2026-12-13, 4-7)
+  const sold = (a) => a.status === 'Completed'
+  const exportRows = canSeeAmounts ? dataForExport.map(r => (sold(r) ? r : { ...r, current_amount: null }))
+    : dataForExport.map(r => ({ ...r, base_amount: null, current_amount: null }))
+  const exportTotal = canSeeAmounts ? { code: 'Total', current_amount: dataForExport.filter(sold).reduce((s, a) => s + Number(a.current_amount || 0), 0) } : null
   return (
     <div>
       {/* The workflow note moved from under the table into the ⓘ (2026-12-08) */}
       <PageTitle title={tr("Auction Management")} subtitle={tr("Record temple auctions and their winning devotees.")}
         help={tr("Auction from Stock → record the result → the committee member present approves it → collect payment, or re-auction if unsold. Nothing moves before approval.")}
-        actions={<span className="inline-flex items-center gap-2"><ExportButtons title={tr("Auction Register")} columns={EXPORT_COLS} rows={exportRows} total={exportTotal}
+        actions={<span className="flex !flex-wrap items-center gap-2 !shrink min-w-0"><ExportButtons title={tr("Auction Register")} columns={EXPORT_COLS} rows={exportRows} total={exportTotal}
           screen="Auction Register" start={A.start} end={A.end} available={total} filters={[['Search', A.q], ['Status', status], ['Verification', verification], ['Approval', approval], ['Payment', payment], ...colFilters(filters, SORT_COLUMNS)]} />{canCreate ? <button onClick={() => setStockDrawer(true)} className="btn-maroon !py-2.5"><Boxes size={16} />{' '}<T>Auction from Stock</T></button> : !canWrite && <span className="px-2.5 py-1 rounded-full text-[0.6875rem] font-semibold bg-blue-50 text-blue-700"><T>View only</T></span>}</span>} />
 
       {(
@@ -531,11 +538,11 @@ export default function Auction() {
             <div className="relative"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
               <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("Search auction ID, item, winner or piece ID…")} className="input !pl-9" /></div>
           </div>
-          <div className="w-[8rem]">
+          <div className="w-[9.5rem]">
             <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>From</T></label>
             <DateField value={start} onChange={(e) => { setStart(e.target.value); if (end && e.target.value > end) setEnd('') }} className="input" />
           </div>
-          <div className="w-[8rem]">
+          <div className="w-[9.5rem]">
             <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>To</T></label>
             <DateField value={end} onChange={(e) => setEnd(e.target.value)} min={start} className="input" />
           </div>
@@ -608,7 +615,6 @@ export default function Auction() {
                   </th>
                 )
               })()}
-              <th className="px-2.5 py-3 font-semibold whitespace-nowrap">{tr('Winner')}</th>
               {(() => {
                 const col = SORT_COLUMNS.find(c => c.key === 'status')
                 const sortIdx = getSortIndex(col.key)
@@ -643,13 +649,15 @@ export default function Auction() {
                 <tr key={a.id} data-focus-id={a.code} className="hover:bg-gray-50/60">
                   <td className="px-2.5 py-3 font-mono text-[0.75rem] text-gray-500 whitespace-nowrap">{a.code}</td>
                   <td className="px-2.5 py-3 font-semibold text-gray-800">{tr(a.item)}
-                    {a.from_stock && <div className="text-[0.6875rem] font-normal font-mono text-violet-700">{tagRange(a.pieces.map((p) => p.tag_id))}</div>}
-                    {a.reauction_of && <div className="text-[0.6875rem] font-normal text-orange-700">{tr('Re-auction of')} {a.reauction_of}</div>}
-                    {a.reauctioned_to && <div className="text-[0.6875rem] font-normal text-orange-700">{tr('Re-auctioned as')} {a.reauctioned_to}</div>}
+                    {a.from_stock && <div className="text-[0.6875rem] font-normal font-mono text-violet-700 whitespace-nowrap">{tagRange(a.pieces.map((p) => p.tag_id))}</div>}
+                    {a.reauction_of && <div className="text-[0.6875rem] font-normal text-orange-700">{tr('Re-auction of')} <span className="whitespace-nowrap">{a.reauction_of}</span></div>}
+                    {a.reauctioned_to && <div className="text-[0.6875rem] font-normal text-orange-700">{tr('Re-auctioned as')} <span className="whitespace-nowrap">{a.reauctioned_to}</span></div>}
                   </td>
                   <td className="px-2.5 py-3 whitespace-nowrap"><div className="text-gray-700 text-[0.8125rem]">{fmtDate(a.auction_date)}</div><div className="text-[0.6875rem] text-gray-400">{clock12(a.start_time || '')}</div></td>
-                  <td className="px-2.5 py-3 font-semibold text-gray-800">{canSeeAmounts ? (Number(a.current_amount) > 0 ? inr(a.current_amount) : <span className="text-gray-300">—</span>) : '—'}</td>
-                  <td className="px-2.5 py-3 text-gray-600">{a.winner ? personName({ name: a.winner }, lang) : <span className="text-gray-300">—</span>}</td>
+                  {/* the winner sits under the bid (its own column pushed Actions off-screen at 1366 — 4-18); a voided
+                      auction shows neither (4-17) */}
+                  <td className="px-2.5 py-3 font-semibold text-gray-800">{canSeeAmounts ? (Number(a.current_amount) > 0 && ['Completed', 'In Progress'].includes(a.status) && !(a.status === 'In Progress' && a.from_stock) ? <span className="whitespace-nowrap">{inr(a.current_amount)}</span> : <span className="text-gray-300">—</span>) : '—'}
+                    {a.winner && a.status !== 'Void' && <div className="text-[0.75rem] font-normal text-gray-600 max-w-[9rem] break-words">{personName({ name: a.winner }, lang)}</div>}</td>
                   <td className="px-2.5 py-3"><Pill tone={STATUS_TONE[a.status] || 'gray'}>{tr(statusLabel(a.status))}</Pill></td>
                   <td className="px-2.5 py-3">
                     {RESULT_STATES.includes(a.status)
@@ -684,7 +692,7 @@ export default function Auction() {
                   </td>
                   <td className="px-2.5 py-3">
                     {/* Icon-only actions (tooltip names each one) so the column stays narrow */}
-                    <div className="flex items-center gap-1.5 flex-nowrap">
+                    <div className="flex items-center gap-1.5 flex-wrap max-w-[9.5rem]">
                       <IconAction onClick={() => setView(a)} label={tr("View details")} icon={Eye} tone="border-gray-200 text-gray-800 hover:text-maroon-700 hover:border-maroon-300" />
                       {canWrite && a.payment_status === 'Pending' && !a.reauctioned_to
                         && ['Scheduled', 'In Progress', ...RESULT_STATES].includes(a.status) && (
@@ -717,7 +725,7 @@ export default function Auction() {
                   </td>
                 </tr>
               ))}
-              {displayRows.length === 0 && <TableStates colSpan={9} loading={loading} error={loadErr} onRetry={load} empty={tr("No auctions found.")} />}
+              {displayRows.length === 0 && <TableStates colSpan={8} loading={loading} error={loadErr} onRetry={load} empty={tr("No auctions found.")} />}
             </tbody>
           </table>
         </div>
@@ -868,7 +876,7 @@ export default function Auction() {
                 <VField label={tr("Start Time")} value={view.start_time ? clock12(view.start_time) : '—'} />
                 <VField label={tr("No. of Bidders")} value={view.bids} />
                 <VField label={tr("Status")} value={<Pill tone={STATUS_TONE[view.status] || 'gray'}>{tr(statusLabel(view.status))}</Pill>} />
-                <VField label={tr("Highest Bid")} value={canSeeAmounts ? (Number(view.current_amount) > 0 ? inr(view.current_amount) : '—') : '—'} />
+                <VField label={tr("Highest Bid")} value={canSeeAmounts ? (Number(view.current_amount) > 0 && ['Completed', 'In Progress'].includes(view.status) && !(view.status === 'In Progress' && view.from_stock) ? inr(view.current_amount) : '—') : '—'} />
                 <VField label={tr("Winner")} value={view.winner ? personName({ name: view.winner }, lang) : '—'} />
                 <VField label={tr("Notes")} value={view.notes || '—'} wide />
                 {view.reauction_of && <VField label={tr("Re-auction of")} value={view.reauction_of} />}

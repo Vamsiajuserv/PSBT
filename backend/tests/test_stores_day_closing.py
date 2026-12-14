@@ -110,11 +110,27 @@ class DayClosing(unittest.TestCase):
                              x["closing"], x["location"])
         # donation_code: the piece's Donation ID (DON-…); these pieces carry no donation link
         self.assertEqual(rep["received"], [{"source_type": "Donation", "source_ref": "R2", "donation_code": None,
-                                            "donor_name": "Lakshmi",
+                                            "donor_name": "Lakshmi", "source_word": "Donated",
                                             "item_name": "Cloth / Vastram", "tagged": 2, "placed": 1}])
         ghee = rep["consumables"][0]
         self.assertEqual((ghee["opening"], ghee["used"], ghee["closing"], ghee["low"]), (8, 4, 4, True))
         self.assertEqual(rep["attention"]["unplaced"], 2)
+
+    def test_received_names_the_source_not_a_made_up_donor(self):
+        """QA 2026-12-13, 5-6 / 5-13: a purchased piece showed "Purchased item" and donor "Manual — Temple purchase"."""
+        bought = ManualStockEntry(code="MSE-0009", category_id=1, item_name="Cloth / Vastram", quantity=1, source="Temple purchase",
+                                  reason="Bought for the festival", status="Verified", created_by="store1")
+        opening = ManualStockEntry(code="MSE-0010", category_id=1, item_name="Cloth / Vastram", quantity=1,
+                                   source="Received without receipt", reason="Found on the shelf", status="Verified", created_by="store1")
+        self.db.add_all([bought, opening]); self.db.flush()
+        for iid, tag, entry, donor in ((90, "PAN-00090", bought, "Manual — Temple purchase"), (91, "PAN-00091", opening, None)):
+            self.db.add(StockItem(id=iid, tag_id=tag, category_id=1, item_name="Cloth / Vastram", status="Awaiting Placement",
+                                  source_type="Manual", source_ref=entry.code, manual_entry_id=entry.id, donor_name=donor))
+            self.db.add(StockMovement(item_id=iid, action=sd.TAGGED_UNPLACED, detail="test", by="Store1",
+                                      at=datetime(DAY.year, DAY.month, DAY.day, 6, 0)))
+        self.db.commit()
+        got = {g["source_ref"]: (g["source_word"], g["donor_name"]) for g in sd.build_day(self.db, DAY, self.officer)["received"]}
+        self.assertEqual((got["MSE-0009"], got["MSE-0010"]), (("Purchased", None), ("Opening stock", None)))
 
     def test_renamed_location_is_grouped_under_its_new_name(self):
         """History names locations by their name then; after a rename the day groups it under the new name,
@@ -212,6 +228,49 @@ class DayClosing(unittest.TestCase):
         h = sd.history(30, self.db, self.officer)["items"][0]
         self.assertEqual((h["status"], h["times_reopened"]), ("Closed", 1))
 
+    def test_a_day_before_the_store_started_cannot_be_closed(self):
+        """QA 2026-12-13, 6-16: the store's first day is the consumables start (1 Oct here) or its first
+        record if earlier; a day before it is refused (422), the future too; the first day itself is fine."""
+        self.assertEqual(sd.store_start(self.db), date(2026, 10, 1))
+        for day in (date(2026, 9, 30), date(1900, 1, 1)):
+            detail = self.status(422, lambda: sd.close_day(sd.CloseIn(date=day), self.req, self.db, self.officer))
+            self.assertIn("records start on 01 Oct 2026", detail)
+        self.status(422, lambda: sd.close_day(sd.CloseIn(date=date(2026, 10, 20)), self.req, self.db, self.officer))
+        self.assertTrue(sd.close_day(sd.CloseIn(date=date(2026, 10, 1)), self.req, self.db, self.officer)["closing"])
+        # an earlier piece movement moves the first day back
+        self.db.add(StockMovement(item_id=6, action="Tagged", detail="From R0 (Old)", by="Store1", at=datetime(2026, 8, 3, 6, 0)))
+        self.db.commit()
+        self.assertEqual(sd.store_start(self.db), date(2026, 8, 3))
+        self.assertTrue(sd.close_day(sd.CloseIn(date=date(2026, 8, 3)), self.req, self.db, self.officer)["closing"])
+
+    def test_store_start_with_nothing_recorded_is_today(self):
+        for model in (StockMovement, ManualStockEntry, Setting):
+            self.db.query(model).delete()
+        self.db.commit()
+        with mock.patch("app.routers.consumables.ist_today", return_value=DAY):
+            self.assertEqual(sd.store_start(self.db), DAY)
+            self.status(422, lambda: sd.close_day(sd.CloseIn(date=date(2026, 10, 18)), self.req, self.db, self.officer))
+
+    def test_written_off_is_apart_and_consumables_need_attention(self):
+        """QA 2026-12-13, 6-15: a consumable row gives the written-off part (only when there is one, so older
+        closings still match); Needs attention counts count shortages waiting and expired consumable batches."""
+        rep = sd.build_day(self.db, DAY, self.officer)
+        self.assertNotIn("written_off", rep["consumables"][0])                 # nothing written off: key left out
+        self.assertEqual((rep["attention"]["count_shortages"], rep["attention"]["expired_consumables"]), (0, 0))
+        self.db.add_all([
+            ConsumableUse(code="USE-0002", category_id=2, quantity=1, purpose="Expired — written off", used_on=DAY,
+                          created_by="store1"),
+            ConsumableUse(code="USE-0003", category_id=2, quantity=1, purpose="Stock count shortage", used_on=DAY,
+                          created_by="store1", status="Pending approval"),
+        ])
+        self.db.get(ManualStockEntry, 1).expiry_date = date(2026, 10, 10)    # the 8 Kg lot is past its best-before
+        self.db.commit()
+        with mock.patch("app.routers.consumables.ist_today", return_value=DAY):
+            rep = sd.build_day(self.db, DAY, self.officer)
+        ghee = rep["consumables"][0]
+        self.assertEqual((ghee["used"], ghee["written_off"], ghee["closing"]), (5, 1, 3))   # used = all that went out
+        self.assertEqual((rep["attention"]["count_shortages"], rep["attention"]["expired_consumables"]), (1, 1))
+
     def test_guards(self):
         def guard(path, method):
             rt = next(x for x in sd.router.routes if x.path == path and method in x.methods)
@@ -227,9 +286,18 @@ class DayClosing(unittest.TestCase):
         for role in ("Committee", "Accountant", "Counter Staff"):
             with self.assertRaises(HTTPException):
                 close(user=login("u", role))
-            view(user=login("u", role))                                     # but may view
-        with self.assertRaises(HTTPException):
-            view(user=SimpleNamespace(username="p", role="Poojari", modules="Sevas,Bookings"))
+        for role in ("Committee", "Accountant", "Store Manager", "Administrator"):
+            view(user=login("u", role))                                     # may view
+        # Counter Staff hold Stores but the screen is hidden from them: the API refuses them too
+        # (QA 2026-12-13, 6-8; this test used to let them view)
+        hist = guard("/api/stores/day-closing/history", "GET")
+        for g in (view, hist):
+            with self.assertRaises(HTTPException) as cm:
+                g(user=login("u", "Counter Staff"))
+            self.assertEqual(cm.exception.status_code, 403)
+            with self.assertRaises(HTTPException):
+                g(user=SimpleNamespace(username="p", role="Poojari", modules="Sevas,Bookings"))
+        hist(user=login("u", "Accountant"))
         self.status(422, lambda: sd.get_day(date(2026, 10, 21), self.db, self.officer))
 
 

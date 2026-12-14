@@ -6262,6 +6262,198 @@ const UI_TE = {
   'Input should be less than or equal to {n}': '{n} లేదా అంతకంటే తక్కువ ఉండాలి',
   "String should match pattern '{pattern}'": 'నమోదు చేసిన విలువ సరైన రూపంలో లేదు',
 
+  // QA 2026-12-13 group C — bad input refused with a plain message (helpers.to_number / clean_text, masters, forms)
+  'Decimal input should have no more than {n} decimal places': 'దశాంశం తర్వాత గరిష్ఠంగా {n} అంకెలు మాత్రమే ఉండాలి',
+  'Input should be a finite number': 'సరైన సంఖ్య నమోదు చేయండి',
+  '{label} is too large (at most {max}).': '{label} చాలా ఎక్కువగా ఉంది (గరిష్ఠం {max}).',
+  '{label} is too large.': '{label} చాలా ఎక్కువగా ఉంది.',
+  '{label} can have at most {n} decimal places.': '{label}లో దశాంశం తర్వాత గరిష్ఠంగా {n} అంకెలు మాత్రమే ఉండాలి.',
+  '{label} must be at least {n}.': '{label} కనీసం {n} ఉండాలి.',
+  '{label} must be text.': '{label} అక్షరాలలో నమోదు చేయండి.',
+  '{label} must be at least {n} letters.': '{label} కనీసం {n} అక్షరాలు ఉండాలి.',
+  '{label} can be at most {n} letters.': '{label} గరిష్ఠంగా {n} అక్షరాలు ఉండవచ్చు.',
+  '{label} must be Yes or No.': '{label} అవును లేదా కాదు అయి ఉండాలి.',
+  'Refund amount': 'వాపసు మొత్తం',
+  'Duration (days)': 'వ్యవధి (రోజులు)',
+  'Telugu name': 'తెలుగు పేరు',
+  'Frequency': 'పునరావృతం',
+  'Validity unit': 'చెల్లుబాటు యూనిట్',
+  'Age / date of birth': 'వయస్సు / పుట్టిన తేదీ',
+  'Donation amount': 'విరాళం మొత్తం',
+  'Item value': 'వస్తువు విలువ',
+  '{label} is required.': '{label} తప్పనిసరి.',
+  'Vendor name': 'విక్రేత పేరు',
+  'Pooja name': 'పూజ పేరు',
+  'Pooja code': 'పూజ కోడ్',
+  'Plan name': 'ప్లాన్ పేరు',
+  'Validity type': 'చెల్లుబాటు రకం',
+  'Category name': 'వర్గం పేరు',
+  'Donor name': 'దాత పేరు',
+  'This vendor is already in the list ({code}).': 'ఈ విక్రేత ఇప్పటికే జాబితాలో ఉన్నారు ({code}).',
+  'The amount (weight × rate) is too large.': 'మొత్తం (బరువు × రేటు) చాలా ఎక్కువగా ఉంది.',
+  'Choose a material from Other Material Master.': 'ఇతర వస్తువుల మాస్టర్ నుండి ఒక వస్తువును ఎంచుకోండి.',
+  'This material is switched off in Other Material Master — choose another one.': 'ఈ వస్తువు ఇతర వస్తువుల మాస్టర్‌లో నిలిపివేయబడింది — మరొకదాన్ని ఎంచుకోండి.',
+  'This vendor is switched off — choose an active vendor.': 'ఈ విక్రేత నిలిపివేయబడ్డారు — క్రియాశీల విక్రేతను ఎంచుకోండి.',
+  'Choose the unit from the list.': 'జాబితా నుండి యూనిట్‌ను ఎంచుకోండి.',
+  'The reason can be at most 300 letters.': 'కారణం గరిష్ఠంగా 300 అక్షరాలు ఉండవచ్చు.',
+  'This Employee ID is already used by another user.': 'ఈ ఉద్యోగి ఐడి ఇప్పటికే మరొక వినియోగదారుకు ఉంది.',
+  'A pooja with this name already exists.': 'ఈ పేరుతో పూజ ఇప్పటికే ఉంది.',
+  'Choose the category from the list.': 'జాబితా నుండి వర్గాన్ని ఎంచుకోండి.',
+  'Materials are given by the temple or the devotee.': 'పూజా సామగ్రిని ఆలయం లేదా భక్తుడు ఇస్తారు.',
+  'This pooja code is already used — leave it empty for a new code.': 'ఈ పూజ కోడ్ ఇప్పటికే వాడబడింది — కొత్త కోడ్ కోసం ఖాళీగా వదిలేయండి.',
+  'Each plan must have a name.': 'ప్రతి ప్లాన్‌కు పేరు ఉండాలి.',
+  'Two plans of a pooja cannot have the same name.': 'ఒక పూజలో రెండు ప్లాన్‌లకు ఒకే పేరు ఉండకూడదు.',
+  'Enter the reason for cancelling (at least 5 characters).': 'రద్దు చేయడానికి కారణం నమోదు చేయండి (కనీసం 5 అక్షరాలు).',
+  'Preferred language must be English or Telugu.': 'ఇష్టపడే భాష ఇంగ్లీష్ లేదా తెలుగు అయి ఉండాలి.',
+  'The Telugu name can be at most 160 letters.': 'తెలుగు పేరు గరిష్ఠంగా 160 అక్షరాలు ఉండవచ్చు.',
+  'Rasi can be at most 80 letters.': 'రాశి గరిష్ఠంగా 80 అక్షరాలు ఉండవచ్చు.',
+  'A donation category with this name already exists.': 'ఈ పేరుతో విరాళ వర్గం ఇప్పటికే ఉంది.',
+  'Choose the type: Cash, Material or Sponsorship.': 'రకాన్ని ఎంచుకోండి: నగదు, వస్తువు లేదా స్పాన్సర్‌షిప్.',
+  "{count} donation(s) are recorded under '{name}' — its type cannot change. Create a new category instead.": "'{name}' కింద {count} విరాళం(లు) నమోదై ఉన్నాయి — దీని రకం మార్చలేరు. బదులుగా కొత్త వర్గాన్ని సృష్టించండి.",
+  'Choose the item type from the list.': 'జాబితా నుండి వస్తువు రకాన్ని ఎంచుకోండి.',
+  'This item is used in hundi counts and cannot be deleted. Mark it Inactive instead.': 'ఈ వస్తువు హుండీ లెక్కింపులలో వాడబడింది, తొలగించలేరు. బదులుగా నిష్క్రియంగా గుర్తించండి.',
+  'Number of persons can be at most 10,000.': 'వ్యక్తుల సంఖ్య గరిష్ఠంగా 10,000 ఉండవచ్చు.',
+  'The amount is too large — check the number of persons.': 'మొత్తం చాలా ఎక్కువగా ఉంది — వ్యక్తుల సంఖ్యను సరిచూడండి.',
+  'Enter the reason for the rejection (at least 5 characters).': 'తిరస్కరణకు కారణం నమోదు చేయండి (కనీసం 5 అక్షరాలు).',
+  'The return date can be at most 1 year ahead.': 'తిరిగి ఇవ్వాల్సిన తేదీ గరిష్ఠంగా 1 సంవత్సరం ముందు వరకు ఉండవచ్చు.',
+
+  // QA 2026-12-13 group E — closed days stay closed (Daily Closing snapshot, Stores lock, store start)
+  'Figures changed since this day was closed.': 'ఈ రోజు ముగించిన తర్వాత లెక్కలు మారాయి.',
+  'The screen shows the figures signed off at closing.': 'ముగింపు సమయంలో ఆమోదించిన లెక్కలనే ఈ స్క్రీన్ చూపుతుంది.',
+  'Total now': 'ప్రస్తుత మొత్తం',
+  'Reopen the day and close it again to sign off the new figures.': 'కొత్త లెక్కలను ఆమోదించడానికి రోజును తిరిగి తెరిచి మళ్లీ ముగించండి.',
+  '{day} is closed in Stores Day Closing — the Administrator must reopen it before its consumable stock can change.': '{day} స్టోర్స్ రోజు ముగింపులో మూసివేయబడింది — దాని వినియోగ వస్తువుల నిల్వ మారాలంటే ముందుగా అడ్మినిస్ట్రేటర్ దాన్ని తిరిగి తెరవాలి.',
+  "The store's records start on {day} — a day before that cannot be closed.": 'స్టోర్ రికార్డులు {day} నుండి మొదలవుతాయి — అంతకు ముందు రోజును ముగించలేరు.',
+  'This booking is counted on {day}, which is closed in Daily Closing — it cannot be paid now.': 'ఈ బుకింగ్ {day} నాటి లెక్కలో ఉంది, ఆ రోజు రోజువారీ ముగింపులో మూసివేయబడింది — ఇప్పుడు చెల్లింపు తీసుకోలేరు.',
+  'Close the day anyway? The figures are saved as signed off; consumable stock can no longer change on this day (use, write-off, count, move).': 'అయినా రోజును ముగించాలా? లెక్కలు ఆమోదించినవిగా భద్రపరచబడతాయి; ఈ రోజున వినియోగ వస్తువుల నిల్వ ఇకపై మారదు (వినియోగం, రద్దు, లెక్కింపు, తరలింపు).',
+  'The figures are saved as signed off; consumable stock can no longer change on this day (use, write-off, count, move).': 'లెక్కలు ఆమోదించినవిగా భద్రపరచబడతాయి; ఈ రోజున వినియోగ వస్తువుల నిల్వ ఇకపై మారదు (వినియోగం, రద్దు, లెక్కింపు, తరలింపు).',
+  'Saves these figures as signed off by you. Entries are not blocked, except consumable stock dated on this day (use, write-off, count, move).': 'ఈ లెక్కలను మీరు ఆమోదించినవిగా భద్రపరుస్తుంది. నమోదులు ఆపబడవు — ఈ రోజు తేదీతో వినియోగ వస్తువుల నిల్వ మార్పులు తప్ప (వినియోగం, రద్దు, లెక్కింపు, తరలింపు).',
+  'consumable count shortage(s) waiting for committee': 'కమిటీ ఆమోదం కోసం వేచి ఉన్న వినియోగ వస్తువుల లెక్కింపు కొరత(లు)',
+  'consumable batch(es) past best-before, not written off': 'గడువు దాటిన, ఇంకా రద్దు చేయని వినియోగ వస్తువుల బ్యాచ్(లు)',
+
+  // QA 2026-12-13 group F — exports and role gaps (full exports, poojari assignment, first-login password, audit)
+  'Only the first {n} of {m} records are included — narrow the filters.': '{m} రికార్డులలో మొదటి {n} మాత్రమే చేరాయి — ఫిల్టర్లను తగ్గించండి.',
+  'Date range too large ({days} days). Maximum is {max} days. Please choose a shorter period.':
+    'తేదీ పరిధి చాలా ఎక్కువ ({days} రోజులు). గరిష్ఠం {max} రోజులు. దయచేసి తక్కువ కాలాన్ని ఎంచుకోండి.',
+  '{n} cancelled or completed booking(s) left unchanged.': 'రద్దు చేసిన లేదా పూర్తయిన {n} బుకింగ్(లు) మార్చబడలేదు.',
+  'This poojari is inactive or removed — choose an active poojari.': 'ఈ పూజారి నిష్క్రియంగా ఉన్నారు లేదా తొలగించబడ్డారు — సక్రియ పూజారిని ఎంచుకోండి.',
+  'This booking is cancelled or completed — its poojari cannot be changed.': 'ఈ బుకింగ్ రద్దు చేయబడింది లేదా పూర్తయింది — దాని పూజారిని మార్చలేరు.',
+  'Change your password first — the temporary password only lets you set a new one.': 'ముందుగా మీ పాస్‌వర్డ్ మార్చండి — తాత్కాలిక పాస్‌వర్డ్‌తో కొత్తది పెట్టుకోవడం మాత్రమే సాధ్యం.',
+  'This is not a list that can be downloaded.': 'ఇది డౌన్‌లోడ్ చేయగల జాబితా కాదు.',
+  'Download format must be Excel, PDF, Print or CSV.': 'డౌన్‌లోడ్ ఫార్మాట్ Excel, PDF, ముద్రణ లేదా CSV అయి ఉండాలి.',
+  'The record count must be a whole number.': 'రికార్డుల సంఖ్య పూర్ణ సంఖ్య అయి ఉండాలి.',
+  'Account disabled or changed after the password step': 'పాస్‌వర్డ్ దశ తర్వాత ఖాతా నిలిపివేయబడింది లేదా మార్చబడింది',
+  // QA 2026-12-13 group G — booking rules (Pournami quota, reschedule dates, no-rate plans, counter mobile)
+  'Invalid pooja date': 'చెల్లని పూజ తేదీ',
+  'No rate is set for {pooja} ({plan}) — enter its rate in Pooja Master first.': '{pooja} ({plan})కు ధర నిర్ణయించలేదు — ముందుగా పూజ మాస్టర్‌లో దాని ధర నమోదు చేయండి.',
+  'Pick the {n} dates of the {plan} poojas.': '{plan} పూజల {n} తేదీలు ఎంచుకోండి.',
+  'Enter the rate of the {plan} plan, or mark it Committee Decided.': '{plan} ప్లాన్ ధర నమోదు చేయండి, లేదా దానిని కమిటీ నిర్ణయించేదిగా గుర్తించండి.',
+  // QA 2026-12-13 group H — approvals and stores rules (write-off cancel, weight changes, alerts, counts)
+  'Only an active use can be cancelled — a count shortage waiting for (or rejected by) the committee is decided by the committee.': 'చురుకైన వినియోగాన్ని మాత్రమే రద్దు చేయవచ్చు — కమిటీ ఆమోదం కోసం వేచి ఉన్న (లేదా కమిటీ తిరస్కరించిన) లెక్కింపు కొరతపై కమిటీయే నిర్ణయిస్తుంది.',
+  'A write-off can be cancelled only by the Administrator.': 'రద్దు చేసిన (రైట్-ఆఫ్) నిల్వను నిర్వాహకుడు మాత్రమే తిరిగి రద్దు చేయగలరు.',
+  'No pieces of bundle {tag} are on the shelf — there is nothing to move.': 'బండిల్ {tag}లో ఒక్క వస్తువు కూడా అరలో లేదు — తరలించడానికి ఏమీ లేదు.',
+  'A weight change of {tags} is waiting for the committee — it can be issued once the change is decided.': '{tags} బరువు మార్పు కమిటీ ఆమోదం కోసం వేచి ఉంది — మార్పుపై నిర్ణయం అయిన తర్వాతే జారీ చేయవచ్చు.',
+  'Only the stock count shortages above are waiting.': 'పైన ఉన్న నిల్వ లెక్కింపు కొరతలు మాత్రమే వేచి ఉన్నాయి.',
+  'Write-offs, gold / silver changes and stock count shortages to approve': 'ఆమోదించాల్సిన రైట్-ఆఫ్‌లు, బంగారం / వెండి మార్పులు మరియు నిల్వ లెక్కింపు కొరతలు',
+  'kept by poojari': 'పూజారి ఉంచుకున్నారు',
+  'Found in count': 'లెక్కింపులో దొరికినది',
+  'Received: Opening / found in count': 'స్వీకరించినది: ప్రారంభ నిల్వ / లెక్కింపులో దొరికినది',
+  'Verified total': 'ధృవీకరించిన మొత్తం',
+  'Counted (₹)': 'లెక్కించినది (₹)',
+  // QA 2026-12-13 group I — donations / hundi / annadanam rules (payment references, voided receipts, form messages)
+  'consumable donation(s) on this day are not received at the store yet': 'ఈ రోజు వినియోగ వస్తువుల విరాళం(లు) ఇంకా స్టోర్‌లో స్వీకరించలేదు',
+  'Open the waiting list': 'వేచి ఉన్న జాబితాను తెరవండి',
+  'The Store Manager tags and receives them': 'స్టోర్ మేనేజర్ వాటికి ట్యాగ్ వేసి స్వీకరిస్తారు',
+  'Cheque No.': 'చెక్ నం.',
+  'Cheque': 'చెక్',
+  'Bank Transfer': 'బ్యాంక్ బదిలీ',
+  'Please tick this box.': 'దయచేసి ఈ పెట్టెను టిక్ చేయండి.',
+  'Please choose an option.': 'దయచేసి ఒక ఎంపికను ఎంచుకోండి.',
+  'Please fill in this field.': 'దయచేసి ఈ ఫీల్డ్‌ను నింపండి.',
+  'The value must be at least {n}.': 'విలువ కనీసం {n} ఉండాలి.',
+  'The value can be at most {n}.': 'విలువ గరిష్ఠంగా {n} ఉండవచ్చు.',
+  'Please enter a valid number.': 'దయచేసి సరైన సంఖ్యను నమోదు చేయండి.',
+  'Please enter at least {n} characters.': 'దయచేసి కనీసం {n} అక్షరాలు నమోదు చేయండి.',
+  'Please check this value.': 'దయచేసి ఈ విలువను తనిఖీ చేయండి.',
+  'Name, mobile or receipt': 'పేరు, మొబైల్ లేదా రసీదు',
+  'Name, mobile…': 'పేరు, మొబైల్…',
+  'inactive': 'నిష్క్రియం',
+  'Receipts shown': 'చూపే రసీదులు',
+  'Valid receipts': 'చెల్లుబాటు అయ్యే రసీదులు',
+  'Please enter the payment date and time.': 'దయచేసి చెల్లింపు తేదీ మరియు సమయం నమోదు చేయండి.',
+  'Please enter the collection date.': 'దయచేసి వసూలు తేదీని నమోదు చేయండి.',
+  'Please enter when the counting was completed.': 'లెక్కింపు ఎప్పుడు పూర్తయిందో దయచేసి నమోదు చేయండి.',
+  'enter the value in ₹.': 'విలువను ₹లో నమోదు చేయండి.',
+  'Choose a role.': 'ఒక పాత్రను ఎంచుకోండి.',
+  'Enter the cheque number for a cheque payment.': 'చెక్ చెల్లింపుకు చెక్ నంబర్ నమోదు చేయండి.',
+  'Enter the card transaction reference for a card payment.': 'కార్డు చెల్లింపుకు కార్డు లావాదేవీ సూచిక నమోదు చేయండి.',
+  'Enter the bank transfer reference (UTR) for a bank transfer.': 'బ్యాంక్ బదిలీకి బదిలీ సూచిక (UTR) నమోదు చేయండి.',
+  'Enter the payment reference.': 'చెల్లింపు సూచికను నమోదు చేయండి.',
+  'The payment reference must be 6–40 letters and digits.': 'చెల్లింపు సూచిక 6–40 అక్షరాలు మరియు అంకెలు ఉండాలి.',
+  'Status must be all or voided.': 'స్థితి "all" లేదా "voided" మాత్రమే ఉండాలి.',
+  'Refund amount must be greater than zero.': 'వాపసు మొత్తం సున్నా కంటే ఎక్కువ ఉండాలి.',
+  'Refund mode must be Cash, UPI/QR Code, Card, Bank Transfer, Cheque or Online.': 'వాపసు విధానం నగదు, UPI/QR కోడ్, కార్డు, బ్యాంక్ బదిలీ, చెక్ లేదా ఆన్‌లైన్ అయి ఉండాలి.',
+  'All hundi collections with verification status. The total adds up verified counts only.': 'ధృవీకరణ స్థితితో అన్ని హుండీ వసూళ్లు. మొత్తం ధృవీకరించిన లెక్కింపులను మాత్రమే కలుపుతుంది.',
+  // QA 2026-12-13 group D — the same money on every screen (hundi cash only, goods are not money, paid bookings, IST days)
+  'Hundi Collection (cash)': 'హుండీ వసూలు (నగదు)',
+  'Not money — the valuables go to the vault': 'ఇది డబ్బు కాదు — విలువైన వస్తువులు భాండాగారానికి వెళ్తాయి',
+  'Hundi valuables (est.)': 'హుండీ విలువైన వస్తువులు (అంచనా)',
+  'not in the total': 'మొత్తంలో కలపలేదు',
+  'New': 'కొత్తది',
+  'Hundi (cash)': 'హుండీ (నగదు)',
+  'Change % compares {current} with {previous}': 'మార్పు % {current} ను {previous} తో పోలుస్తుంది',
+  'All heads, hundi cash included.': 'అన్ని విభాగాలు, హుండీ నగదుతో సహా.',
+  'Hundi Collection Pipeline (cash)': 'హుండీ వసూళ్ల ప్రక్రియ (నగదు)',
+  'Rejected — still counted until voided': 'తిరస్కరించబడింది — రద్దు చేసే వరకు లెక్కలో ఉంటుంది',
+  'Rejected sales stay counted until voided': 'తిరస్కరించిన అమ్మకాలు రద్దు చేసే వరకు లెక్కలో ఉంటాయి',
+  'Hundi valuables (est.) (₹)': 'హుండీ విలువైన వస్తువులు (అంచనా) (₹)',
+  'Hundi valuables (est.) — not in the total': 'హుండీ విలువైన వస్తువులు (అంచనా) — మొత్తంలో కలపలేదు',
+  'Cash Deposited (₹)': 'జమ చేసిన నగదు (₹)',
+  'Paid (₹)': 'చెల్లించినది (₹)',
+  'Sold (₹)': 'అమ్మినది (₹)',
+  'Grand Total': 'మొత్తం కలిపి',
+  'Valid Until': 'చెల్లుబాటు గడువు',
+  'Day-wise donation money for the selected period. Goods (material) donations are not money and are not counted here.': 'ఎంచుకున్న కాలానికి రోజువారీ విరాళాల సొమ్ము. వస్తు (మెటీరియల్) విరాళాలు డబ్బు కావు, ఇక్కడ లెక్కించబడవు.',
+  'All hundi collections with verification status. The total adds up verified counts only. Only the cash part is money; valuables (est.) go to the vault.': 'ధృవీకరణ స్థితితో అన్ని హుండీ వసూళ్లు. మొత్తం ధృవీకరించిన లెక్కింపులను మాత్రమే కలుపుతుంది. నగదు భాగం మాత్రమే డబ్బు; విలువైన వస్తువులు (అంచనా) భాండాగారానికి వెళ్తాయి.',
+  'Hundi cash deposited into the bank (valuables go to the vault and are not included).': 'బ్యాంకులో జమ చేసిన హుండీ నగదు (విలువైన వస్తువులు భాండాగారానికి వెళ్తాయి, ఇందులో కలపలేదు).',
+  'Auction status summary for the selected period. Sold is the winning amount of completed auctions only (a scheduled lot\'s base price is not a sale); Paid is the money actually collected.': 'ఎంచుకున్న కాలానికి వేలం స్థితి సారాంశం. అమ్మినది పూర్తయిన వేలాల గెలిచిన మొత్తం మాత్రమే (షెడ్యూల్ చేసిన లాట్ మూల ధర అమ్మకం కాదు); చెల్లించినది వాస్తవంగా వసూలైన సొమ్ము.',
+  'Item-wise auction ledger with winner details. Winning Bid counts completed auctions only; Paid is the money actually collected.': 'విజేత వివరాలతో వస్తువుల వారీ వేలం లెడ్జర్. గెలిచిన బిడ్ పూర్తయిన వేలాలను మాత్రమే లెక్కిస్తుంది; చెల్లించినది వాస్తవంగా వసూలైన సొమ్ము.',
+  'Other material sales ledger with vendor details. A rejected sale is still counted until the Administrator voids it — the vendor paid.': 'విక్రేత వివరాలతో ఇతర వస్తువుల అమ్మకాల లెడ్జర్. తిరస్కరించిన అమ్మకం నిర్వాహకుడు రద్దు చేసే వరకు లెక్కలో ఉంటుంది — విక్రేత చెల్లించారు.',
+  'Counter collections (Cash and Online with UTR) across all heads for the selected period. Hundi: cash part only.': 'ఎంచుకున్న కాలానికి అన్ని విభాగాలలో కౌంటర్ వసూళ్లు (నగదు మరియు UTR తో ఆన్‌లైన్). హుండీ: నగదు భాగం మాత్రమే.',
+  'Receipts for money collected: paid pooja bookings, donations, annadanam, auctions, other sales and Open Sale. Goods donations and hundi are not listed.': 'వసూలైన సొమ్ముకు రసీదులు: చెల్లించిన పూజ బుకింగ్‌లు, విరాళాలు, అన్నదానం, వేలాలు, ఇతర అమ్మకాలు మరియు ఓపెన్ సేల్. వస్తు విరాళాలు మరియు హుండీ ఇందులో లేవు.',
+  'Month-wise collection trend across all heads. Hundi: cash part only (valuables go to the vault).': 'అన్ని విభాగాలలో నెలవారీ వసూళ్ల ధోరణి. హుండీ: నగదు భాగం మాత్రమే (విలువైన వస్తువులు భాండాగారానికి వెళ్తాయి).',
+  'Overall collection summary across all heads: money actually collected. Hundi counts its cash part only; goods donations are not money.': 'అన్ని విభాగాల మొత్తం వసూళ్ల సారాంశం: వాస్తవంగా వసూలైన సొమ్ము. హుండీ నగదు భాగాన్ని మాత్రమే లెక్కిస్తుంది; వస్తు విరాళాలు డబ్బు కావు.',
+  'Collection breakdown by payment mode. Hundi cash is counted as Cash.': 'చెల్లింపు విధానం వారీగా వసూళ్ల విభజన. హుండీ నగదు నగదుగా లెక్కించబడుతుంది.',
+  // QA 2026-12-13 group J — login and users (sessions across tabs, sign-in names, lockout, login IDs, audit export)
+  'Too many failed sign-in attempts. Please try again in {wait} minute(s).': 'చాలా సార్లు సైన్-ఇన్ విఫలమైంది. దయచేసి {wait} నిమిషం(ల) తర్వాత మళ్ళీ ప్రయత్నించండి.',
+  "This Employee ID is another user's login ID — enter a different Employee ID.": 'ఈ ఉద్యోగి ID మరొక వినియోగదారుని లాగిన్ ID — వేరే ఉద్యోగి ID నమోదు చేయండి.',
+  "The name can have only letters, spaces and . ' ( ) -": "పేరులో అక్షరాలు, ఖాళీలు మరియు . ' ( ) - మాత్రమే ఉండవచ్చు",
+  'At most {n} texts can be translated at a time.': 'ఒకేసారి గరిష్ఠంగా {n} పాఠ్యాలను మాత్రమే అనువదించవచ్చు.',
+  'Each text can be at most {n} characters.': 'ప్రతి పాఠ్యం గరిష్ఠంగా {n} అక్షరాలు ఉండవచ్చు.',
+  "You don't have access to that screen.": 'ఆ స్క్రీన్‌ను తెరిచే అనుమతి మీకు లేదు.',
+  'Page not found — showing your home screen.': 'పేజీ కనబడలేదు — మీ హోమ్ స్క్రీన్ చూపబడుతోంది.',
+  'You were signed out in another tab.': 'మరొక ట్యాబ్‌లో మీరు సైన్ అవుట్ అయ్యారు.',
+  'Someone signed in as another user in another tab — this tab now shows that user.': 'మరొక ట్యాబ్‌లో వేరే వినియోగదారుగా సైన్ ఇన్ అయ్యారు — ఈ ట్యాబ్ ఇప్పుడు ఆ వినియోగదారునే చూపుతోంది.',
+  'Your password was changed. Please sign in with the new password.': 'మీ పాస్‌వర్డ్ మార్చబడింది. దయచేసి కొత్త పాస్‌వర్డ్‌తో సైన్ ఇన్ చేయండి.',
+  'You were signed out. Please sign in again.': 'మీరు సైన్ అవుట్ అయ్యారు. దయచేసి మళ్ళీ సైన్ ఇన్ చేయండి.',
+  'Your account is switched off. Please contact the Administrator.': 'మీ ఖాతా నిలిపివేయబడింది. దయచేసి నిర్వాహకుడిని సంప్రదించండి.',
+  'Your session has expired. Please sign in again.': 'మీ సెషన్ గడువు ముగిసింది. దయచేసి మళ్ళీ సైన్ ఇన్ చేయండి.',
+  // QA 2026-12-13 group L — layout, wording and Telugu leftovers (money with paise, plain names, units)
+  'A price can have at most 2 digits after the point (paise).': 'ధరలో దశాంశ బిందువు తర్వాత గరిష్ఠంగా 2 అంకెలు (పైసలు) మాత్రమే ఉండవచ్చు.',
+  'A base price can have at most 2 digits after the point (paise).': 'కనీస ధరలో దశాంశ బిందువు తర్వాత గరిష్ఠంగా 2 అంకెలు (పైసలు) మాత్రమే ఉండవచ్చు.',
+  'An amount can have at most 2 digits after the point (paise).': 'మొత్తంలో దశాంశ బిందువు తర్వాత గరిష్ఠంగా 2 అంకెలు (పైసలు) మాత్రమే ఉండవచ్చు.',
+  'Open Purchased Items and verify or reject it': 'కొనుగోలు చేసిన వస్తువులు తెరిచి ధృవీకరించండి లేదా తిరస్కరించండి',
+  'Could not void the auction.': 'వేలాన్ని రద్దు చేయలేకపోయాము.',
+  'Consumables are counted from': 'వినియోగ వస్తువులు ఈ తేదీ నుండి లెక్కించబడతాయి',
+  'Used for: at most 80 characters.': 'వినియోగించిన సందర్భం: గరిష్ఠంగా 80 అక్షరాలు.',
+  'Taken from': 'తీసుకున్నది',
+  'best before': 'గడువు తేదీ',
+  'Write-off asked': 'రద్దు కోరబడింది',
+  'Did not pay': 'చెల్లించలేదు',
+  'Not found at stock check': 'స్టాక్ తనిఖీలో కనబడలేదు',
+  'Total Quantity': 'మొత్తం పరిమాణం',
+  'unsold piece in store': 'అమ్ముడుపోని ముక్క స్టోర్‌లో',
+  // end group L
   // ── Reports: descriptions and column headers sent by the server ──
   'All hundi collections with verification status.': 'ధృవీకరణ స్థితితో అన్ని హుండీ వసూళ్లు.',
   'Bookings and collection for festival-associated poojas.': 'పండుగలకు సంబంధించిన పూజల బుకింగ్‌లు మరియు వసూళ్లు.',
@@ -6285,8 +6477,6 @@ const UI_TE = {
   'Receipt#': 'రసీదు నం.', 'Ticket#': 'టికెట్ నం.', '% Share': '% వాటా', 'Sponsor': 'దాత',
   'Winning Bid (₹)': 'గెలిచిన బిడ్ (₹)',
   'Day-wise annadanam sponsorship summary.': 'రోజువారీ అన్నదాన స్పాన్సర్‌షిప్ సారాంశం.',
-  'Date range too large ({days} days). Maximum is {max} days. Please narrow your date range or use Monthly Trends for longer periods.':
-    'తేదీ పరిధి చాలా ఎక్కువ ({days} రోజులు). గరిష్ఠం {max} రోజులు. దయచేసి తేదీ పరిధిని తగ్గించండి లేదా ఎక్కువ కాలానికి నెలవారీ ధోరణులు నివేదికను ఉపయోగించండి.',
 
   // ── Master data the dictionary did not cover ──
   'Sai Vratham (Pournami)': 'సాయి వ్రతం (పౌర్ణమి)',
@@ -7496,11 +7686,11 @@ export function trLocal(text) {
 }
 
 // A staff member, custodian or donor in the active language. Known terms
-// ("Anonymous (Hundi)") use the dictionary; a login ID ("counter1") and any
-// other name is written in Telugu letters (display only).
+// ("Anonymous (Hundi)") use the dictionary; a login ID ("counter1") stays exactly as typed
+// (QA 2026-12-13, 1-20); any other name is written in Telugu letters (display only).
 export function staffName(name) {
   if (!name || reg.lang !== 'te') return name
-  return trLocal(name) || (/^\S*[\d._]\S*$/.test(name) ? teScript(name) : personName({ name }, 'te'))
+  return trLocal(name) || (/^\S*[\d._]\S*$/.test(name) ? name : personName({ name }, 'te'))
 }
 
 // The gram unit after a weight ("10 g" / "10 గ్రా").
@@ -7525,10 +7715,11 @@ export function initialsOf(name) {
   return words.slice(0, 2).map(first).join('').toUpperCase()
 }
 
-// A login ID ("counter1", "praneetholeti") in Telugu letters on a Telugu screen —
-// display only; people still sign in with the ID exactly as it was created.
+// A login ID ("counter1", "praneetholeti") is always shown exactly as it is typed, in both languages —
+// it is typed on an English keyboard to sign in, so it is never translated or written in Telugu letters
+// (QA 2026-12-13, 1-20).
 export function loginId(id) {
-  return reg.lang === 'te' && id ? teScript(String(id)) : id
+  return id
 }
 
 // Attribute-position translation (placeholder=, title=). Re-evaluates on the

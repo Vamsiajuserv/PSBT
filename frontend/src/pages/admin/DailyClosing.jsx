@@ -155,7 +155,9 @@ export default function DailyClosing() {
   // Closed day: the saved actual cash (older closings have no note count). Open day: the live count.
   const actualEntered = sum.closed ? sum.actual_cash != null : countEntered(counts)
   const actualNum = sum.closed ? Number(sum.actual_cash || 0) : countTotal(counts)
-  const closingDiff = Math.round((actualNum - (sum.expected_cash || 0)) * 100) / 100
+  // A closed day: the difference signed off (QA 2026-12-13, 7-3). An open day: counted − expected.
+  const closingDiff = sum.closed && sum.difference != null ? Number(sum.difference)
+    : Math.round((actualNum - (sum.expected_cash || 0)) * 100) / 100
   const diffLabel = closingDiff > 0 ? tr('Excess') : closingDiff < 0 ? tr('Short') : tr('Matched')
   const diffNeedsNote = actualEntered && closingDiff !== 0
   const closed = sum.closed
@@ -185,17 +187,37 @@ export default function DailyClosing() {
           sub={closed ? `${tr('By')} ${personName({ name: sum.closed_by }, lang)}` : tr('Not Closed For The Day')} />
       </KpiGrid>
 
+      {/* A closed day shows the figures signed off (QA 2026-12-13, 7-3); say so when the live ones moved on */}
+      {closed && sum.changed_since_closing && (
+        <div className="mb-5 flex items-start gap-2 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-[0.8125rem] text-amber-900">
+          <Lock size={16} className="mt-0.5 shrink-0 text-amber-700" />
+          <div>
+            <b>{tr('Figures changed since this day was closed.')}</b>{' '}
+            {tr('The screen shows the figures signed off at closing.')}
+            {canSeeAmounts && <> {tr('Total now')}: <b className="tabular-nums">{inr(sum.live_total)}</b>.</>}
+            {isAdmin && <span> {tr('Reopen the day and close it again to sign off the new figures.')}</span>}
+          </div>
+        </div>
+      )}
+
       {/* Stores & Inventory reminder — a warning only; the day can still be closed */}
       {sum.untagged_material?.length > 0 && (
         <div className="mb-5 flex flex-wrap items-start gap-x-3 gap-y-1 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-[0.8125rem] text-amber-900">
           <Tags size={16} className="mt-0.5 shrink-0 text-amber-700" />
           <div className="flex-1 min-w-0">
-            <b>{sum.untagged_material.length} {tr('material donation(s) on this day are not tagged yet')}</b>
-            <div className="text-[0.75rem] mt-0.5">{sum.untagged_material.map((d) => `${d.receipt_no} · ${personName({ name: d.donor_name }, lang)} · ${tr(d.item_name)} (${d.mode === 'weight' ? `${num(d.tagged)}/${num(d.quantity)} ${gramUnit()}` : `${d.tagged}/${num(d.quantity)}`})`).join('  ·  ')}</div>
+            {/* Tagged goods wait to be tagged; consumables (rice, ghee…) wait to be received — two lines (QA 2026-12-13, 3-27) */}
+            {[['tag', sum.untagged_material.filter((d) => d.mode !== 'quantity')],
+              ['receive', sum.untagged_material.filter((d) => d.mode === 'quantity')]]
+              .filter(([, rows]) => rows.length > 0).map(([k, rows], i) => (
+                <div key={k} className={i ? 'mt-2' : ''}>
+                  <b>{rows.length} {tr(k === 'tag' ? 'material donation(s) on this day are not tagged yet' : 'consumable donation(s) on this day are not received at the store yet')}</b>
+                  <div className="text-[0.75rem] mt-0.5">{rows.map((d) => `${d.receipt_no} · ${personName({ name: d.donor_name }, lang)} · ${tr(d.item_name)} (${d.mode === 'weight' ? `${num(d.tagged)}/${num(d.quantity)} ${gramUnit()}` : `${num(d.tagged)}/${num(d.quantity)}`})`).join('  ·  ')}</div>
+                </div>
+              ))}
           </div>
-          {/* Only those who tag (Store Manager, Administrator) get the link (2026-12-08) */}
-          {canWriteStores(user) ? <Link to="/admin/stores/pending" className="shrink-0 font-semibold text-maroon-700 hover:underline">{tr('Tag them now')} →</Link>
-            : <span className="shrink-0 text-amber-800">{tr('The Store Manager tags')}</span>}
+          {/* Only those who tag / receive (Store Manager, Administrator) get the link (2026-12-08) */}
+          {canWriteStores(user) ? <Link to="/admin/stores/pending" className="shrink-0 font-semibold text-maroon-700 hover:underline">{tr('Open the waiting list')} →</Link>
+            : <span className="shrink-0 text-amber-800">{tr('The Store Manager tags and receives them')}</span>}
         </div>
       )}
 

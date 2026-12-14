@@ -6,6 +6,8 @@ Settings rate and can be voided; Donation Master reset / rename / delete are gua
 Run from backend/:  python -m unittest discover -s tests -t .
 """
 import unittest
+
+from app.helpers import ist_date_of
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -240,7 +242,7 @@ class DonationRules(unittest.TestCase):
 
     def test_annadanam_on_a_closed_day_cannot_be_voided(self):
         a = self.annadanam()
-        self.db.add(DailyClosing(closing_date=a.created_at.date(), total_amount=500, cash_amount=500, upi_amount=0, status="Closed")); self.db.commit()
+        self.db.add(DailyClosing(closing_date=ist_date_of(a.created_at), total_amount=500, cash_amount=500, upi_amount=0, status="Closed")); self.db.commit()
         self.refused(409, lambda: m.void_annadanam(a.id, DonationVoidIn(reason="entered twice"), REQ, db=self.db, user=ADMIN))
 
     # ── Donation Master (Q7) ──

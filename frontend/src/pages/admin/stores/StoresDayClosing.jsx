@@ -9,7 +9,7 @@ import { DateField } from '../../../components/common/Field.jsx'
 import { confirmDialog, promptDialog, toast } from '../../../components/common/Dialog.jsx'
 import ExportButtons from '../../../components/common/ExportButtons.jsx'
 import { T, tr, personName, useLang, gramUnit } from '../../../i18n/LanguageContext.jsx'
-import { canManageStores, isAdminUser, staffName, AWAITING, sourceRef, sourceSplit } from './shared.jsx'
+import { canManageStores, isAdminUser, staffName, AWAITING, sourceRef, sourceSplit, sourceWord, realDonor } from './shared.jsx'
 
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
 const q3 = (n) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 })
@@ -17,7 +17,8 @@ const errText = (ex, fallback) => tr(getErrorMessage(ex, fallback))
 const SOURCE_TONE = { Donation: 'blue', Hundi: 'violet', Manual: 'amber' }
 
 // The store's end of day: what came in, where it went, consumables, what is left to do,
-// and the Store Manager's sign-off. Entries are not blocked after closing (except a consumable use dated on it); a later
+// and the Store Manager's sign-off. Entries are not blocked after closing, except consumable stock dated on it
+// (a use, write-off, count shortage, its approval, a cancelled use, a move — QA 2026-12-13, 6-3); a later
 // change shows as "changed after closing" against the signed-off figures.
 export default function StoresDayClosing() {
   const { user } = useAuth()
@@ -62,8 +63,8 @@ export default function StoresDayClosing() {
       title: `${tr('Close the store day')} — ${dateLabel}?`, confirmLabel: tr('Close the day'),
       tone: warn.length ? 'warning' : undefined,
       message: warn.length
-        ? `${warn.join(' ')} ${tr('Close the day anyway? The figures are saved as signed off; a consumable use can no longer be dated on this day.')}`
-        : tr('The figures are saved as signed off; a consumable use can no longer be dated on this day.'),
+        ? `${warn.join(' ')} ${tr('Close the day anyway? The figures are saved as signed off; consumable stock can no longer change on this day (use, write-off, count, move).')}`
+        : tr('The figures are saved as signed off; consumable stock can no longer change on this day (use, write-off, count, move).'),
     })
     if (!ok) return
     setClosing(true)
@@ -97,11 +98,11 @@ export default function StoresDayClosing() {
       .map(([key, label]) => ({ section: tr('Summary'), name: tr(label), a: k[key] ?? 0 })),
     ...(rep.store_receipts || []).map((g) => ({ section: tr('Received at store'), name: `${g.receipt_no} · ${tr(g.item_name)}${g.short_code ? ` · ${g.short_code}` : ''}`,
       a: `${q3(g.billed)}`, b: `${q3(g.received)}${g.short ? ` (${tr('short')} ${q3(g.short)})` : ''}`, c: staffName(g.by || '') })),
-    ...rep.received.map((g) => ({ section: tr('Received today'), name: `${tr(g.source_type)} ${sourceRef(g)} · ${personName({ name: g.donor_name }, lang)} · ${tr(g.item_name)}`, a: g.tagged, b: g.placed })),
+    ...rep.received.map((g) => ({ section: tr('Received today'), name: `${tr(g.source_word || sourceWord(g))} ${sourceRef(g)}${realDonor(g) ? ` · ${personName({ name: realDonor(g) }, lang)}` : ''} · ${tr(g.item_name)}`, a: g.tagged, b: g.placed })),
     ...rep.locations.map((x) => ({ section: tr('Location-wise'), name: x.location ? tr(x.location) : tr('Not placed'), a: x.opening,
       b: x.location ? `+${x.placed_in + x.moved_in + x.returned + (x.back_from_issue || 0)} / −${x.moved_out + (x.issued_out || 0) + x.left}` : '', c: x.closing })),
     ...rep.consumables.map((c) => ({ section: tr('Consumables'), name: `${tr(c.name)} (${tr(c.unit || '')})`, a: q3(c.opening),
-      b: `+${q3(c.received)} / −${q3(c.used)}`, c: q3(c.closing) })),
+      b: `+${q3(c.received)} / −${q3(c.used)}${c.written_off ? ` (${tr('written off')} ${q3(c.written_off)})` : ''}`, c: q3(c.closing) })),
   ] : []
   const exportCols = [{ key: 'section', label: tr('Section') }, { key: 'name', label: tr('Item') },
     { key: 'a', label: tr('Opening / Count') }, { key: 'b', label: tr('In / Out · Placed') }, { key: 'c', label: tr('Closing') }]
@@ -164,7 +165,8 @@ export default function StoresDayClosing() {
             {closed && !showLive && <div className="text-[0.8125rem]">{tr('Closed')} {tr('by')} {staffName(closed.closed_by)} · {fmtStamp(closed.closed_at)}</div>}
           </div>
 
-          <KpiGrid>
+          {/* one even row at 1366 — "Still unplaced" sat alone on a second row (QA 2026-12-13); tiles share the width */}
+          <KpiGrid className="mb-4 sm:[&>*]:flex-1 sm:[&>*]:basis-[6.5rem] sm:[&>*]:min-w-0 sm:[&_.block]:whitespace-normal">
             <StatTile icon={PackagePlus} color="#8a1c1c" bg="bg-maroon-50" title={tr('Received')} value={num(k.received)} sub={tr('Pieces tagged')} />
             <StatTile icon={MapPin} color="#059669" bg="bg-emerald-50" title={tr('Placed')} value={num(k.placed)} sub={tr('Put on a shelf')} />
             <StatTile icon={ArrowLeftRight} color="#2563eb" bg="bg-blue-50" title={tr('Moved')} value={num(k.moved)} sub={tr('Between locations')} />
@@ -184,9 +186,10 @@ export default function StoresDayClosing() {
                 <tbody className="divide-y divide-gray-100">
                   {rep.received.map((g) => (
                     <tr key={g.source_ref}>
-                      <td className={td}><Pill tone={SOURCE_TONE[g.source_type] || 'gray'}>{tr(g.source_type === 'Manual' ? 'Purchased item' : g.source_type)}</Pill></td>
+                      {/* Donated / Purchased / Opening stock / Hundi — the register's Source words (QA 2026-12-13, 5-6) */}
+                      <td className={td}><Pill tone={SOURCE_TONE[g.source_type] || 'gray'}>{tr(g.source_word || sourceWord(g))}</Pill></td>
                       <td className={`${td} font-mono text-[0.78rem]`}>{sourceRef(g)}</td>
-                      <td className={td}>{personName({ name: g.donor_name }, lang)}</td>
+                      <td className={td}>{realDonor(g) ? personName({ name: realDonor(g) }, lang) : '—'}</td>
                       <td className={td}>{tr(g.item_name)}</td>
                       <td className={tdr}>{g.tagged}</td>
                       <td className={tdr}>{g.placed < g.tagged ? <span className="text-orange-700 font-semibold">{g.placed}</span> : g.placed}</td>
@@ -239,17 +242,19 @@ export default function StoresDayClosing() {
             {/* 3. Consumables */}
             <Section title={tr('3. Consumables today')} bodyClass="p-0">
               <div className="overflow-x-auto"><table className="w-full text-sm">
-                <Head cols={[[tr('Item')], [tr('Unit')], [tr('Opening'), 1], [tr('Received'), 1], [tr('Used'), 1], [tr('Closing'), 1], ['']]} />
+                <Head cols={[[tr('Item')], [tr('Unit')], [tr('Opening'), 1], [tr('Received'), 1], [tr('Used'), 1], [tr('Written off'), 1], [tr('Closing'), 1], ['']]} />
                 <tbody className="divide-y divide-gray-100">
                   {rep.consumables.map((c) => (
                     <tr key={c.category_id}>
                       <td className={`${td} font-medium text-gray-800`}>{tr(c.name)}</td><td className={td}>{tr(c.unit || '')}</td>
                       <td className={tdr}>{q3(c.opening)}</td><td className={tdr}>{c.received ? q3(c.received) : '—'}
                         {rep.consumables_sources?.[c.category_id] && <div className="text-[0.6875rem] text-gray-500 whitespace-nowrap">{(({ donated, purchased, other }) => sourceSplit(donated, purchased, other))(rep.consumables_sources[c.category_id])}</div>}</td>
-                      <td className={tdr}>{c.used ? q3(c.used) : '—'}</td><td className={`${tdr} font-bold`}>{q3(c.closing)}</td>
+                      {/* "used" is everything that went out; the written-off part (expired / count shortage) is apart (6-15) */}
+                      <td className={tdr}>{c.used - (c.written_off || 0) ? q3(c.used - (c.written_off || 0)) : '—'}</td>
+                      <td className={tdr}>{c.written_off ? q3(c.written_off) : '—'}</td><td className={`${tdr} font-bold`}>{q3(c.closing)}</td>
                       <td className={td}>{c.low && <Pill tone="red">{tr('Low')}</Pill>}</td>
                     </tr>))}
-                  {!rep.consumables.length && <tr><td colSpan={7} className="px-3 py-4 text-center text-gray-400 text-[0.8125rem]">{tr('No consumable movement.')}</td></tr>}
+                  {!rep.consumables.length && <tr><td colSpan={8} className="px-3 py-4 text-center text-gray-400 text-[0.8125rem]">{tr('No consumable movement.')}</td></tr>}
                 </tbody></table></div>
             </Section>
 
@@ -270,6 +275,10 @@ export default function StoresDayClosing() {
                   <Link to="/admin/stores/pending" className="hover:underline">{num(data.live.attention.pending_tagging)} {tr('receipt(s) waiting to be tagged')}</Link></li>
                 <li className="flex items-center gap-2">{data.live.attention.manual_pending ? <AlertTriangle size={15} className="text-amber-600" /> : <CheckCircle2 size={15} className="text-emerald-600" />}
                   <Link to="/admin/stores/manual" className="hover:underline">{num(data.live.attention.manual_pending)} {tr('purchased item(s) waiting for committee')}</Link></li>
+                {data.live.attention.count_shortages != null && <li className="flex items-center gap-2">{data.live.attention.count_shortages ? <AlertTriangle size={15} className="text-amber-600" /> : <CheckCircle2 size={15} className="text-emerald-600" />}
+                  <Link to="/admin/stores/missing" className="hover:underline">{num(data.live.attention.count_shortages)} {tr('consumable count shortage(s) waiting for committee')}</Link></li>}
+                {data.live.attention.expired_consumables != null && <li className="flex items-center gap-2">{data.live.attention.expired_consumables ? <AlertTriangle size={15} className="text-red-600" /> : <CheckCircle2 size={15} className="text-emerald-600" />}
+                  <Link to="/admin/stores/consumables?tab=batches" className="hover:underline">{num(data.live.attention.expired_consumables)} {tr('consumable batch(es) past best-before, not written off')}</Link></li>}
               </ul>
             </Section>
           </div>
@@ -283,7 +292,7 @@ export default function StoresDayClosing() {
           <textarea rows={2} maxLength={1000} className="input" value={notes} onChange={(e) => setNotes(e.target.value)}
             placeholder={tr('e.g. All shelves checked, 2 panchas kept aside for washing')} />
           <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-            <span className="text-[0.75rem] text-gray-500">{tr('Saves these figures as signed off by you. Entries for the day are not blocked.')}</span>
+            <span className="text-[0.75rem] text-gray-500">{tr('Saves these figures as signed off by you. Entries are not blocked, except consumable stock dated on this day (use, write-off, count, move).')}</span>
             <button disabled={closing} onClick={closeDay} className="btn-maroon !py-2.5 disabled:opacity-60"><CheckCircle2 size={16} />{' '}{closing ? tr('Saving…') : tr('Close the day')}</button>
           </div>
         </Section>

@@ -13,7 +13,9 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import Booking, Devotee, PoojaPlan, Poojari
 from ..security import RequireModule
-from ..helpers import sort_expr, apply_column_filters, ist_today, ist_day
+from ..helpers import sort_expr, apply_column_filters, ist_today, ist_day, validate_pagination
+
+EXPORT_MAX_SIZE = 10000   # the export's own cap (PoojaHistory.jsx asks for 10000)
 
 router = APIRouter(prefix="/api/pooja-history", tags=["pooja-history"])
 
@@ -104,6 +106,9 @@ def list_history(q: str = "", pooja: str = "", plan: str = "", status: str = "",
                  sort_by: str = "", sort_dir: str = "desc", col_filters: str = "",
                  page: int = 1, size: int = 20,
                  db: Session = Depends(get_db), user=Depends(read)):
+    # Bounded like every list (QA 2026-12-13, 2-22); the screen's PDF / Excel asks for its own size,
+    # capped at EXPORT_MAX_SIZE
+    page, size = validate_pagination(page, size, max_size=EXPORT_MAX_SIZE)
     query = db.query(Booking)
     if q:
         like = f"%{q}%"

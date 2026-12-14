@@ -37,6 +37,8 @@ def _head(db, name, model, amount_col, stamp, on, mode_attr=None, force=None, ex
     cash_cnt = upi_cnt = 0
     for r in rows:
         a = Decimal(str(getattr(r, amount_col) or 0))
+        if not a.is_finite():           # a bad stored row (NaN / Infinity) never breaks the day (QA 2026-12-13, 4-2)
+            continue
         if force == "cash":
             is_cash = True
         elif force == "upi":
@@ -71,27 +73,20 @@ def _auction_head(db, on) -> dict:
 
 
 def _modules(db, on):
-    heads = [
-        # Only money actually collected counts: paid, non-cancelled bookings;
-        # completed auctions; paid waste sales. Pending/cancelled records used to
-        # inflate the day's total and never reconciled against the drawer.
-        # Count money actually collected (paid), regardless of a later cancellation —
-        # a cancellation is reversed by its Refund row, not by retroactively dropping
-        # the collection (which would corrupt an already-closed prior day and, on a
-        # same-day cancel, double-count the reversal).
-        _head(db, "Pooja Bookings", Booking, "amount", ist_day(Booking.created_at), on, "payment_method",
-              extra_filter=(Booking.payment_status == "Paid")),
-        # Material donations are goods, not money — they never reach the drawer or the bank.
-        _head(db, "Donations", Donation, "amount", ist_day(Donation.created_at), on, "mode",
-              extra_filter=and_(Donation.voided.isnot(True), Donation.donation_type != "Material")),
-        # Hundi is not counter money (it goes straight to the bank) — shown on its own, see _hundi_day.
-        _auction_head(db, on),   # money paid that day, by payment mode (2026-11-15)
-        _head(db, "Annadanam Donations", Annadanam, "amount", ist_paid_day(Annadanam.paid_at, Annadanam.created_at), on, "mode",
-              extra_filter=Annadanam.voided.isnot(True)),
-        _head(db, "Other Material Sales", WasteSale, "amount", ist_paid_day(WasteSale.paid_at, WasteSale.created_at), on, "mode",
-              extra_filter=(WasteSale.status == "Paid")),
-        # Stores & Inventory: pieces sold in Open Sale (counter money, cash or online)
-        _head(db, "Open Sale (Stores)", OpenSale, "amount", ist_day(OpenSale.sold_at), on, "payment_mode"),
+    """The counter's heads for the day — the money actually collected, by the one rule every screen
+    shares (app/money.py, QA 2026-12-13 group D): paid bookings even if cancelled later (a cancellation
+    is reversed by its Refund row); donations without voided ones and without goods (Material);
+    auction money paid that day by payment mode; annadanam / other sales on the day paid (a rejected
+    other sale stays until voided); Open Sale. Hundi is not counter money — see _hundi_day."""
+    from .. import money
+    totals = money.head_totals(money.records(db, on, on, money.COUNTER_HEADS))
+    heads = []
+    for key in money.COUNTER_HEADS:
+        t = totals[key]
+        heads.append({"name": money.HEADS[key], "cash": t["cash"], "upi": t["upi"],
+                      "total": float(Decimal(str(t["cash"])) + Decimal(str(t["upi"]))),
+                      "count": t["count"], "cash_cnt": t["cash_cnt"], "upi_cnt": t["upi_cnt"]})
+    heads += [
         {"name": "Accommodation Receipts", "cash": 0.0, "upi": 0.0, "total": 0.0, "count": 0, "cash_cnt": 0, "upi_cnt": 0},
         {"name": "Other Receipts", "cash": 0.0, "upi": 0.0, "total": 0.0, "count": 0, "cash_cnt": 0, "upi_cnt": 0},
     ]
@@ -144,6 +139,75 @@ def _summary(db, on):
     }
 
 
+def _money(v) -> float:
+    try:
+        f = float(v or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return f if f == f and f not in (float("inf"), float("-inf")) else 0.0
+
+
+def _stored_modules(row: DailyClosing):
+    """The per-head figures saved when the day was closed, or None when the row has none (or they are
+    unreadable). Each head is cleaned to the shape the screen reads."""
+    try:
+        raw = json.loads(row.breakdown) if row.breakdown else None
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(raw, list):
+        return None
+    out = []
+    for m in raw:
+        if not isinstance(m, dict) or not m.get("name"):
+            continue
+        cash, upi = _money(m.get("cash")), _money(m.get("upi"))
+        total = _money(m.get("total")) if m.get("total") is not None else cash + upi
+        cash_cnt, upi_cnt = int(_money(m.get("cash_cnt"))), int(_money(m.get("upi_cnt")))
+        count = int(_money(m.get("count"))) if m.get("count") is not None else cash_cnt + upi_cnt
+        out.append({"name": str(m["name"]), "cash": cash, "upi": upi, "total": total, "count": count,
+                    "cash_cnt": cash_cnt, "upi_cnt": upi_cnt})
+    return out or None
+
+
+def _closed_snapshot(row: DailyClosing, live: dict) -> dict:
+    """The figures signed off for a closed day, in the summary's shape: the totals, opening cash, refunds,
+    expected / actual cash and difference from the closing row; the heads from its stored breakdown (a row
+    with none — older closings — shows the heads as they are now, the totals still the signed ones).
+    `live_total` / `changed_since_closing` tell the screen when today's figures for the day differ."""
+    total, cash, upi = _money(row.total_amount), _money(row.cash_amount), _money(row.upi_amount)
+    opening = _money(row.opening_cash) if row.opening_cash is not None else live["opening_cash"]
+    refunds = _money(row.refunds) if row.refunds is not None else live["refunds"]
+    expected = _money(row.expected_cash) if row.expected_cash is not None else opening + cash - live["cash_refunds"]
+    actual = _money(row.actual_cash)
+    modules = _stored_modules(row)
+    stored_heads = modules is not None
+    if not stored_heads:
+        modules = live["modules"]
+    cash_txns = sum(m.get("cash_cnt", 0) for m in modules) if stored_heads else live["cash_txns"]
+    upi_txns = sum(m.get("upi_cnt", 0) for m in modules) if stored_heads else live["upi_txns"]
+    count = row.txn_count if row.txn_count is not None else cash_txns + upi_txns
+    lt = live["total"]
+    changed = (round(lt["total"] - total, 2) != 0 or round(lt["cash"] - cash, 2) != 0
+               or round(lt["upi"] - upi, 2) != 0 or lt["count"] != count
+               or round(live["refunds"] - refunds, 2) != 0)
+    return {
+        "modules": modules,
+        "total": {"cash": cash, "upi": upi, "total": total, "count": count},
+        "cash_pct": round(cash / total * 100, 2) if total else 0,
+        "upi_pct": round(upi / total * 100, 2) if total else 0,
+        "cash_txns": cash_txns, "upi_txns": upi_txns,
+        # cash refunds are not stored on their own: expected = opening + cash − cash refunds
+        "opening_cash": opening, "refunds": refunds, "cash_refunds": round(max(opening + cash - expected, 0.0), 2),
+        "expected_cash": expected,
+        "difference": _money(row.difference) if row.difference is not None else round(actual - expected, 2),
+        "net_collections": round(total - refunds, 2),
+        "hundi": live["hundi"],          # never part of the signed counter figures; shown as it is now
+        "snapshot": True, "breakdown_saved": stored_heads,
+        "live_total": lt["total"], "live_expected_cash": live["expected_cash"],
+        "changed_since_closing": changed,
+    }
+
+
 @router.get("/summary")
 def summary(day: date | None = None, db: Session = Depends(get_db), user=Depends(read)):
     on = day or ist_today()
@@ -153,6 +217,9 @@ def summary(day: date | None = None, db: Session = Depends(get_db), user=Depends
         raise HTTPException(422, "Future dates cannot be selected. Choose today or a past date.")
     s = _summary(db, on)
     existing = db.query(DailyClosing).filter(DailyClosing.closing_date == on).first()
+    if existing:
+        # A closed day shows exactly what was signed off, never figures recomputed now (QA 2026-12-13, 7-3)
+        s = _closed_snapshot(existing, s)
     s["date"] = str(on)
     s["closed"] = bool(existing)
     s["closed_by"] = existing.closed_by if existing else None
@@ -200,7 +267,7 @@ def close_day(body: DailyClosingCloseIn, request: Request, db: Session = Depends
     # A missed past day is view-only for Accountant / Committee; only Admin may close it.
     if on < ist_today() and user.role not in ("Admin", "Administrator"):
         raise HTTPException(403, "Past days are view-only. Only Admin can close a missed day.")
-    if body.denominations:
+    if body.denominations is not None:
         # The note/coin count is the source of truth — recompute, never trust a client total.
         counted = sum(CASH_DENOMINATIONS[k] * c for k, c in body.denominations.items())
     elif body.actual_cash is not None:
@@ -221,7 +288,8 @@ def close_day(body: DailyClosingCloseIn, request: Request, db: Session = Depends
         refunds=Decimal(str(s["refunds"])), expected_cash=Decimal(str(s["expected_cash"])),
         actual_cash=Decimal(str(actual)), difference=Decimal(str(actual - s["expected_cash"])),
         breakdown=json.dumps(s["modules"]),
-        denominations=json.dumps(body.denominations) if body.denominations else None,
+        # an all-zero count is kept as {} (a ₹0 drawer, counted) — QA 2026-12-13, 7-23
+        denominations=json.dumps(body.denominations) if body.denominations is not None else None,
         notes=body.notes, closed_by=user.username)
     db.add(dc); db.commit(); db.refresh(dc)
     log_action(db, username=user.username, action="UPDATE", entity="DailyClosing",

@@ -139,6 +139,17 @@ class StaffAlerts(unittest.TestCase):
                          (f"/admin/stores/pending?tab=tag&focus=Donation-{oil['entity_id']}", False, "5 Litre"))
         self.assertEqual((lamp["link"], lamp["params"]["tagged"]), (f"/admin/stores/pending?tab=tag&focus=Donation-{lamp['entity_id']}", True))
 
+    def test_alerts_name_who_recorded_it_not_the_login(self):
+        """QA 2026-12-13, 5-16 / 6-14: the Alerts page showed "Recorded by counter1"."""
+        self.users["counter1"].name = "K. Srinivas"; self.db.commit()
+        self.give("Oil", "Material")
+        a = sa.fetch(self.db, self.users["store"])[0]
+        self.assertEqual((a["created_by"], a["created_by_name"]), ("counter1", "K. Srinivas"))
+        page = sa.page(self.db, self.users["store"])["items"][0]
+        self.assertEqual(page["created_by_name"], "K. Srinivas")
+        gone = StaffAlert(event="material", title="t", roles="Store Manager", created_by="old_login")   # no such user
+        self.assertEqual(sa.as_dict(gone, False, sa.staff_names(self.db, [gone]))["created_by_name"], "old_login")
+
     def test_gold_and_silver_alert_stores_officer_and_admin(self):
         self.give("Gold", "Material", unit="Grams", item_desc="Chain", purity="22K")
         got = self.everyone()

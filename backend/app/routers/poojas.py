@@ -9,6 +9,7 @@ from ..database import get_db
 from ..models import Pooja, PoojaPlan, Booking, Schedule
 from ..security import RequireModule, require_admin, log_action, client_ip
 from ..helpers import gen_code, next_code_seq, normalize_slot, parse_slot_bounds, ist_today
+from ..helpers import clean_text, to_int   # one input rule (QA 2026-12-13, group C)
 from .. import pooja_seasons as ps
 
 router = APIRouter(prefix="/api/poojas", tags=["poojas"])
@@ -76,29 +77,92 @@ def _whole_rupees(value):
     return amount.quantize(Decimal("1"))
 
 
+# ── Server checks of the Pooja Master form (QA 2026-12-13, 2-8): 422 / 409 with a plain message, never a 500 ──
+_PLAN_TEXT = {"frequency": ("Frequency", 80), "validity_type": ("Validity type", 40),
+              "validity_unit": ("Validity unit", 20), "tithi_type": ("Tithi", 40)}
+
+
+def _pooja_name(db: Session, value, skip_id: int | None = None) -> str:
+    name = clean_text(value, "Pooja name", max_len=120, min_len=2)
+    q = db.query(Pooja.id).filter(func.lower(Pooja.name) == name.lower())
+    if skip_id is not None:
+        q = q.filter(Pooja.id != skip_id)
+    if q.first():
+        raise HTTPException(409, "A pooja with this name already exists.")
+    return name
+
+
+def _category(value) -> str:
+    if value not in CATEGORIES:
+        raise HTTPException(422, "Choose the category from the list.")
+    return value
+
+
+def _materials_by(value) -> str:
+    if value not in ("temple", "devotee"):
+        raise HTTPException(422, "Materials are given by the temple or the devotee.")
+    return value
+
+
+def _plan_value(item: dict, key: str):
+    """One plan field, checked: whole numbers for validity / days, text within its column."""
+    v = item.get(key)
+    if key == "validity_value":
+        return to_int(v, "Validity", min_value=1, max_value=10000, required=False)
+    if key == "duration_days":
+        return to_int(v, "Duration (days)", min_value=1, max_value=10000, required=False)
+    label, size = _PLAN_TEXT[key]
+    return clean_text(v, label, max_len=size, required=False)
+
+
+def _plan_names_unique(plans) -> None:
+    seen = set()
+    for item in plans or []:
+        if not isinstance(item, dict):
+            raise HTTPException(422, "Each plan must have a name.")
+        n = str(item.get("plan_name") or "").strip().lower()
+        if n and n in seen:
+            raise HTTPException(422, "Two plans of a pooja cannot have the same name.")
+        seen.add(n)
+
+
+def _assert_rate(pl: PoojaPlan) -> None:
+    """An offered plan has a rate, or is Committee Decided — a plan with neither billed whatever amount the
+    screen sent (QA 2026-12-13, 2-7). (A festival pooja has its own rule: a price on every plan.)"""
+    if pl.active is not False and not pl.committee_decided and pl.fee is None:
+        raise HTTPException(422, f"Enter the rate of the {pl.plan_name} plan, or mark it Committee Decided.")
+
+
+def _assert_rates(db: Session, p: Pooja) -> None:
+    if p.category == "Festival":
+        return
+    try:
+        for pl in p.plans:
+            _assert_rate(pl)
+    except HTTPException:
+        db.rollback()            # nothing of the refused save is kept
+        raise
+
+
 def _add_plan(pl: dict) -> PoojaPlan:
     plan_name = (pl.get("plan_name") or "").strip()
     if not plan_name:
         raise HTTPException(400, "Plan name is required")
+    plan_name = clean_text(plan_name, "Plan name", max_len=60)
     # Safely convert fee and validity_value
     fee = _whole_rupees(pl.get("fee"))
-    validity_value = None
-    if pl.get("validity_value") not in (None, ""):
-        try:
-            validity_value = int(pl["validity_value"])
-        except (ValueError, TypeError):
-            raise HTTPException(400, "Invalid validity_value - must be an integer")
-    return PoojaPlan(
-        plan_name=plan_name, frequency=pl.get("frequency"),
+    plan = PoojaPlan(
+        plan_name=plan_name, frequency=_plan_value(pl, "frequency"),
         fee=fee,
         committee_decided=bool(pl.get("committee_decided")),
-        duration_days=pl.get("duration_days"),
-        validity_type=pl.get("validity_type"),
-        validity_value=validity_value,
-        validity_unit=pl.get("validity_unit"),
-        tithi_type=pl.get("tithi_type"),
+        duration_days=_plan_value(pl, "duration_days"),
+        validity_type=_plan_value(pl, "validity_type"),
+        validity_value=_plan_value(pl, "validity_value"),
+        validity_unit=_plan_value(pl, "validity_unit"),
+        tithi_type=_plan_value(pl, "tithi_type"),
         time_slots=_clean_slots(pl.get("time_slots")),
         active=pl.get("active", True))
+    return plan
 
 
 @router.get("")
@@ -202,21 +266,27 @@ def get_pooja(pid: int, db: Session = Depends(get_db)):
 # ── Admin: configure poojas & plans ──────────────────────────────────────────
 @router.post("")
 def create_pooja(body: dict, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
-    # Validate required name field
-    name = (body.get("name") or "").strip()
-    if not name:
-        raise HTTPException(400, "Pooja name is required")
+    # Validate everything before anything is written (QA 2026-12-13, 2-8)
+    name = _pooja_name(db, body.get("name"))
+    name_te = clean_text(body.get("name_te"), "Telugu name", max_len=160, required=False)
+    category = _category(body.get("category", "Daily"))
+    materials_by = _materials_by(body.get("materials_by") or "temple")
+    code = clean_text(body.get("code"), "Pooja code", max_len=20, required=False)
+    if code and db.query(Pooja.id).filter(func.lower(Pooja.code) == code.lower()).first():
+        raise HTTPException(409, "This pooja code is already used — leave it empty for a new code.")
+    _plan_names_unique(body.get("plans"))
     # Use atomic counter to avoid duplicate code issues after deletions
     max_id = db.query(func.max(Pooja.id)).scalar() or 0
     seq = next_code_seq(db, "pooja", max_id)
-    code = body.get("code") or gen_code("PJ", seq, 3)
-    p = Pooja(code=code, name=name, name_te=body.get("name_te"),
-              category=body.get("category", "Daily"), description=body.get("description"),
+    code = code or gen_code("PJ", seq, 3)
+    p = Pooja(code=code, name=name, name_te=name_te,
+              category=category, description=body.get("description"),
               docs_required=body.get("docs_required"),
-              materials=body.get("materials"), materials_by=body.get("materials_by", "temple"),
+              materials=body.get("materials"), materials_by=materials_by,
               active=body.get("active", True))
-    for pl in body.get("plans", []):
+    for pl in body.get("plans") or []:
         p.plans.append(_add_plan(pl))
+    _assert_rates(db, p)
     db.add(p); db.flush()
     _festival_rules(db, p, body, request, user)
     db.commit(); db.refresh(p)
@@ -230,6 +300,17 @@ def update_pooja(pid: int, body: dict, request: Request, db: Session = Depends(g
     p = db.get(Pooja, pid)
     if not p:
         raise HTTPException(404, "Pooja not found")
+    # Each field sent is checked like on create (QA 2026-12-13, 2-8)
+    if "name" in body:
+        body["name"] = _pooja_name(db, body["name"], skip_id=p.id)
+    if "name_te" in body:
+        body["name_te"] = clean_text(body["name_te"], "Telugu name", max_len=160, required=False)
+    if "category" in body:
+        body["category"] = _category(body["category"])
+    if "materials_by" in body:
+        body["materials_by"] = _materials_by(body["materials_by"] or "temple")
+    if "plans" in body:
+        _plan_names_unique(body["plans"])
     for f in ("name", "name_te", "category", "description", "docs_required", "materials", "materials_by"):
         if f in body:
             setattr(p, f, body[f] if body[f] is not None else None)
@@ -252,18 +333,16 @@ def update_pooja(pid: int, body: dict, request: Request, db: Session = Depends(g
                 p.plans.append(_add_plan(item))
                 continue
             if "frequency" in item:
-                pl.frequency = item["frequency"]
+                pl.frequency = _plan_value(item, "frequency")
             if "committee_decided" in item:
                 pl.committee_decided = bool(item["committee_decided"])
             if "fee" in item:
                 pl.fee = _whole_rupees(item["fee"])
-            for f in ("validity_type", "validity_unit", "tithi_type"):
+            for f in ("validity_type", "validity_unit", "tithi_type", "validity_value", "duration_days"):
                 if f in item:
-                    setattr(pl, f, item[f])
+                    setattr(pl, f, _plan_value(item, f))
             if "time_slots" in item:
                 pl.time_slots = _clean_slots(item["time_slots"])
-            if "validity_value" in item:
-                pl.validity_value = item["validity_value"] if item["validity_value"] not in ("", None) else None
             if "active" in item:
                 pl.active = bool(item["active"])
         for name, pl in by_name.items():
@@ -275,6 +354,7 @@ def update_pooja(pid: int, body: dict, request: Request, db: Session = Depends(g
                 pl.active = False   # keep booking history intact; hide from the catalogue
             else:
                 p.plans.remove(pl)  # delete-orphan removes the row
+        _assert_rates(db, p)
     db.flush()
     _festival_rules(db, p, body, request, user)
     db.commit(); db.refresh(p)
@@ -293,13 +373,19 @@ def update_plan(plan_id: int, body: dict, request: Request, db: Session = Depend
     if "committee_decided" in body:
         pl.committee_decided = bool(body["committee_decided"])
     if "frequency" in body:
-        pl.frequency = body["frequency"]
+        pl.frequency = _plan_value(body, "frequency")
     if "time_slots" in body:
         pl.time_slots = _clean_slots(body["time_slots"])
     if "active" in body:
         pl.active = bool(body["active"])
     # A festival pooja's price is its plan fee — never "Committee Decided" (2026-12-10)
     pj = db.get(Pooja, pl.pooja_id)
+    if any(k in body for k in ("fee", "committee_decided", "active")) and pj is not None and pj.category != "Festival":
+        try:
+            _assert_rate(pl)
+        except HTTPException:
+            db.rollback()
+            raise
     if (("fee" in body or "committee_decided" in body) and pj is not None and pj.category == "Festival"
             and pl.active is not False and (pl.committee_decided or pl.fee is None)):
         db.rollback()
@@ -311,21 +397,16 @@ def update_plan(plan_id: int, body: dict, request: Request, db: Session = Depend
 
 
 @router.delete("/{pid}", status_code=204)
-def delete_pooja(pid: int, request: Request, force: bool = False,
-                 db: Session = Depends(get_db), user=Depends(require_admin)):
+def delete_pooja(pid: int, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
     p = db.get(Pooja, pid)
     if not p:
         raise HTTPException(404, "Pooja not found")
     # Bookings are financial history — a pooja they reference must never be
-    # hard-deleted (the FK made this a silent 500 before — DEF-006).
+    # hard-deleted (the FK made this a silent 500 before — DEF-006). There is no "force": it erased
+    # every booking (money records) of the pooja (QA 2026-12-13, 2-10) — mark the pooja Inactive instead.
     refs = db.query(func.count(Booking.id)).filter(Booking.pooja_id == pid).scalar() or 0
     if refs:
-        if not force:
-            raise HTTPException(409, f"Cannot delete — {refs} booking(s) reference this pooja. Mark it Inactive instead.")
-        # Force delete: cascade delete all associated bookings (ADMIN ONLY - for test data cleanup)
-        db.query(Booking).filter(Booking.pooja_id == pid).delete(synchronize_session=False)
-        log_action(db, username=user.username, action="DELETE", entity="Booking",
-                   detail=f"Force-deleted {refs} booking(s) for pooja {p.name}", ip=client_ip(request))
+        raise HTTPException(409, f"Cannot delete — {refs} booking(s) reference this pooja. Mark it Inactive instead.")
     # Roster entries are pure planning — remove them with the pooja.
     db.query(Schedule).filter(Schedule.pooja_id == pid).delete(synchronize_session=False)
     log_action(db, username=user.username, action="DELETE", entity="Pooja", detail=p.name, ip=client_ip(request))

@@ -31,7 +31,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .helpers import ist_now, parse_slot_bounds
-from .models import Booking, BookingPerformance, Poojari
+from .models import Booking, BookingPerformance, Poojari, PoojaPlan
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +62,18 @@ def window_end(b: Booking) -> time:
     return TEMPLE_CLOSE
 
 
+def is_life_long(db: Session, b: Booking) -> bool:
+    """A Life Long booking (unlimited, never Completed). Decided by its plan's Validity Type in the Pooja
+    Master — a plan may be named anything ("Nithya (Permanent)") (QA 2026-12-13, 2-6) — or, as before,
+    a "Life Long" plan name. A booking with neither a quota nor an end date is what plan_terms gives a
+    Life Long plan, so it is unlimited too."""
+    if b.valid_until is None:
+        return True
+    plan = db.get(PoojaPlan, b.plan_id) if b.plan_id else None
+    names = [b.plan_name, plan.plan_name if plan else None, plan.validity_type if plan else None]
+    return any("life" in (n or "").lower() for n in names)
+
+
 def due_days(db: Session, b: Booking, now: datetime) -> list[date]:
     """The days whose window has ended and that are not recorded yet, oldest first, within quota."""
     from .routers.almanac import almanac_days, booked_dates, booking_tithi
@@ -85,7 +97,7 @@ def due_days(db: Session, b: Booking, now: datetime) -> list[date]:
         on = {e.event_date for e in almanac_days(db, start, end, (tithi,))}
         days = [d for d in days if d in on]
     allowed = b.performances_allowed
-    if allowed is None and "life" not in (b.plan_name or "").lower():
+    if allowed is None and not is_life_long(db, b):
         allowed = 1                                   # older rows without a quota: one performance
     if allowed is not None:
         days = days[:max(0, allowed - (b.performances_done or 0))]
@@ -101,7 +113,7 @@ def _perform(db: Session, b: Booking, days: list[date]) -> int:
                                   poojari_name=poojari.name if poojari else None,
                                   performed_by=AUTO_BY,
                                   performed_at=datetime.combine(d, end) - IST_OFFSET))
-    if b.performances_allowed is None and "life" not in (b.plan_name or "").lower():
+    if b.performances_allowed is None and not is_life_long(db, b):
         b.performances_allowed = 1
     b.performances_done = (b.performances_done or 0) + len(days)
     b.last_performed_on = days[-1]

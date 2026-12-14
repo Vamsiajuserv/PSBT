@@ -10,6 +10,7 @@ import { tr, staffName } from '../../../i18n/LanguageContext.jsx'
 import { isAdminUser } from './shared.jsx'
 import { ApproverNote, canApprove } from '../../../components/admin/CommitteeMemberSelect.jsx'
 import { usePushKey } from '../../../hooks/useFocusRow.js'
+import { useNavigate } from 'react-router-dom'
 
 const q3 = (n) => (n == null ? '—' : Number(n).toLocaleString('en-IN', { maximumFractionDigits: 3 }))
 const errText = (ex, fallback) => tr(getErrorMessage(ex, fallback)).replace(/^Value error, /, '')
@@ -20,8 +21,18 @@ export default function ShortageApprovals({ onDone }) {
   const canDecide = user?.role === 'Committee' || isAdminUser(user)
   const [pending, setPending] = useState([])
   const [loadErr, setLoadErr] = useState('')     // a failed load is shown, never read as "nothing waiting" (2026-12-09)
-  const load = useCallback(() => StoresAPI.countPending().then((r) => { setPending(r.items || []); setLoadErr('') })
-    .catch((ex) => { setPending([]); setLoadErr(errText(ex, "Couldn't load — check your connection and retry.")) }), [])
+  const navigate = useNavigate()
+  const load = useCallback(() => StoresAPI.countPending().then((r) => {
+    const items = r.items || []
+    setPending(items); setLoadErr('')
+    // An alert about a count shortage that is already decided (QA 2026-12-13, 7-24): it is no longer in
+    // this box, so open the item's history on that entry instead of an empty list
+    const p = new URLSearchParams(window.location.search)
+    const focus = p.get('focus'), item = p.get('item')
+    if (window.location.pathname.endsWith('/stores/missing') && focus && item && /^USE-/.test(focus) && !items.some((x) => x.code === focus)) {
+      navigate(`/admin/stores/consumables?item=${encodeURIComponent(item)}&q=${encodeURIComponent(focus)}&focus=${encodeURIComponent(focus)}`, { replace: true })
+    }
+  }).catch((ex) => { setPending([]); setLoadErr(errText(ex, "Couldn't load — check your connection and retry.")) }), [navigate])
   const pushKey = usePushKey()       // an alert opened while already here reloads it (2026-12-10)
   useEffect(() => {
     load()
@@ -56,10 +67,10 @@ export default function ShortageApprovals({ onDone }) {
     <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50/70 px-3.5 py-2 text-[0.8125rem]">
       <div className="font-semibold text-amber-900 mb-1"><AlertTriangle size={14} className="inline mr-1" />{tr('Stock count shortages waiting for the committee')} ({pending.length})</div>
       {pending.map((p) => (
-        <div key={p.id} data-focus-id={p.code} className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1 border-t border-amber-100 first:border-0">
+        <div key={p.id} data-focus-id={p.code} className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1 px-1.5 -mx-1.5 rounded border-t border-amber-100 first:border-0">
           <span className="font-mono text-[0.8125rem]">{p.code}</span><b>{tr(p.item)}</b>
           <span>{tr('short')} {q3(p.quantity)} {tr(p.unit || '')}</span>
-          <span className="text-gray-600 text-[0.8125rem]">{tr(p.notes || '')} — {staffName(p.created_by)}</span>
+          <span className="text-gray-600 text-[0.8125rem]">{tr(p.notes || '')} — {staffName(p.created_by_name || p.created_by)}</span>
           <ApproverNote row={p} />
           {canDecide && canApprove(user, p, p.created_by) && (
             <span className="ml-auto flex gap-1.5">

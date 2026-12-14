@@ -5,7 +5,7 @@ from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import or_, func
 
-from ..helpers import ist_today, next_code_seq, assert_positive, assert_txn_date_open, validate_pagination, encrypt_pan, enforce_rate_limit, sort_expr, apply_column_filters, assert_utr, day_is_closed
+from ..helpers import ist_today, next_code_seq, assert_positive, assert_txn_date_open, validate_pagination, EXPORT_MAX_SIZE, encrypt_pan, enforce_rate_limit, sort_expr, apply_column_filters, assert_utr, day_is_closed
 from ..helpers import ist_day, ist_date_of
 from sqlalchemy.orm import Session
 
@@ -14,6 +14,8 @@ from ..models import Donation, Devotee
 from ..schemas import DonationCreate, DonationOut, DonationVoidIn
 from ..security import RequireModule, require_admin, log_action, client_ip, ADMIN_ROLES
 from ..helpers import clean_mobile  # mobile / email format (2026-11-26)
+from ..helpers import ONLINE_MODES, assert_payment_ref, indian_number   # every non-cash mode needs its reference (QA 2026-12-13, 3-8)
+from ..helpers import to_number, clean_text, MAX_QTY   # one input rule (QA 2026-12-13, group C)
 
 # Phase 1 Security (API-004): Rate limits for donation operations
 DONATION_CREATE_RATE_LIMIT = 30  # max donations per minute per user
@@ -32,7 +34,9 @@ def stats(db: Session = Depends(get_db), user=Depends(read)):
     month_start = today.replace(day=1)
 
     def amt(**f):
-        q = db.query(func.coalesce(func.sum(Donation.amount), 0)).filter(Donation.voided.isnot(True))
+        # money only: goods (Material) are not money even when an amount was stored (QA 2026-12-13, 3-2)
+        from ..money import donation_live
+        q = db.query(func.coalesce(func.sum(Donation.amount), 0)).filter(donation_live())
         if f.get("on"):
             q = q.filter(ist_day(Donation.created_at) == f["on"])
         if f.get("since"):
@@ -74,15 +78,28 @@ SORT_COLUMNS = {
 }
 
 
+def _status_filter(query, model, status: str):
+    """Register view (QA 2026-12-13, 3-17): voided receipts stay in the register, as the void dialog
+    says — "" lists the valid ones (default), "voided" only the voided ones, "all" both."""
+    status = (status or "").strip().lower()
+    if status == "voided":
+        return query.filter(model.voided.is_(True))
+    if status == "all":
+        return query
+    if status:
+        raise HTTPException(422, "Status must be all or voided.")
+    return query.filter(model.voided.isnot(True))
+
+
 @router.get("", response_model=dict)
 def list_donations(q: str = "", type: str = "", category: str = "", mode: str = "",
-                   start: date | None = None, end: date | None = None,
+                   start: date | None = None, end: date | None = None, status: str = "",
                    sort_by: str = "", sort_dir: str = "desc", col_filters: str = "",
                    page: int = 1, size: int = 50,
                    db: Session = Depends(get_db), user=Depends(read)):
-    # Validate pagination parameters (DoS prevention)
-    page, size = validate_pagination(page, size)
-    query = db.query(Donation).filter(Donation.voided.isnot(True))
+    # Validate pagination parameters (DoS prevention); the export asks for every row (QA 2026-12-13, 7-2)
+    page, size = validate_pagination(page, size, max_size=EXPORT_MAX_SIZE)
+    query = _status_filter(db.query(Donation), Donation, status)
     if q:
         like = f"%{q}%"
         query = query.filter(or_(Donation.donor_name.ilike(like), Donation.receipt_no.ilike(like),
@@ -92,7 +109,8 @@ def list_donations(q: str = "", type: str = "", category: str = "", mode: str = 
     if category:
         query = query.filter(Donation.fund == category)
     if mode:
-        query = query.filter(Donation.mode == mode)
+        # "Online" covers every way an online payment was stored (QA 2026-12-13, 3-22)
+        query = query.filter(Donation.mode.in_(ONLINE_MODES) if mode in ONLINE_MODES else Donation.mode == mode)
     donated = func.coalesce(Donation.donated_on, ist_day(Donation.created_at))
     if start:
         query = query.filter(donated >= start)
@@ -239,6 +257,14 @@ def create_donation(body: DonationCreate, request: Request,
         raise HTTPException(422, "The donor name can be at most 120 letters.")
     if data.get("notes") and len(data["notes"]) > 250:
         raise HTTPException(422, "Notes can be at most 250 letters.")
+    # Money at most ₹99,999,999 with 2 decimals, a quantity with at most 2 (the columns' size) — refused,
+    # never rounded or a 500 (QA 2026-12-13, 3-5 / 3-18). Zero / negative keep their own messages below.
+    data["amount"] = to_number(data.get("amount") or 0, "Donation amount", places=2, positive=False)
+    if data.get("quantity") is not None:
+        data["quantity"] = to_number(data["quantity"], "Quantity", places=2, max_value=MAX_QTY, positive=False)
+    if data.get("est_value") is not None:
+        data["est_value"] = to_number(data["est_value"], "Estimated value", places=2, allow_zero=True)
+    data["unit"] = clean_text(data.get("unit"), "Unit", max_len=20, required=False)
     _check_category(db, data)
     _check_date(db, data, user)
     # Walk-in donor's mobile: link the devotee on that number, or register them (one devotee per phone)
@@ -263,13 +289,14 @@ def create_donation(body: DonationCreate, request: Request,
     else:
         assert_positive(data.get("amount"), "Donation amount")
         data["purity"] = data["item_desc"] = data["expiry_date"] = None
-        # Online: the UTR, never already on another bill (one rule everywhere)
-        data["txn_ref"] = assert_utr(db, data.get("txn_ref"), required=True) if data.get("mode") == "UPI/QR Code" else None
+        # Every non-cash mode carries its reference: Online its UTR (never on two bills), a cheque its
+        # number, a card its reference — kept on the receipt (QA 2026-12-13, 3-8)
+        data["txn_ref"] = assert_payment_ref(db, data.get("mode"), data.get("txn_ref"))
         # A very large amount is confirmed at the counter first (Settings › Donations & Payments)
         from .settings import donation_confirm_amount
         limit = donation_confirm_amount(db)
         if limit and float(data["amount"]) > limit and not confirmed:
-            raise HTTPException(409, f"₹{float(data['amount']):,.0f} is more than ₹{limit:,} — check the amount and confirm it to record this donation.")
+            raise HTTPException(409, f"₹{indian_number(data['amount'])} is more than ₹{indian_number(limit)} — check the amount and confirm it to record this donation.")
     # 80G tax exemption applies ONLY to Medical donations, and there it is mandatory: a Medical
     # fund always issues an 80G receipt and needs a valid PAN. Every other donation (cash,
     # material, sponsorship, annadanam) has no 80G and PAN stays optional.
@@ -374,3 +401,6 @@ def delete_donation(did: int, body: DonationVoidIn, request: Request,
     log_action(db, username=user.username, action="UPDATE", entity="Donation",
                detail=f"Voided {d.receipt_no} — Reason: {body.reason}", ip=client_ip(request))
     db.commit()
+    # its alert ("QA3 Gold Void · Gold · 5 Grams") stays in nobody's bell as unread (QA 2026-12-13, 3-20)
+    from ..staff_alerts import settle_entity
+    settle_entity(db, "Donation", d.id)

@@ -156,7 +156,14 @@ def push_alert(db: Session, event: str, title: str, roles: list[str], *, body: s
     return a
 
 
-def as_dict(a, read: bool) -> dict:
+def staff_names(db: Session, rows) -> dict:
+    """login → the person's name for the alerts' "Recorded by" (QA 2026-12-13, 5-16 / 6-14: it showed "qa_stores")."""
+    from .models import User
+    logins = {a.created_by for a in rows if getattr(a, "created_by", None)}
+    return {u: n for u, n in db.query(User.username, User.name).filter(User.username.in_(logins)).all() if n} if logins else {}
+
+
+def as_dict(a, read: bool, names: dict | None = None) -> dict:
     try:
         params = json.loads(a.params or "{}")
     except ValueError:
@@ -167,6 +174,7 @@ def as_dict(a, read: bool) -> dict:
         link = a.link
     return {"id": a.id, "event": a.event, "title": a.title, "body": a.body, "params": params,
             "link": link, "entity": a.entity, "entity_id": a.entity_id, "created_by": a.created_by,
+            "created_by_name": (names or {}).get(a.created_by, a.created_by),
             "created_at": a.created_at.isoformat(timespec="seconds") if a.created_at else None, "read": read}
 
 
@@ -186,7 +194,8 @@ def fetch(db: Session, user, *, after: int | None = None, limit: int = 30) -> li
     rows = q.order_by(StaffAlert.id.desc()).limit(limit).all()
     read = {r for (r,) in db.query(StaffAlertRead.alert_id).filter(
         StaffAlertRead.user_id == user.id, StaffAlertRead.alert_id.in_([a.id for a in rows]))} if rows else set()
-    return [as_dict(a, a.id in read) for a in rows]
+    names = staff_names(db, rows)
+    return [as_dict(a, a.id in read, names) for a in rows]
 
 
 def _unread_join(q, user):
@@ -228,7 +237,8 @@ def page(db: Session, user, *, category: str | None = None, unread_only: bool = 
     read = {r for (r,) in db.query(StaffAlertRead.alert_id).filter(
         StaffAlertRead.user_id == user.id, StaffAlertRead.alert_id.in_([a.id for a in rows]))} if rows else set()
     order = [c for c in CATEGORIES if c in counts] + sorted(c for c in counts if c not in CATEGORIES)
-    return {"items": [as_dict(a, a.id in read) for a in rows], "total": total,
+    names = staff_names(db, rows)
+    return {"items": [as_dict(a, a.id in read, names) for a in rows], "total": total,
             "categories": [{"key": c, "count": counts[c], "unread": unread[c]} for c in order],
             "all": sum(counts.values()), "all_unread": sum(unread.values()), "keep_days": KEEP_DAYS}
 
@@ -288,6 +298,50 @@ def mark_entity_read_for_role(db: Session, role: str, entity: str, entity_id: in
     except Exception:
         log.exception("marking %s %s alerts read for %s failed", entity, entity_id, role)
         db.rollback()
+
+
+def settle_entity(db: Session, entity: str, entity_id: int, *, stages: tuple[str, ...] | None = None) -> int:
+    """The record was decided / voided (QA 2026-12-13, 7-10 / 3-20): its alerts (only those whose
+    params.stage is in `stages`, when given) are marked read for EVERY recipient — each active login of the
+    roles it was addressed to and each login it named — not only for the person who acted. So nobody keeps a
+    "waiting for your approval" for a count another member, or the Administrator, already decided.
+    Best effort; returns how many read marks were added."""
+    from .models import StaffAlert, StaffAlertRead, User
+    try:
+        rows = db.query(StaffAlert).filter(StaffAlert.entity == entity, StaffAlert.entity_id == entity_id).all()
+        if stages is not None:
+            def stage_of(a):
+                try:
+                    return (json.loads(a.params or "{}") or {}).get("stage")
+                except ValueError:
+                    return None
+            rows = [a for a in rows if stage_of(a) in stages]
+        if not rows:
+            return 0
+        split = lambda csv: [x for x in (csv or "").split(",") if x]     # noqa: E731
+        roles = {r for a in rows for r in split(a.roles)}
+        if ADMIN in roles:
+            roles.add("Admin")                     # the legacy name of the Administrator role
+        by_role: dict[str, list[int]] = {}
+        for uid, role in db.query(User.id, User.role).filter(User.role.in_(roles or [""]), User.is_active.is_(True)).all():
+            by_role.setdefault(ADMIN if role == "Admin" else role, []).append(uid)
+        ids = [a.id for a in rows]
+        done = set(db.query(StaffAlertRead.alert_id, StaffAlertRead.user_id).filter(StaffAlertRead.alert_id.in_(ids)).all())
+        now, added = ist_now(), 0
+        for a in rows:
+            who = {u for r in split(a.roles) for u in by_role.get(r, [])}
+            who |= {int(x) for x in split(a.users) if x.isdigit()}
+            for u in who:
+                if (a.id, u) not in done:
+                    db.add(StaffAlertRead(alert_id=a.id, user_id=u, read_at=now)); added += 1
+        db.commit()
+        if added:
+            bump()
+        return added
+    except Exception:
+        log.exception("settling %s %s alerts failed", entity, entity_id)
+        db.rollback()
+        return 0
 
 
 # ── Donation rules ──
@@ -424,7 +478,9 @@ def record_link(event: str | None, entity: str | None, entity_id, params: dict |
     if entity == "ConsumableUse" and code:
         if stage == "rejected":                            # recounted in Consumables: the item's ledger on it
             return _url("/admin/stores/consumables", item=p.get("category_id"), q=code, focus=code)
-        return _url("/admin/stores/missing", focus=code)   # decided in Write-offs & Approvals
+        # decided in Write-offs & Approvals; `item` lets that screen open the item's history instead when the
+        # shortage is no longer waiting (QA 2026-12-13, 7-24: an already-decided one opened an empty list)
+        return _url("/admin/stores/missing", focus=code, item=p.get("category_id"))
     if entity == "StockItem" and event == "open_sale" and p.get("tags"):
         return _url("/admin/stores/open-sale", focus=p["tags"].split(",")[0].strip())
     return link

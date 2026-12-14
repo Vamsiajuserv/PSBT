@@ -87,10 +87,11 @@ export function Receipt({
       <header className="receipt-header">
         <img src="/images/temple-logo.png" alt={brand.title} className="temple-logo-img" />
         <h1 className="temple-name">{brand.title}</h1>
-        <p className="temple-address temple-place">{brand.place}</p>
-        <p className="temple-address">
-          {te ? (temple?.addressTe || t(temple?.address || '')) : (temple?.address || '')}
-        </p>
+        {/* The address once: the full line from Settings when there is one, else the locality — both
+            printed the same place twice in two spellings (QA 2026-12-13, 3-16) */}
+        {temple?.address
+          ? <p className="temple-address">{te ? (temple?.addressTe || t(temple.address)) : temple.address}</p>
+          : <p className="temple-address temple-place">{brand.place}</p>}
         <p className="temple-contact">☎ {temple?.phone || '+91 040 2335 3589'}</p>
       </header>
 

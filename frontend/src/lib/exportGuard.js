@@ -38,7 +38,9 @@ export async function guardExport({ screen, format, start, end, filters, count =
   parts.forEach((p) => lines.push(`  • ${p}`))
   lines.push(`  • ${Number(count).toLocaleString('en-IN')} ${tr('records')}${scope ? ` (${tr(scope)})` : ''}`)
   if (available != null && available > count) {
-    lines.push(`⚠ ${tr('Only the first {n} of {m} records are included — choose a date range.')
+    // a range already chosen → the advice is to narrow the filters (QA 2026-12-13, 7-2)
+    lines.push(`⚠ ${(allDates ? tr('Only the first {n} of {m} records are included — choose a date range.')
+      : tr('Only the first {n} of {m} records are included — narrow the filters.'))
       .replace('{n}', Number(count).toLocaleString('en-IN')).replace('{m}', Number(available).toLocaleString('en-IN'))}`)
   }
   lines.push('', tr('Cancel to change the date range or filters.'))

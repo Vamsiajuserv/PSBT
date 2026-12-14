@@ -191,7 +191,7 @@ export default function Alerts() {
                         <span className="block text-[0.8125rem] text-gray-700 break-words">{t.body}</span>
                         {t.action && <span className="block text-[0.75rem] mt-0.5" style={{ color: m.color }}>{t.action}</span>}
                         <span className="block text-[0.6875rem] text-gray-400 mt-0.5">
-                          {a.created_by && <>{tr('Recorded by')} {staffName(a.created_by)}</>}
+                          {a.created_by && <>{tr('Recorded by')} {staffName(a.created_by_name || a.created_by)}</>}
                           {a.read && <span className="ml-2 inline-flex items-center gap-0.5 text-emerald-700"><Check size={11} />{tr('Read')}</span>}
                         </span>
                       </button>

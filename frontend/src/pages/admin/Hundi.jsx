@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react'
 import {
-  Plus, X, Eye, Search, RotateCcw, Calendar, Info, ChevronDown, Trash2, Upload,
+  Plus, X, Eye, Search, RotateCcw, Calendar, Info, Trash2, Upload,
   HandCoins, IndianRupee, Landmark, CalendarClock, FileText, Calculator, Users, ShieldCheck, Building2,
   Package, CheckCircle2, Gem, Lock, XCircle, Ban, AlertTriangle,
 } from 'lucide-react'
@@ -17,7 +17,7 @@ import { monthStartISO, todayISO as periodToday } from '../../lib/period.js'
 import { nowLocalIST } from '../../lib/slots.js'
 import { Select, DateField, DateTimeField, Checkbox, NumberField, Combobox } from '../../components/common/Field.jsx'
 import { promptDialog, confirmDialog, toast } from '../../components/common/Dialog.jsx'
-import { T, tr, personName, useLang, auditDetail } from '../../i18n/LanguageContext.jsx'
+import { T, tr, personName, useLang, auditDetail, gramUnit } from '../../i18n/LanguageContext.jsx'
 import { sanitizeItemName } from '../../lib/validation.js'
 import { useFilterParams } from '../../hooks/useUrlState.js'
 import { useFocusRow } from '../../hooks/useFocusRow.js'
@@ -130,6 +130,14 @@ export default function Hundi() {
   const lineMetal = (l) => (isGrams(l.unit) ? metalOf(l.item_type) : null)
   const lineValue = (l) => (lineMetal(l) ? (l.value || 0) : l.value)
   const formTotal = (lines) => lines.reduce((s, l) => s + Number(lineValue(l) || 0), 0)
+  // Valuables in the list: the ₹ estimate (finance roles), and the grams of gold / silver counted by weight —
+  // a weight-only count showed "—" as if nothing was counted (QA 2026-12-13, 3-24)
+  const valuablesCell = (h) => {
+    const grams = (h.items || []).filter((l) => lineMetal(l)).reduce((s, l) => s + Number(l.quantity || 0), 0)
+    const money = h.valuables_amount > 0 ? (canSeeAmounts ? inr(h.valuables_amount) : '—') : null
+    if (!money && !(grams > 0)) return <span className="text-gray-300">—</span>
+    return <>{money}{grams > 0 && <div className={money ? 'text-[0.75rem] font-normal text-gray-500' : ''}>{num(grams)} {gramUnit()}</div>}</>
+  }
   const [committee, setCommittee] = useState([])
   const [banks, setBanks] = useState([])
   const [itemMaster, setItemMaster] = useState([])
@@ -379,6 +387,15 @@ export default function Hundi() {
     const fail = (msg) => setFormErr(msg)
     setFormErr('')
 
+    // The form has noValidate (QA 2026-12-13, 3-23): the required fields are checked here, in the app's words
+    if (!m.collected_on) {
+      document.getElementById('hundi-collected-on')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      fail(tr('Please enter the collection date.')); return
+    }
+    if (!m.counting_completed_on) {
+      document.getElementById('hundi-counting-on')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      fail(tr('Please enter when the counting was completed.')); return
+    }
     // A future collection date is shown under its field; stop before sending.
     // The server keeps the same check as a backup.
     if (m.collected_on && m.collected_on > today()) {
@@ -408,6 +425,9 @@ export default function Hundi() {
     // Gold / silver by weight: the grams are the count
     const noGrams = m.lines.find((l) => l.item_name.trim() && lineMetal(l) && !(Number(l.quantity) > 0))
     if (noGrams) { fail(`${tr(noGrams.item_name)}: ${tr('enter the weight in grams.')}`); return }
+    // Every other picked item needs its ₹ value (the browser's "required" bubble did this before)
+    const noValue = m.lines.find((l) => l.item_name.trim() && !lineMetal(l) && String(l.value ?? '').trim() === '')
+    if (noValue) { fail(`${tr(noValue.item_name)}: ${tr('enter the value in ₹.')}`); return }
 
     // Filter and validate items - value must be positive
     const items = m.lines
@@ -518,7 +538,7 @@ export default function Hundi() {
     <div>
       <PageTitle title={tr("Hundi Management")} subtitle={tr("Hundi collections, counting and bank deposits.")}
         actions={<span className="inline-flex items-center gap-2"><ExportButtons title={tr("Hundi Collection Register")} columns={EXPORT_COLS} rows={exportRows} total={exportTotal}
-          screen="Hundi Collection Register" start={A.start} end={A.end} available={total} filters={[['Search', A.q], ['Verification', A.verification], ['Deposit', A.deposit], ...colFilters(filters, sortColumns)]} />{canRecord ? <button onClick={openCreate} className="btn-maroon !py-2.5"><Plus size={16} />{' '}<T>Record New Collection</T></button> : <span className="px-2.5 py-1 rounded-full text-[0.6875rem] font-semibold bg-blue-50 text-blue-700"><T>View only</T></span>}</span>} />
+          screen="Hundi Collection Register" start={A.start} end={A.end} available={total} filters={[['Search', A.q], ['Verification', A.verification], ['Deposit', A.deposit], ...colFilters(filters, sortColumns)]} />{canRecord ? <button onClick={openCreate} className="btn-maroon !py-2.5"><Plus size={16} />{' '}<T>Record New Collection</T></button> : (!canWrite && <span className="px-2.5 py-1 rounded-full text-[0.6875rem] font-semibold bg-blue-50 text-blue-700"><T>View only</T></span>)}</span>} />   {/* not for the Committee, who approve and store custody here (QA 2026-12-13, 3-24) */}
 
       {isAdmin && setup && (setup.linked_members < setup.required_approvals || setup.store_locations < 1) && (
         <div role="alert" className="mb-4 bg-amber-50 border border-amber-300 rounded-xl px-4 py-3 text-[0.8125rem] text-amber-900 flex items-start gap-2">
@@ -546,29 +566,33 @@ export default function Hundi() {
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
         <FilterPanel>
         <div className="px-5 py-5 flex flex-wrap items-end gap-3">
-          <div className="flex-1 min-w-[10rem]">
-            <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Search by Reference No.</T></label>
+          <div className="flex-1 min-w-[8rem]">
+            <label className="block text-[0.75rem] text-gray-500 mb-1.5 truncate"><T>Search by Reference No.</T></label>
             <div className="relative"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
               <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("Search reference number…")} className="input !pl-9" /></div>
           </div>
-          <div className="w-[8rem]">
+          {/* wide enough for "01 Dec 2026" (was cut to "01 Dec 2…" — QA 2026-12-13, 3-26) */}
+          <div className="w-[9.25rem]">
             <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>From</T></label>
             <DateField value={start} onChange={(e) => { setStart(e.target.value); if (end && e.target.value > end) setEnd('') }} className="input" />
           </div>
-          <div className="w-[8rem]">
+          <div className="w-[9.25rem]">
             <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>To</T></label>
             <DateField value={end} onChange={(e) => setEnd(e.target.value)} min={start} className="input" />
           </div>
-          <div className="w-[10rem]">
-            <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Verification Status</T></label>
+          <div className="w-[9rem]">
+            <label className="block text-[0.75rem] text-gray-500 mb-1.5 truncate"><T>Verification Status</T></label>
             <Select value={verification} onChange={(e) => setVerification(e.target.value)} className="input"><option value="">{tr("All")}</option><option value="Verified">{tr("Verified")}</option><option value="Pending Verification">{tr("Pending Verification")}</option></Select>
           </div>
-          <div className="w-[10rem]">
-            <label className="block text-[0.75rem] text-gray-500 mb-1.5"><T>Deposit Status</T></label>
+          <div className="w-[9rem]">
+            <label className="block text-[0.75rem] text-gray-500 mb-1.5 truncate"><T>Deposit Status</T></label>
             <Select value={deposit} onChange={(e) => setDeposit(e.target.value)} className="input"><option value="">{tr("All")}</option><option value="Deposited">{tr("Deposited")}</option><option value="Pending Deposit">{tr("Pending Deposit")}</option></Select>
           </div>
+          {/* Apply + Clear kept together, so Clear is never left alone on a second line */}
+          <div className="flex items-center gap-2 shrink-0">
           <button onClick={() => apply({ page: 1 })} className="btn-maroon !py-2.5 shrink-0"><Search size={14} />{' '}<T>Apply</T></button>
           <button onClick={() => setFilters({ q: '', verification: '', deposit: '', start: '', end: '', page: 1 })} className="btn-outline !py-2.5 shrink-0"><RotateCcw size={14} />{' '}<T>Clear</T></button>
+          </div>
         </div>
         </FilterPanel>
 
@@ -615,7 +639,7 @@ export default function Hundi() {
                     <div className="text-gray-600 text-[0.8125rem]">{fmtDate(h.collected_on)}</div>
                     {h.challan_shared_with?.length > 0 && <div className="text-[0.6875rem] text-blue-700" title={tr('One bank deposit for these counts')}>{tr('Challan also for')} {h.challan_shared_with.join(', ')}</div>}</td>
                   <td className="px-3 py-3 font-semibold text-blue-700">{canSeeAmounts ? (h.cash_amount > 0 ? inr(h.cash_amount) : <span className="text-gray-300">—</span>) : '—'}</td>
-                  <td className="px-3 py-3 font-semibold text-violet-700">{canSeeAmounts ? (h.valuables_amount > 0 ? inr(h.valuables_amount) : <span className="text-gray-300">—</span>) : '—'}</td>
+                  <td className="px-3 py-3 font-semibold text-violet-700">{valuablesCell(h)}</td>
                   <td className="px-3 py-3">
                     <Pill tone={VER_TONE[h.verification_status] || 'gray'}>{tr(h.verification_status)}</Pill>
                     {h.verification_status === 'Pending Verification' && (
@@ -663,7 +687,7 @@ export default function Hundi() {
       {drawer && (
         <div className="fixed inset-0 z-50 flex justify-end">
           <div className="absolute inset-0 bg-black/30" onClick={() => setDrawer(null)} />
-          <form onSubmit={save} className="relative w-full max-w-md bg-white h-full overflow-y-auto shadow-2xl flex flex-col">
+          <form onSubmit={save} noValidate className="relative w-full max-w-md bg-white h-full overflow-y-auto shadow-2xl flex flex-col">
             <div className="px-6 py-5 border-b border-gray-100 flex items-start justify-between">
               {drawer.resubmit ? (
                 <div><h3 className="font-serif text-xl font-bold text-maroon-800"><T>Correct & Resubmit</T></h3>
@@ -796,7 +820,7 @@ export default function Hundi() {
               <div className="flex gap-3">
               {/* Reset (client, 2026-11-20): back to a freshly opened form (a resubmission: its loaded values) */}
               <ResetButton onReset={() => (drawer.resubmit ? openResubmit(drawer.resubmit) : openCreate())} disabled={saving} className="justify-center shrink-0" />
-              <button type="submit" disabled={saving} className="btn-maroon flex-1 justify-center disabled:opacity-60">{saving ? tr('Saving…') : <>{drawer.resubmit ? <T>Resubmit for Approval</T> : <T>Save Collection</T>}{' '}<ChevronDown size={14} /></>}</button>
+              <button type="submit" disabled={saving} className="btn-maroon flex-1 justify-center disabled:opacity-60">{saving ? tr('Saving…') : (drawer.resubmit ? <T>Resubmit for Approval</T> : <T>Save Collection</T>)}</button>
               </div>
             </div>
           </form>

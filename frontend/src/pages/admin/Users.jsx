@@ -8,7 +8,7 @@ import { PageTitle, StatTile, KpiGrid, Pill, num, fmtStamp } from '../../compone
 import { TableStates, LOAD_ERROR } from '../../components/common/states.jsx'
 import { UsersAPI, PoojarisAPI, getErrorMessage } from '../../api/client.js'
 import { useAuth } from '../../auth/AuthContext.jsx'
-import { Select, CountryCodeSelect, getCountryDigits, Combobox } from '../../components/common/Field.jsx'
+import { Select, Combobox } from '../../components/common/Field.jsx'
 import { alertDialog, confirmDialog, toast } from '../../components/common/Dialog.jsx'
 import { T, tr, personName, loginId, initialsOf, useLang } from '../../i18n/LanguageContext.jsx'
 import { sanitizeName, sanitizePhone, validateName, validatePhone, validateEmail, validatePassword, getPasswordStrength } from '../../lib/validation.js'
@@ -89,7 +89,7 @@ export default function Users() {
   }, [poojariList, rows, drawer?.data?.id, drawer?.original?.poojari_id])
 
   const filtered = useMemo(() => rows.filter((u) => {
-    if (q && !`${personName(u, lang)} ${u.username} ${u.email} ${u.mobile || ''}`.toLowerCase().includes(q.toLowerCase())) return false
+    if (q && !`${personName(u, lang)} ${u.username} ${u.email || ''} ${u.mobile || ''}`.toLowerCase().includes(q.toLowerCase())) return false
     if (role && u.role !== role) return false
     if (status === 'Active' && !u.is_active) return false
     if (status === 'Inactive' && u.is_active) return false
@@ -152,9 +152,13 @@ export default function Users() {
     const nameResult = validateName(d.name)
     if (!nameResult.valid) errors.name = nameResult.error
 
+    // The role was required only by the browser's English bubble (QA 2026-12-13, 1-19)
+    if (!d.role) errors.role = tr('Choose a role.')
     const officer = d.role === OFFICER
     const phoneResult = validatePhone(d.mobile)
     if (!phoneResult.valid && !(officer && !(d.mobile || '').trim())) errors.mobile = phoneResult.error   // optional for an officer
+    // required for every login (was only the browser's bubble — QA 2026-12-13, 1-19)
+    if (!officer && !(d.mobile || '').trim()) errors.mobile = tr('Mobile number is required.')
 
     // Email is optional - only validate format if entered
     if (!officer && d.email && d.email.trim()) {
@@ -191,12 +195,12 @@ export default function Users() {
         if (officer) alertDialog({
           title: tr('Officer added'),
           message: tr('An officer has no login. They can now be chosen as the Officer on hundi counts and auctions.'),
-          mono: `${tr('Name:')} ${u.name}\n${tr('Role:')} ${tr(u.role)}\n${tr('Employee ID:')} ${u.employee_id}`,
+          mono: `${tr('Name:')} ${personName(u, lang)}\n${tr('Role:')} ${tr(u.role)}\n${tr('Employee ID:')} ${u.employee_id}`,
         })
         else alertDialog({
           title: tr('User created'),
           message: tr('Give these sign-in details to the user. They must set a new password at the first sign-in.'),
-          mono: `${tr('Name:')} ${u.name}\n${tr('Role:')} ${tr(u.role)}${u.designation ? ` (${tr(u.designation)})` : ''}\n${tr('Login ID:')} ${u.username}\n${tr('Employee ID:')} ${u.employee_id}`,
+          mono: `${tr('Name:')} ${personName(u, lang)}\n${tr('Role:')} ${tr(u.role)}${u.designation ? ` (${tr(u.designation)})` : ''}\n${tr('Login ID:')} ${u.username}\n${tr('Employee ID:')} ${u.employee_id}`,
         })
       } else {
         await UsersAPI.update(d.id, { ...payload, ...(d.password && !officer ? { password: d.password } : {}) })
@@ -335,7 +339,7 @@ export default function Users() {
       {drawer && (
         <div className="fixed inset-0 z-50 flex justify-end">
           <div className="absolute inset-0 bg-black/30" onClick={() => setDrawer(null)} />
-          <form onSubmit={save} className="relative w-full max-w-md bg-white h-full overflow-y-auto shadow-2xl flex flex-col">
+          <form onSubmit={save} noValidate className="relative w-full max-w-md bg-white h-full overflow-y-auto shadow-2xl flex flex-col">   {/* save() checks every field (QA 2026-12-13, 1-19) */}
             <div className="px-6 py-5 border-b border-gray-100 flex items-start justify-between">
               <h3 className="font-serif text-xl font-bold text-maroon-800">{drawer.mode === 'create' ? tr('Add New User') : tr('Edit User')}</h3>
               <button type="button" onClick={() => setDrawer(null)} className="text-gray-400 hover:text-maroon-700"><X size={20} /></button>
@@ -361,27 +365,24 @@ export default function Users() {
                   </div>}
                   <div>
                     <label className="label">{drawer.data.role === OFFICER ? tr('Mobile Number') : tr('Mobile Number *')}</label>
-                    <div className="flex"><CountryCodeSelect value={drawer.data.country_code || '+91'} onChange={(e) => { setD({ country_code: e.target.value }); setFieldErrors((p) => ({ ...p, mobile: null })) }} /><input required={drawer.data.role !== OFFICER} className={`input flex-1 !rounded-l-none ${fieldErrors.mobile ? 'border-red-400' : ''}`} placeholder={tr("Mobile Number")} maxLength={getCountryDigits(drawer.data.country_code || '+91')} value={drawer.data.mobile} onChange={(e) => {
+                    <div className="flex">{/* staff mobiles are Indian numbers only — the server refuses any other (QA 2026-12-13, 1-9) */}<span className="input !w-auto !rounded-r-none border-r-0 bg-gray-50 text-gray-600 shrink-0 select-none">+91</span><input required={drawer.data.role !== OFFICER} inputMode="numeric" className={`input flex-1 !rounded-l-none ${fieldErrors.mobile ? 'border-red-400' : ''}`} placeholder={tr("Mobile Number")} maxLength={10} value={drawer.data.mobile} onChange={(e) => {
                       const cleaned = sanitizePhone(e.target.value)
                       setD({ mobile: cleaned })
-                      if ((drawer.data.country_code || '+91') === '+91') {
-                        if (cleaned.length === 10) {
-                          const validation = validatePhone(cleaned)
-                          setFieldErrors((p) => ({ ...p, mobile: validation.valid ? null : tr('Invalid Mobile Number') }))
-                        } else if (cleaned.length >= 1 && cleaned.length < 10) {
-                          setFieldErrors((p) => ({ ...p, mobile: tr('Please Enter 10 digits Mobile Number') }))
-                        } else {
-                          setFieldErrors((p) => ({ ...p, mobile: null }))
-                        }
+                      if (cleaned.length === 10) {
+                        const validation = validatePhone(cleaned)
+                        setFieldErrors((p) => ({ ...p, mobile: validation.valid ? null : tr('Invalid Mobile Number') }))
+                      } else if (cleaned.length >= 1 && cleaned.length < 10) {
+                        setFieldErrors((p) => ({ ...p, mobile: tr('Please Enter 10 digits Mobile Number') }))
                       } else {
                         setFieldErrors((p) => ({ ...p, mobile: null }))
                       }
                     }} /></div>
                     {fieldErrors.mobile && <div className="text-[0.7rem] text-red-500 mt-0.5">{fieldErrors.mobile}</div>}
                   </div>
-                  <div><label className="label"><T>Role *</T></label><Select required className="input" value={drawer.data.role} onChange={(e) => setD({ role: e.target.value })}><option value="">{tr("Select Role")}</option>
+                  <div><label className="label"><T>Role *</T></label><Select required className={`input ${fieldErrors.role ? 'border-red-400' : ''}`} value={drawer.data.role} onChange={(e) => { setFieldErrors((p) => ({ ...p, role: null })); setD({ role: e.target.value }) }}><option value="">{tr("Select Role")}</option>
                       {/* a saved user cannot move into or out of Officer (no login) — add a new user instead */}
                       {roles.filter((r) => drawer.mode === 'create' || (drawer.original?.role === OFFICER) === (r === OFFICER)).map((r) => <option key={r} value={r}>{tr(r)}</option>)}</Select>
+                    {fieldErrors.role && <div className="text-[0.7rem] text-red-500 mt-0.5">{fieldErrors.role}</div>}
                     <div className="text-[0.6875rem] text-gray-400 mt-1">{drawer.data.role === OFFICER
                       ? tr('An officer has no login — no email or password. Officers are chosen as the Officer on hundi counts and auctions.')
                       : tr('What this user can open comes from the role (Role & Access).')}</div></div>

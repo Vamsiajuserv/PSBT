@@ -15,6 +15,7 @@ from fastapi import HTTPException
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
+from tests.waste_fixture import old_paper
 from app import helpers
 from app.models import Annadanam, Base, Booking, CommitteeMember, HundiCollection, StoreLocation, WasteSale
 from app.routers import misc as m
@@ -91,7 +92,7 @@ class DateTimeRules(unittest.TestCase):
 
     # ── Other Sales: paid_at ──
     def sell(self, user=ADMIN, **kw):
-        body = {"material": "Old Paper", "weight_kg": 10, "rate": 20, "buyer_name": "Raju Scrap", "mode": "Cash",
+        body = {"material": old_paper(self.db), "weight_kg": 10, "rate": 20, "buyer_name": "Raju Scrap", "mode": "Cash",
                 "committee_member_id": approver(self.db), **kw}
         return w.create_sale(body, REQ, self.db, user)
 

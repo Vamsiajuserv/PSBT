@@ -53,7 +53,9 @@ class Base_(unittest.TestCase):
                                                  RevokedToken.__table__])
         self.db = sessionmaker(bind=engine)()
         self.user = User(name="Ravi", username="ravi", employee_id="EMP001", role="Counter Staff", is_active=True, modules="Counter",
-                         password_hash=hash_password("oldpass1"))
+                         password_hash=hash_password("oldpass1"),
+                         # a signed-in user past the first-login change (the pending change has its own tests below)
+                         must_change_password=False)
         self.db.add(self.user)
         self.db.commit()
         self.admin = SimpleNamespace(username="admin", name="EO", role="Administrator")
@@ -117,6 +119,8 @@ class ChangePassword(Base_):
     def test_new_token_accepted_right_after_change(self):
         out = self.change("oldpass1", "newpass12")
         self.assertEqual(self.user.password_changed_at.microsecond, 0)
+        # stored as naive UTC, so a database on another time zone cannot shift it (QA 2026-12-13)
+        self.assertIsNone(self.user.password_changed_at.tzinfo)
         me = get_current_user(request(out.access_token), self.db)
         self.assertEqual(me.username, "ravi")
 
@@ -143,6 +147,83 @@ class Logout(Base_):
         self.assertEqual(get_current_user(request(token), self.db).id, self.user.id)
         a.logout(request(token), FakeResponse(), self.db, self.user)
         self.assertEqual(status(lambda: get_current_user(request(token), self.db)), 401)
+
+
+def at_path(token, path):
+    r = request(token)
+    r.url = SimpleNamespace(path=path)
+    return r
+
+
+class FirstLoginPasswordChange(Base_):
+    """QA 2026-12-13, 1-2: while must_change_password is set, the server refuses everything except
+    /auth/me, /auth/change-password and /auth/logout — not only the screen's modal."""
+    def setUp(self):
+        super().setUp()
+        self.user.must_change_password = True   # a new user / an Administrator reset
+        self.db.commit()
+        self.token = create_token(self.user)
+
+    def test_other_endpoints_refused_403(self):
+        for path in ("/api/donations", "/api/devotees", "/api/alerts/stream", "/api/auth/users", "/api/auth/me/x"):
+            with self.assertRaises(HTTPException) as cm:
+                get_current_user(at_path(self.token, path), self.db)
+            self.assertEqual(cm.exception.status_code, 403, path)
+            self.assertIn("Change your password first", cm.exception.detail)
+        self.assertEqual(status(lambda: get_current_user(request(self.token), self.db)), 403)   # no path at all
+
+    def test_me_change_password_and_logout_still_work(self):
+        for path in ("/api/auth/me", "/api/auth/change-password", "/api/auth/logout"):
+            self.assertEqual(get_current_user(at_path(self.token, path), self.db).id, self.user.id)
+
+    def test_after_the_change_everything_works(self):
+        out = a.change_password(PasswordChangeIn(current_password="oldpass1", new_password="newpass12"),
+                                request(self.token), FakeResponse(), self.db, self.user)
+        self.assertFalse(self.user.must_change_password)
+        self.assertEqual(get_current_user(at_path(out.access_token, "/api/donations"), self.db).id, self.user.id)
+
+    def test_login_still_issues_the_token_with_the_flag(self):
+        out = a.login(SimpleNamespace(username="ravi", password="oldpass1"), request(), FakeResponse(), self.db)
+        self.assertTrue(out.access_token)
+        self.assertTrue(out.user.must_change_password)
+
+
+class VerifyTwoFactor(Base_):
+    """QA 2026-12-13, 1-14: the account is checked again at the 2FA step."""
+    def setUp(self):
+        super().setUp()
+        import pyotp
+        self.pyotp = pyotp
+        self.user.totp_secret = pyotp.random_base32()
+        self.user.twofa_enabled = True
+        self.db.commit()
+        out = a.login(SimpleNamespace(username="ravi", password="oldpass1"), request(), FakeResponse(), self.db)
+        self.assertTrue(out.twofa_required)
+        self.challenge = out.access_token
+
+    def verify(self):
+        from app.schemas import TwoFAIn
+        code = self.pyotp.TOTP(self.user.totp_secret).now()
+        return a.verify_2fa(TwoFAIn(challenge_token=self.challenge, code=code), request(), FakeResponse(), self.db)
+
+    def test_happy_path_issues_a_token(self):
+        self.assertTrue(self.verify().access_token)
+
+    def test_deactivated_after_the_password_step_refused(self):
+        self.user.is_active = False
+        self.db.commit()
+        self.assertEqual(status(self.verify), 401)
+
+    def test_turned_officer_after_the_password_step_refused(self):
+        self.user.role = "Officer"
+        self.db.commit()
+        self.assertEqual(status(self.verify), 401)
+
+    def test_2fa_switched_off_after_the_password_step_refused(self):
+        self.user.twofa_enabled = False
+        self.db.commit()
+        self.assertEqual(status(self.verify), 401)
+        self.assertIsNone(self.user.last_login)
 
 
 if __name__ == "__main__":

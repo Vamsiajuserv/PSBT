@@ -15,7 +15,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
 from app.helpers import ist_today
-from app.models import Base, Donation, DonationCategory, Setting
+from app.models import Base, Donation, DonationCategory, Setting, StoreLocation, User
 from app.routers import consumables as c
 from app.routers import donation_master as dm
 from app.routers import donations as dn
@@ -111,6 +111,19 @@ class Consumables(unittest.TestCase):
         s.reject_manual(extra2["id"], s.ReasonIn(reason="Miscounted"), self.req, self.db, self.committee)
         self.assertEqual(self.count(19)["result"], "Matches")                          # rejected: open again too
 
+    def test_verify_and_reject_of_an_entry_lock_it_first(self):
+        """QA 2026-12-13 (5-1): a verify and a reject sent together give one decision."""
+        from tests.lock_spy import locked_tables
+        extra = self.count(22)                                                          # 2 L more than the book (20)
+        self.assertEqual(extra["result"], "Extra")
+        with locked_tables() as seen:
+            s.verify_manual(extra["id"], self.req, self.db, self.committee)
+        self.assertEqual(seen[0], "manual_stock_entries")
+        with locked_tables() as seen:
+            self.assertIn("already verified", self.status(409, lambda: s.reject_manual(
+                extra["id"], s.ReasonIn(reason="Miscounted"), self.req, self.db, self.committee)))
+        self.assertEqual(seen[0], "manual_stock_entries")
+
     def test_count_shortage_rejected_changes_nothing(self):
         short = self.count(15)
         c.reject_shortage(short["id"], s.ReasonIn(reason="Recount tomorrow"), self.req, self.db, self.committee)
@@ -123,6 +136,29 @@ class Consumables(unittest.TestCase):
         for u in (self.counter, self.committee):
             self.status(403, lambda: dep("/api/stores/consumables/{cid}/count")(u))
         self.status(403, lambda: dep("/api/stores/consumables/use/{uid}/approve")(login("store1", "Store Manager")))
+
+    # ── QA 2026-12-13 group L ──
+    def test_used_for_is_at_most_80_characters_with_a_plain_message(self):
+        """6-10: the screen showed the server's raw "String should have at most 80 characters"."""
+        with self.assertRaises(ValidationError) as cm:
+            c.UseIn(category_id=1, quantity=1, purpose="x" * 81, used_on=TODAY)
+        self.assertIn("Used for: at most 80 characters.", str(cm.exception))
+        self.assertEqual(len(c.UseIn(category_id=1, quantity=1, purpose=" " + "x" * 80 + " ", used_on=TODAY).purpose), 80)
+
+    def test_shortage_shows_who_counted_by_name(self):
+        """6-14: the shortage box named the login ("store1")."""
+        self.db.add(User(username="store1", employee_id="EMP-S1", name="Sri Store Keeper", password_hash="x", role="Store Manager"))
+        self.db.commit()
+        self.count(17)
+        row = c.count_pending(self.db, self.committee)["items"][0]
+        self.assertEqual((row["created_by"], row["created_by_name"]), ("store1", "Sri Store Keeper"))
+
+    def test_move_error_says_location_not_set(self):
+        """6-12: the Move error said "is at —." where the screen says "Location not set"."""
+        self.db.add(StoreLocation(id=7, code="L7", name="Main Vault", active=True)); self.db.commit()
+        msg = self.status(422, lambda: c.move_stock(c.MoveIn(category_id=1, quantity=500, to_location_id=7),
+                                                    self.req, self.db, self.admin))
+        self.assertIn("is at Location not set.", msg)
 
     def test_use_limits_and_low_stock(self):
         self.status(422, lambda: self.use(21))                                           # only 20 left

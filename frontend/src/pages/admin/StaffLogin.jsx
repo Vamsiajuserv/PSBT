@@ -1,10 +1,10 @@
-import React, { useState } from 'react'
-import { useNavigate, useLocation, Link } from 'react-router-dom'
+import React, { useEffect, useState } from 'react'
+import { useNavigate, useLocation, Link, Navigate } from 'react-router-dom'
 import { UserRound, Lock, LogIn, Eye, EyeOff, ShieldCheck, ScrollText, KeyRound } from 'lucide-react'
 import { Flourish } from '../../components/common/UI.jsx'
 import { useTemple, useSite } from '../../lib/SiteContext.jsx'
 import { useTempleName } from '../../lib/templeName.js'
-import { useAuth } from '../../auth/AuthContext.jsx'
+import { useAuth, LOGOUT_REASON_KEY } from '../../auth/AuthContext.jsx'
 import { AuthAPI, ApiError, getErrorMessage } from '../../api/client.js'
 import { T, tr } from '../../i18n/LanguageContext.jsx'
 
@@ -21,7 +21,7 @@ export default function StaffLogin() {
   // After login go back to the admin page the user was opening (2026-12-08)
   const from = location.state?.from
   const dest = typeof from === 'string' && (from === '/admin' || from.startsWith('/admin/')) ? from : '/admin'
-  const { completeLogin } = useAuth()
+  const { completeLogin, user, ready } = useAuth()
   const temple = useTemple()
   const brand = useTempleName()
   const images = useSite()?.images
@@ -34,6 +34,9 @@ export default function StaffLogin() {
   const [challenge, setChallenge] = useState(null)
   const [otp, setOtp] = useState('')
   const [forgot, setForgot] = useState(false)
+  // Why the last session ended (expired, signed out elsewhere, password changed…), shown once (QA 2026-12-13, 1-15)
+  const [reason] = useState(() => sessionStorage.getItem(LOGOUT_REASON_KEY))
+  useEffect(() => { sessionStorage.removeItem(LOGOUT_REASON_KEY) }, [])   // read in the initialiser, cleared after
 
   async function submit(e) {
     e.preventDefault()
@@ -68,6 +71,10 @@ export default function StaffLogin() {
     }
   }
 
+  // Already signed in (this tab or another): go to the staff screens, never a second sign-in on top of the
+  // first — two people's sessions in one browser mixed up who did what (QA 2026-12-13, 1-4).
+  if (ready && user && !challenge) return <Navigate to={dest} replace />
+
   return (
     <div className="min-h-screen flex flex-col bg-cream">
       <div className="flex-1 grid lg:grid-cols-2">
@@ -93,6 +100,7 @@ export default function StaffLogin() {
               <h1 className="font-serif text-2xl font-bold text-maroon-700 text-center mt-4"><T>Welcome Back!</T></h1>
               <p className="text-sm text-gray-500 text-center mt-1"><T>Please login to continue</T></p>
 
+              {reason && !error && <div className="mt-5 bg-amber-50 border border-amber-200 text-amber-800 text-xs rounded-lg px-3 py-2">{tr(reason)}</div>}
               {error && <div className="mt-5 bg-red-50 border border-red-200 text-red-700 text-xs rounded-lg px-3 py-2">{error}</div>}
 
               {!challenge ? (

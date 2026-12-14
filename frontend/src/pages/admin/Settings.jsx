@@ -268,16 +268,17 @@ export default function Settings() {
         {/* Right panel */}
         <div className="space-y-5">
           <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-6">
-            <div className="flex items-start justify-between mb-5">
-              <div>
+            {/* phones: the title on its own line, the buttons below it at full width (QA 2026-12-13, 1-21) */}
+            <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-5">
+              <div className="min-w-0">
                 <h3 className="font-serif text-lg font-bold text-maroon-800">{tr(section.label)}</h3>
                 <p className="text-[0.8125rem] text-gray-500 mt-0.5">{tr(section.subtitle)}</p>
               </div>
               {/* Reset · Save Changes (FORM-RULES 2026-12-09): Reset puts back the saved values */}
-              {isAdmin && <div className="flex items-center gap-2">
+              {isAdmin && <div className="flex items-center gap-2 shrink-0 [&>*]:flex-1 sm:[&>*]:flex-none">
                 <ResetButton disabled={saving} dirty={Object.keys(data).some((k) => data[k] !== loaded.current[k])}
-                  onReset={() => { setData(loaded.current); setFieldErrs({}); setSaveErr('') }} className="!py-2.5" />
-                <button onClick={save} disabled={saving} className="btn-maroon !py-2.5 disabled:opacity-60"><Save size={15} />{' '}{saving ? tr('Saving…') : tr('Save Changes')}</button>
+                  onReset={() => { setData(loaded.current); setFieldErrs({}); setSaveErr('') }} className="!py-2.5 justify-center" />
+                <button onClick={save} disabled={saving} className="btn-maroon !py-2.5 justify-center whitespace-nowrap disabled:opacity-60"><Save size={15} />{' '}{saving ? tr('Saving…') : tr('Save Changes')}</button>
               </div>}
             </div>
 

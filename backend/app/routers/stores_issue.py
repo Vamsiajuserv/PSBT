@@ -26,6 +26,7 @@ from ..committee import pick_member, check_approver, member_out   # one chosen m
 from .stores import (ISSUED, KEPT, MISSING, WRITEOFF_REQ, ACT_ISSUED, ACT_KEPT, ACT_RETURNED, ACT_FOUND, _location, _loc_names, _move,
                      _who, mark_deity_used, take_pieces, merge_back, settle_bundle, is_bundle)
 
+from ..helpers import like_text   # % and _ typed are not wildcards (QA 2026-12-13, 5-11)
 router = APIRouter(prefix="/api/stores", tags=["stores-issue-missing"])
 read = RequireModule("Stores")
 custody = RequireRole(STORES_OFFICER)                      # issue / return: Store Manager + Administrator
@@ -56,6 +57,9 @@ def _qty(v) -> str:
 
 
 # ── Issue & Return ───────────────────────────────────────────────────────────
+RETURN_BY_MAX_DAYS = 365   # "Return by" at most a year ahead (the screen's DateField max too)
+
+
 class IssueIn(BaseModel):
     ids: list[int] = Field(..., min_length=1, max_length=200)
     issued_to: str = Field(..., min_length=2, max_length=120)
@@ -81,7 +85,7 @@ class ReturnLine(BaseModel):
     line_id: int
     condition: str = Field(default="Good", pattern="^(Good|Damaged|Kept)$")
     note: str | None = Field(default=None, max_length=200)
-    weight_g: Decimal | None = Field(default=None, gt=0, le=1000000)   # gold / silver: weighed when it comes back
+    weight_g: Decimal | None = Field(default=None, gt=0, le=1000000, decimal_places=3)   # gold / silver: weighed when it comes back
     # Bundles (2026-11-27): of the pieces out on this line, how many the poojari kept — the rest come back
     kept: int | None = Field(default=None, ge=0, le=500)
 
@@ -98,7 +102,10 @@ def _slip_dict(db: Session, s: IssueSlip, names: dict | None = None) -> dict:
     lines = []
     for l in s.lines:
         it = items.get(l.stock_item_id)
+        sent = (it.tagged_pieces or 1) if it and it.bundle_id else 1
+        kept = sent if l.condition == "Kept" else (l.kept or 0)
         lines.append({"id": l.id, "stock_item_id": l.stock_item_id, "tag_id": l.tag_id,
+                      "kept": kept, "back": (sent - kept) if l.returned_at else 0,     # QA 2026-12-13, 5-12
                       "item_name": it.item_name if it else None, "description": it.description if it else None,
                       "weight_g": float(it.weight_g) if it and it.weight_g is not None else None,
                       "pieces": (it.tagged_pieces or 1) if it and it.bundle_id else 1,   # a bundle's part: pieces sent out
@@ -128,12 +135,14 @@ def issue_summary(db: Session = Depends(get_db), user=Depends(read)):
               .filter(IssueLine.returned_at.is_(None)))
     out_now = int(open_q.scalar() or 0)
     overdue = int(open_q.join(IssueSlip, IssueSlip.id == IssueLine.slip_id).filter(IssueSlip.return_by < today).scalar() or 0)
+    # returned = pieces that came back: the ones the poojari kept never did (QA 2026-12-13, 5-12)
     lines = (db.query(IssueLine, IssueSlip, StockItem.tagged_pieces).join(IssueSlip, IssueSlip.id == IssueLine.slip_id)
              .join(StockItem, StockItem.id == IssueLine.stock_item_id)
              .filter(or_(IssueSlip.issued_at >= datetime.combine(today, datetime.min.time()) - IST,
                          IssueLine.returned_at >= datetime.combine(today, datetime.min.time()) - IST)).all())
     issued_today = sum((n or 1) for l, s, n in lines if _ist_day(s.issued_at) == today)
-    returned_today = sum((n or 1) for l, s, n in lines if _ist_day(l.returned_at) == today)
+    returned_today = sum(0 if l.condition == "Kept" else max(0, (n or 1) - (l.kept or 0))
+                         for l, s, n in lines if _ist_day(l.returned_at) == today)
     return {"out_now": out_now, "overdue": overdue, "issued_today": issued_today, "returned_today": returned_today}
 
 
@@ -152,9 +161,9 @@ def list_slips(tab: str = "out", q: str = "", db: Session = Depends(get_db), use
     page, size = validate_pagination(page, size)
     query = db.query(IssueSlip)
     if q.strip():
-        like = f"%{q.strip()}%"
-        query = query.filter(or_(IssueSlip.code.ilike(like), IssueSlip.issued_to.ilike(like), IssueSlip.purpose.ilike(like),
-                                 IssueSlip.id.in_(db.query(IssueLine.slip_id).filter(IssueLine.tag_id.ilike(like)))))
+        like = like_text(q)
+        query = query.filter(or_(IssueSlip.code.ilike(like, escape="\\"), IssueSlip.issued_to.ilike(like, escape="\\"), IssueSlip.purpose.ilike(like, escape="\\"),
+                                 IssueSlip.id.in_(db.query(IssueLine.slip_id).filter(IssueLine.tag_id.ilike(like, escape="\\")))))
     if tab in ("out", "overdue"):
         query = query.filter(IssueSlip.status != "Returned")
         if tab == "overdue":
@@ -180,6 +189,9 @@ def create_slip(db: Session, user, body: IssueIn) -> IssueSlip:
     Festival Kit (removed 2026-11-15) still show its name."""
     if body.return_by and body.return_by < ist_today():
         raise HTTPException(422, "The return date cannot be in the past.")
+    # …nor years ahead: a slip "due back 31 Dec 9999" never goes overdue (QA 2026-12-13, 5-9)
+    if body.return_by and (body.return_by - ist_today()).days > RETURN_BY_MAX_DAYS:
+        raise HTTPException(422, "The return date can be at most 1 year ahead.")
     if body.poojari_id and not db.get(Poojari, body.poojari_id):
         raise HTTPException(404, "Poojari not found")
     ids = sorted(set(body.ids))
@@ -189,6 +201,13 @@ def create_slip(db: Session, user, body: IssueIn) -> IssueSlip:
     bad = [i.tag_id for i in items if i.status != "In Store"]
     if bad:
         raise HTTPException(409, f"Only pieces In Store can be issued: {', '.join(bad[:10])} — reload the list.")
+    # A gold / silver piece whose weight change waits for the committee stays in the store until it is decided:
+    # it could not be weighed back in at its real weight (QA 2026-12-13, 5-3)
+    from .stores import open_change
+    waiting = [i.tag_id for i in items if open_change(db, i.id)]
+    if waiting:
+        raise HTTPException(409, f"A weight change of {', '.join(waiting[:10])} is waiting for the committee — "
+                                 "it can be issued once the change is decided.")
     seq = next_code_seq(db, "issue_slip", db.query(func.max(IssueSlip.id)).scalar() or 0)
     # a bundle sends out only the pieces asked for (a part, no new sticker) and stays on its shelf
     asked = getattr(body, "pieces", None) or {}
@@ -258,6 +277,7 @@ def return_items(sid: int, body: ReturnIn, request: Request, db: Session = Depen
                 raise HTTPException(422, f"{line.tag_id}: write why the poojari kept it.")
             k = take_pieces(db, item, r.kept, user, f"kept — {slip.code}")
             k.status = KEPT
+            line.kept = r.kept                   # shown on the slip (QA 2026-12-13, 5-12)
             _move(db, k, user, ACT_KEPT, f"{slip.code} · {slip.issued_to} · {note}")
         # Gold / silver come back on the scale (2026-11-15): another weight than when it went out
         # (more than 0.01 g) goes to the committee as a weight change — the piece is back in store either way
@@ -265,10 +285,16 @@ def return_items(sid: int, body: ReturnIn, request: Request, db: Session = Depen
             if r.weight_g is None:
                 raise HTTPException(422, f"{line.tag_id}: weigh it and enter the weight (g).")
             if abs(Decimal(str(r.weight_g)) - Decimal(str(item.weight_g))) > Decimal("0.01"):
-                from .stores import request_change
-                weighed.append((request_change(db, item, user, "Weight", {"weight_g": str(r.weight_g)},
-                                               f"Weighed on return of {slip.code}" + (f" · {note}" if note else ""),
-                                               body.committee_member_id), item))
+                from .stores import open_change, request_change
+                if open_change(db, item.id):
+                    # issued before 5-3 while a change was already waiting: the piece still comes back; the
+                    # weight found is kept in its history for the committee's decision (QA 2026-12-13, 5-3)
+                    note = (f"weighed {_qty(r.weight_g)} g — a weight change is already waiting for the committee"
+                            + (f" · {note}" if note else ""))[:200]
+                else:
+                    weighed.append((request_change(db, item, user, "Weight", {"weight_g": str(r.weight_g)},
+                                                   f"Weighed on return of {slip.code}" + (f" · {note}" if note else ""),
+                                                   body.committee_member_id), item))
         dest = to
         if item.bundle_id:                      # a bundle's pieces go back into the bundle, on its shelf
             root = db.get(StockItem, item.bundle_id)
@@ -386,10 +412,10 @@ def list_missing(status: str = "open", db: Session = Depends(get_db), user=Depen
     query = (query.filter(MissingCase.status.in_(shown)).order_by(MissingCase.missing_since, MissingCase.id) if shown
              else query.filter(MissingCase.status.in_(("Found", "Lost", "Rejected", "Approved"))).order_by(MissingCase.id.desc()))
     if q.strip():
-        like = f"%{q.strip()}%"
-        matching = db.query(StockItem.id).filter(or_(StockItem.tag_id.ilike(like), StockItem.item_name.ilike(like),
-                                                     StockItem.description.ilike(like), StockItem.donor_name.ilike(like)))
-        query = query.filter(or_(MissingCase.tag_id.ilike(like), MissingCase.check_code.ilike(like),
+        like = like_text(q)
+        matching = db.query(StockItem.id).filter(or_(StockItem.tag_id.ilike(like, escape="\\"), StockItem.item_name.ilike(like, escape="\\"),
+                                                     StockItem.description.ilike(like, escape="\\"), StockItem.donor_name.ilike(like, escape="\\")))
+        query = query.filter(or_(MissingCase.tag_id.ilike(like, escape="\\"), MissingCase.check_code.ilike(like, escape="\\"),
                                  MissingCase.stock_item_id.in_(matching)))
     if kind == "Change":
         query = query.filter(MissingCase.kind.in_(("Correction", "Weight")))
@@ -453,6 +479,7 @@ def mark_found(cid: int, body: FoundIn, request: Request, db: Session = Depends(
     c, item = _open_case(db, cid)
     if c.status not in OPEN_CASE or not item or item.status != MISSING:
         raise HTTPException(409, "This case is already closed — reload the list.")
+    asked = c.status == "Write-off requested"      # found while its write-off waited for the committee
     loc = _location(db, body.location_id)
     note = (body.note or "").strip() or None
     c.status, c.found_by, c.found_at, c.found_location_id, c.found_note = "Found", _who(user), _utcnow(), loc.id, note
@@ -462,6 +489,8 @@ def mark_found(cid: int, body: FoundIn, request: Request, db: Session = Depends(
     db.commit()
     log_action(db, username=user.username, action="UPDATE", entity="MissingCase",
                detail=f"{c.tag_id} found in {loc.name}", ip=client_ip(request))
+    if asked:      # nothing is left for the member to decide: the "waiting" alert is settled (QA 2026-12-13, 7-10)
+        _alert(db, "settled", c, item, user)
     return _case_dict(c, item, _loc_names(db))
 
 

@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
+from tests.waste_fixture import old_paper
 from app import staff_alerts as sa
 from app.models import Base, CommitteeMember, User
 from app.routers import waste as w
@@ -45,7 +46,7 @@ class OtherSaleAlerts(unittest.TestCase):
         self.db.close()
 
     def sell(self, member=1):
-        body = {"material": "Old Paper", "weight_kg": 40, "rate": 12.5, "buyer_name": "Raju Scrap", "mode": "Cash",
+        body = {"material": old_paper(self.db), "weight_kg": 40, "rate": 12.5, "buyer_name": "Raju Scrap", "mode": "Cash",
                 "committee_member_id": member}
         return w.create_sale(body, self.req, self.db, self.u["counter1"])
 
@@ -102,6 +103,22 @@ class OtherSaleAlerts(unittest.TestCase):
         w.verify_sale(v["id"], {}, self.req, self.db, self.u["c1"])
         with self.assertRaises(HTTPException) as cm:
             w.reject_sale(v["id"], {"reason": "Late"}, self.req, self.db, self.u["c1"])
+        self.assertEqual(cm.exception.status_code, 409)
+
+    def test_a_rejected_sale_is_not_verified_later_and_decisions_lock_the_row(self):
+        """QA 2026-12-13 (4-10 / 4-14): decided once; verify / reject lock the sale first."""
+        from tests.lock_spy import locked_tables
+        s = self.sell()
+        w.reject_sale(s["id"], {"reason": "Weight looks wrong"}, self.req, self.db, self.u["c1"])
+        with locked_tables() as seen:
+            with self.assertRaises(HTTPException) as cm:
+                w.verify_sale(s["id"], {}, self.req, self.db, self.u["c1"])
+        self.assertEqual((cm.exception.status_code, seen), (409, ["waste_sales"]))
+        self.assertIn("already rejected", cm.exception.detail)
+        v = self.sell()
+        w.verify_sale(v["id"], {}, self.req, self.db, self.u["c1"])
+        with self.assertRaises(HTTPException) as cm:
+            w.verify_sale(v["id"], {}, self.req, self.db, self.u["c1"])
         self.assertEqual(cm.exception.status_code, 409)
 
     # ── only the member chosen (or the Administrator on their behalf) decides — 2026-12-10 ──

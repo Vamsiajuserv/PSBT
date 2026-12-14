@@ -1,19 +1,21 @@
 """Staff user & role management — Admin only."""
 from datetime import datetime, timezone
+import re
 import secrets
+import unicodedata
 import pyotp
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from ..database import get_db
-from ..models import User, Setting, Poojari
+from ..models import User, Setting, Poojari, AuditLog
 from ..schemas import UserCreate, UserUpdate, UserOut
 from ..security import hash_password, require_admin, log_action, client_ip, MODULES, ADMIN_ROLES, FIXED_ROLES
-from ..helpers import clean_mobile  # mobile / email format (2026-11-26)
+from ..helpers import clean_mobile, clean_text  # mobile / email format (2026-11-26); text rule (QA 2026-12-13)
 from ..committee import sync_member_for_user, retire_member_of_deleted_user
 from ..officers import OFFICER_ROLE, check_officer_user, sync_officer_for_user, retire_officer_of_deleted_user
 from .roles import role_modules
-from sqlalchemy import func
+from sqlalchemy import func, or_, and_
 
 router = APIRouter(prefix="/api/users", tags=["users"])
 # Designations offered for a Committee login; any other title can be typed (2026-12-11)
@@ -62,11 +64,61 @@ def _check_name(name: str | None) -> str:
         raise HTTPException(422, "Name is required")
     if any(ch.isdigit() for ch in name):
         raise HTTPException(422, "Name cannot contain numbers")
+    # Letters (English or Telugu), spaces and . ' ( ) - only — the screen's rule (QA 2026-12-13, 1-8)
+    if any(not (unicodedata.category(ch)[0] in "LM" or ch in " .'()-") for ch in name):
+        raise HTTPException(422, "The name can have only letters, spaces and . ' ( ) -")
     if len(name) < 2:
         raise HTTPException(422, "Name must be at least 2 characters")
     if len(name) > 120:
         raise HTTPException(422, "The name can be at most 120 letters.")
     return name
+
+
+# The word a login ID starts with when the name has no English letters (QA 2026-12-13, 1-8)
+_ROLE_WORD = {"Administrator": "admin", "Admin": "admin", "Counter Staff": "counter", "Poojari": "poojari",
+              "Accountant": "accounts", "Committee": "committee", "Store Manager": "stores",
+              OFFICER_ROLE: "officer"}
+
+
+def _login_id_taken(db: Session, cand: str) -> bool:
+    """True when this login ID is in use or EVER was (QA 2026-12-13, 1-8): a deleted user's ID handed to a new
+    person made old records and audit rows name the wrong person. Checked in any letter case against
+      - every user's username and Employee ID (a typed login name may be either — auth.find_login);
+      - the audit trail: anyone who ever did something under that name, and every user ever created or
+        deleted (their CREATE / DELETE rows name the ID). The audit trail is never purged."""
+    lk = cand.lower()
+    if db.query(User.id).filter(or_(func.lower(User.username) == lk, func.lower(User.employee_id) == lk)).first():
+        return True
+    return db.query(AuditLog.id).filter(or_(
+        and_(func.lower(AuditLog.username) == lk, AuditLog.status == "SUCCESS"),
+        and_(AuditLog.entity == "User", AuditLog.action.in_(("CREATE", "DELETE")),
+             or_(func.lower(AuditLog.detail) == lk,
+                 func.lower(AuditLog.detail).startswith(lk + " (", autoescape=True))),
+    )).first() is not None
+
+
+def login_id_base(name: str, role: str) -> str:
+    """ASCII-only base of a login ID: lower-case English letters and digits, '.' '_' '-' kept between them.
+    Empty when the name has no English letters (the caller then uses the role's word)."""
+    s = unicodedata.normalize("NFKD", name or "").encode("ascii", "ignore").decode("ascii").lower()
+    s = re.sub(r"[^a-z0-9._-]", "", s)          # spaces and symbols dropped ("QA <b>x</b>" -> "qabxb")
+    s = re.sub(r"[._-]{2,}", "-", s).strip("._-")
+    return s if re.search(r"[a-z]", s) else ""
+
+
+def _new_login_id(db: Session, name: str, role: str) -> str:
+    officer = role == OFFICER_ROLE
+    base = login_id_base(name, role)
+    if base:
+        base = (("officer-" if officer else "") + base)[:50]   # the column holds 60: room for the counter
+        cand, n = base, 1
+    else:
+        base = _ROLE_WORD.get(role, "user")
+        cand, n = f"{base}1", 2
+    while _login_id_taken(db, cand):
+        cand = f"{base}{n}"
+        n += 1
+    return cand
 
 
 def _check_role(role: str | None) -> str:
@@ -119,17 +171,11 @@ def create_user(body: UserCreate, request: Request,
         body.password = secrets.token_urlsafe(24)    # never told to anyone; the account cannot sign in anyway
     elif not body.password:
         raise HTTPException(422, "Enter a password (at least 6 characters, letters and numbers).")
-    # Username is always derived from the name: lowercase, no spaces ("Ravi Kumar" -> "ravikumar");
-    # an officer's starts with "officer-" — it is never used to sign in
-    username = ("officer-" if officer else "") + ("".join(body.name.split()).lower() or "user")
-
-    # Ensure username is unique
-    base_username = username
-    counter = 1
-    while db.query(User).filter(User.username == username).first():
-        username = f"{base_username}{counter}"
-        counter += 1
-
+    # The login ID is made from the name (QA 2026-12-13, 1-8): plain English letters and digits only
+    # ("Ravi Kumar" -> "ravikumar"; accents dropped), never Telugu script or symbols; a name with no
+    # English letters gets the role's word + a number ("counter1"). An officer's starts with "officer-" —
+    # it is never used to sign in. An ID that ever existed is never handed out again (_login_id_taken).
+    username = _new_login_id(db, body.name, role)
     # Check email uniqueness only if email is provided
     _check_email_free(db, body.email)
     mobile = clean_mobile(body.mobile)
@@ -139,7 +185,13 @@ def create_user(body: UserCreate, request: Request,
         check_officer_user(db, body.name, body.is_active)
     designation = _check_designation(role, body.designation)
     _committee_name_free(db, role, body.name, body.is_active)
-    emp = body.employee_id
+    emp = clean_text(body.employee_id, "Employee ID", max_len=40, required=False)
+    if emp and db.query(User.id).filter(func.lower(User.employee_id) == emp.lower()).first():
+        raise HTTPException(409, "This Employee ID is already used by another user.")
+    # A login name may be typed as the username or the Employee ID (QA 2026-12-13, 1-5): never the same text
+    if emp and db.query(User.id).filter(func.lower(User.username) == emp.lower()).first():
+        raise HTTPException(409, "This Employee ID is another user's login ID — enter a different Employee ID.")
+    body.name_te = clean_text(body.name_te, "Telugu name", max_len=160, required=False)
     if not emp:
         seq = (db.query(func.count(User.id)).scalar() or 0) + 1
         while db.query(User).filter(User.employee_id == f"EMP{seq:03d}").first():
@@ -220,6 +272,12 @@ def update_user(uid: int, body: UserUpdate, request: Request,
     if not u:
         raise HTTPException(404, "User not found")
     data = body.model_dump(exclude_unset=True)
+    # A NOT NULL switch sent as null means "no change" (QA 2026-12-13, 1-1: was a 500)
+    for k in ("is_active", "twofa_enabled"):
+        if k in data and data[k] is None:
+            data.pop(k)
+    if "name_te" in data:
+        data["name_te"] = clean_text(data["name_te"], "Telugu name", max_len=160, required=False)
     data.pop("committee_member_id", None)   # automatic (2026-12-11)
     data.pop("modules", None)               # access comes from the role (2026-12-11)
     if "name" in data:
@@ -261,7 +319,9 @@ def update_user(uid: int, body: UserUpdate, request: Request,
     if "password" in data and data["password"]:
         u.password_hash = hash_password(data.pop("password"))
         u.must_change_password = True  # Force password change after admin reset
-        u.password_changed_at = datetime.now(timezone.utc)  # Invalidates old sessions
+        # Naive UTC (the column has no time zone): an aware value would be shifted to the database's own zone
+        # (an IST server stored it 5 h 30 m ahead and every new login looked older than the change — QA 2026-12-13)
+        u.password_changed_at = datetime.now(timezone.utc).replace(tzinfo=None)  # Invalidates old sessions
     else:
         data.pop("password", None)
     if "role" in data:

@@ -78,6 +78,28 @@ Do NOT implement any of them until the user explicitly confirms. When they reply
    dates; a link's `q` shows as a removable "Showing …" chip); four columns (Date · What happened · Qty · Balance);
    a row opens `EntryDetails` (receipt, details, location, best before, recorded by, Issue slip / Cancel use).
 
+9. **Full QA round + fixes — 2026-12-13** (user: "test everything like it goes live, then fix A, test, then B…").
+   Reports (157 findings, 7 areas, steps + fixes): `docs/qa-2026-12-13/` (QA-SUMMARY.md + qa_report_1..7.md). Fixed in
+   order A–L (not D/K decisions below): A `/api/payments` router REMOVED (sandbox let staff turn cash into UPI;
+   app/payments.py kept for counter billing). B row locks (`with_for_update`) on every approve / pay / void / sell /
+   verify (auctions via `misc._get_auction`, lot not-paid, Open Sale back/price, manual entry, Other Sales, hundi).
+   C shared input rules `helpers.to_number / to_int / clean_text / to_bool` (no NaN/∞, column-size text, decimals refused
+   not rounded). E a closed day's Daily Closing returns its stored snapshot (+ "changed since closing" note); every
+   consumable write checks the closed Stores day. F exports up to `helpers.EXPORT_MAX_SIZE` (10000); poojari assign =
+   Admin + Counter; Counter Staff can't read Stock Reports / Stores Day Closing; `must_change_password` enforced by the
+   server; `password_changed_at` stored naive UTC. G Pournami (tithi) plans = 1 pooja, valid booked day + 28
+   (`migrate.fix_tithi_quotas`, once); Yearly reschedule moves `perform_dates`; Life Long by validity type; pooja delete
+   never removes bookings. H Store Manager can't cancel a write-off (Admin only); `stock_items.tagged_weight_g`;
+   `staff_alerts.settle_entity`; one committee_members row per Committee login (`migrate.unshare_committee_members`,
+   unique index). I non-cash payment refs (cheque no. kept); voided receipts shown under a chip; `lib/formInvalid.js`
+   replaces the browser's English "Please fill out this field." app-wide. J sign-in by username (any case) or Employee
+   ID (`auth.find_login`); ASCII login ids never reused; lockout per (account, IP), Administrator never locked globally.
+   D one money rule for every screen: `app/money.py` (= Daily Closing: hundi CASH only — valuables a separate
+   "est." line; goods donations never money; paid-then-cancelled bookings counted; IST day). L layout / Telugu items.
+   **Waiting for a client decision (not built):** 5-4 a way to mark a piece Missing; 1-6 staff change own password;
+   1-7 2FA switch in User Management; 3-9 MEDICAL DONATION forces 80G + PAN; 3-10 80G donor address.
+   **Live check before go-live:** `SHOW timezone` on the live DB must be UTC (the copy runs Asia/Kolkata).
+
 ## Tests — keep them current (MANDATORY on every change)
 `backend/tests/` is the backend unit suite (stdlib `unittest`, in-memory SQLite, never the real DB).
 CI runs it before every deploy (`.github/workflows/deploy-app.yml`, "Backend tests"): any failure stops the deploy.

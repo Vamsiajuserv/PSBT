@@ -37,7 +37,8 @@ def _who(user) -> str:
 
 
 def _inr(v) -> str:
-    return f"₹{Decimal(str(v or 0)):,.0f}"
+    from ..helpers import inr_text      # paise shown, Indian grouping (QA 2026-12-13, 4-15)
+    return inr_text(v)
 
 
 def _move(db: Session, item: StockItem, user, action: str, detail: str) -> None:
@@ -185,12 +186,9 @@ def record_lot_result(aid: int, body: LotResultIn, request: Request, db: Session
         sale = AuctionSale(buyer_name=line.buyer_name, buyer_mobile=(line.buyer_mobile or "").strip() or None,
                            devotee_id=dev.id if dev else None, amount=line.amount)
         au.sales.append(sale); db.flush()
-        # Split the buyer's amount over their pieces; the last piece takes the paise left over.
-        share = (line.amount / len(line.piece_ids)).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
-        for k, pid in enumerate(line.piece_ids):
+        for pid, part in zip(line.piece_ids, split_by_base(line.amount, [pieces[pid] for pid in line.piece_ids])):
             p = pieces[pid]
-            p.result, p.sale_id = "Sold", sale.id
-            p.sold_amount = share if k < len(line.piece_ids) - 1 else line.amount - share * (len(line.piece_ids) - 1)
+            p.result, p.sale_id, p.sold_amount = "Sold", sale.id, part
         total += line.amount
     sold = sum((pieces[pid].pieces or 1) for pid in seen)                 # pieces: a bundle's line counts all
     unsold = sum((p.pieces or 1) for p in pieces.values()) - sold
@@ -209,6 +207,21 @@ def record_lot_result(aid: int, body: LotResultIn, request: Request, db: Session
                ip=client_ip(request))
     staff_alerts.auction_alert(db, au, "result", actor=user, changed=corrected)    # the member + Administrator
     return au
+
+
+def split_by_base(amount, lines) -> list[Decimal]:
+    """A buyer's amount over their lines in proportion to each line's base price (a bundle part's
+    base already counts its pieces), every paisa kept: the last line takes what is left over. Lines
+    with no base share equally (QA 2026-12-13, 4-13 — it used to split equally regardless)."""
+    amount = Decimal(str(amount))
+    bases = [Decimal(str(getattr(x, "base_price", None) or 0)) for x in lines]
+    if not lines:
+        return []
+    total = sum(bases, Decimal("0"))
+    if total <= 0:
+        bases, total = [Decimal("1")] * len(lines), Decimal(len(lines))
+    parts = [(amount * b / total).quantize(Decimal("0.01"), rounding=ROUND_DOWN) for b in bases[:-1]]
+    return parts + [amount - sum(parts, Decimal("0"))]
 
 
 def apply_outcome(db: Session, au: Auction, user) -> str:
@@ -321,9 +334,12 @@ def buyer_did_not_pay(aid: int, sid: int, body: DonationVoidIn, request: Request
     reason — kept on record — and their pieces go back to the store (unsold), ready to re-auction.
     The other buyers' purchases are untouched."""
     from .misc import _au_log
-    au = db.get(Auction, aid)
+    # Locked like collect_sale_payment (QA 2026-12-13, 4-1): "did not pay" and "collect payment" sent
+    # together are handled one after the other, so a paid buyer is never also marked as not paying
+    au = db.query(Auction).filter(Auction.id == aid).with_for_update(of=Auction).populate_existing().first()
     if not au or not au.from_stock or au.status == "Void":
         raise HTTPException(404, "Lot auction not found")
+    db.query(AuctionSale).filter(AuctionSale.id == sid).with_for_update().populate_existing().first()
     sale = next((s for s in au.sales if s.id == sid), None)
     if not sale:
         raise HTTPException(404, "Buyer not found in this auction")

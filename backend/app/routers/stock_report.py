@@ -24,13 +24,31 @@ from ..database import get_db
 from ..helpers import next_code_seq
 from ..models import (ConsumableUse, Donation, DonationCategory, ManualStockEntry, StockCheck, StockItem,
                       StockMovement, StoreLocation)
-from ..security import RequireModule, RequireRole, log_action, client_ip, STORES_OFFICER
+from ..security import RequireModule, RequireRole, get_current_user, log_action, client_ip, STORES_OFFICER
 from .consumables import SRC_DONATED, SRC_OTHER, SRC_PURCHASED, manual_source, _start as consumables_start, donation_arrivals
 from .stores import (ON_SHELF, PLACED, TAGGED_UNPLACED, ACT_ISSUED, ACT_KEPT, ACT_RETURNED, ACT_MISSING, ACT_FOUND, MISSING, _who,
                      donation_codes, ACT_TAKEN, ACT_PART, ACT_BACK, ACT_INTO, is_bundle, take_pieces)
 
 router = APIRouter(prefix="/api/stores", tags=["stock-report"])
 read = RequireModule("Stores")
+# Stock Reports (values in hand, amounts realised): hidden from Counter Staff on screen (access.js
+# 'stores/report' excludeRoles) — the API refuses them too (QA 2026-12-13, 6-8 / 7-12). Every other role
+# holding Stores (Administrator, Store Manager, Committee, Accountant) still reads them.
+REPORT_EXCLUDED_ROLES = frozenset({"Counter Staff"})
+
+
+def refuse_excluded(user):
+    role = getattr(user, "role", None)
+    if role in REPORT_EXCLUDED_ROLES:
+        raise HTTPException(403, f"Role '{role}' is not permitted for this action")
+    return user
+
+
+def report_read(user=Depends(get_current_user)):
+    """Stores module (as before) and not an excluded role."""
+    return refuse_excluded(read(user))
+
+
 checker = RequireRole(STORES_OFFICER)     # record a stock check: Store Manager + Administrator
 IST = timedelta(hours=5, minutes=30)
 
@@ -269,7 +287,7 @@ def _tag_range(tags: list[str]) -> str:
 
 
 @router.get("/report/detail")
-def stock_report_detail(category_id: int, start: date, end: date, db: Session = Depends(get_db), user=Depends(read),
+def stock_report_detail(category_id: int, start: date, end: date, db: Session = Depends(get_db), user=Depends(report_read),
                         location_id: int | None = None, source: str | None = None):
     """Everything behind one item type's row: where the remaining pieces are, what was sold
     (auction, buyer, amount, payment), received (donor, receipt), written off, and the
@@ -401,7 +419,7 @@ def _quantity_rows(db: Session, start: date, end: date, category_id: int | None 
 
 
 @router.get("/report")
-def stock_report(start: date, end: date, db: Session = Depends(get_db), user=Depends(read),
+def stock_report(start: date, end: date, db: Session = Depends(get_db), user=Depends(report_read),
                  category_id: int | None = None, location_id: int | None = None, source: str | None = None):
     """Filters (all optional, 2026-12-10): category_id — one item type; location_id — tagged pieces kept
     there on the `end` date (consumables are not filtered by location: one balance per item, and a use
@@ -422,13 +440,13 @@ def stock_report(start: date, end: date, db: Session = Depends(get_db), user=Dep
 
 # ── Stock Reports in the Reports style (client, 2026-12-12; app/stock_reports.py) ──
 @router.get("/reports/catalog")
-def stock_reports_catalog(user=Depends(read)):
+def stock_reports_catalog(user=Depends(report_read)):
     from ..stock_reports import catalog
     return catalog()
 
 
 @router.get("/reports/generate")
-def stock_reports_generate(report: str, start: date, end: date, db: Session = Depends(get_db), user=Depends(read),
+def stock_reports_generate(report: str, start: date, end: date, db: Session = Depends(get_db), user=Depends(report_read),
                            category_id: int | None = None, location_id: int | None = None, source: str | None = None):
     from ..stock_reports import generate
     if (end - start).days > 3660:

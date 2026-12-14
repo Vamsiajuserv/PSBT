@@ -106,6 +106,10 @@ def log_action(db: Session, *, username: str | None, action: str, entity: str | 
 
 
 # ── Dependencies ─────────────────────────────────────────────────────────────
+# The only endpoints open while the first-login password change is pending (QA 2026-12-13, 1-2)
+PASSWORD_CHANGE_PATHS = frozenset({"/api/auth/me", "/api/auth/change-password", "/api/auth/logout"})
+
+
 def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
     """FastAPI dependency that extracts and validates the current user from JWT.
 
@@ -148,6 +152,13 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
         if iat < pw_changed.replace(microsecond=0):
             raise HTTPException(status.HTTP_401_UNAUTHORIZED,
                                 "Session expired due to password change. Please login again.")
+    # First-login / reset password change (must_change_password): until it is done the account may only
+    # read itself, change the password or sign out — the server enforces it, not only the screen's modal
+    # (QA 2026-12-13, 1-2). The Administrator typed the temporary password, so it must not open the app.
+    if getattr(user, "must_change_password", False) and \
+            getattr(getattr(request, "url", None), "path", None) not in PASSWORD_CHANGE_PATHS:
+        raise HTTPException(status.HTTP_403_FORBIDDEN,
+                            "Change your password first — the temporary password only lets you set a new one.")
     # the role decides whether devotee mobiles in the answer are masked (app/privacy.py)
     request.state.staff_role = user.role
     return user

@@ -112,8 +112,9 @@ export function useSortableTable(rows, columns = [], initialSorts = [], { manual
         const bVal = parseValue(b[key], colType)
 
         if (aVal === null && bVal === null) continue
-        if (aVal === null) return direction === 'asc' ? 1 : -1
-        if (bVal === null) return direction === 'asc' ? -1 : 1
+        // Empty values last in either direction — "never signed in" must not top a newest-first list (QA 2026-12-13, 1-18)
+        if (aVal === null) return 1
+        if (bVal === null) return -1
 
         let cmp = 0
         if (typeof aVal === 'number' && typeof bVal === 'number') {
@@ -427,8 +428,9 @@ export function useFilterableSortableTable(rows, columns = [], initialSorts = []
         const bVal = parseValue(b[key], colType)
 
         if (aVal === null && bVal === null) continue
-        if (aVal === null) return direction === 'asc' ? 1 : -1
-        if (bVal === null) return direction === 'asc' ? -1 : 1
+        // Empty values last in either direction — "never signed in" must not top a newest-first list (QA 2026-12-13, 1-18)
+        if (aVal === null) return 1
+        if (bVal === null) return -1
 
         let cmp = 0
         if (typeof aVal === 'number' && typeof bVal === 'number') {

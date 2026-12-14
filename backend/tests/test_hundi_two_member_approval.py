@@ -135,6 +135,17 @@ class TwoMemberApproval(unittest.TestCase):
         self.status(403, lambda: self.verify(h, self.counter))       # RequireRole guards this in the API;
         # the recorder may never approve their own count, whatever their role.
 
+    def test_approve_and_reject_lock_the_count_first(self):
+        """QA 2026-12-13: two members approving at the same moment are handled one after the other."""
+        from tests.lock_spy import locked_tables
+        h = self.create([1, 2])
+        with locked_tables() as seen:
+            self.verify(h, login("m1", member_id=1))
+        self.assertEqual(seen[0], "hundi_collections")
+        with locked_tables() as seen:
+            r.reject_hundi(h.id, HundiRejectIn(reason="Short by 500"), self.req, self.db, login("m2", member_id=2))
+        self.assertEqual(seen[0], "hundi_collections")
+
     def test_admin_override(self):
         h = self.create([1, 2])
         h = self.verify(h, self.admin)
@@ -153,7 +164,7 @@ class TwoMemberApproval(unittest.TestCase):
         h = self.create([1, 2])
         self.verify(h, login("m1", member_id=1))
         self.assertIn("already approved", self.status(409, lambda: r.reject_hundi(
-            h.id, HundiRejectIn(reason="x"), self.req, self.db, login("m1", member_id=1))))
+            h.id, HundiRejectIn(reason="Short by 500"), self.req, self.db, login("m1", member_id=1))))
         h = r.reject_hundi(h.id, HundiRejectIn(reason="Short by 500"), self.req, self.db, login("m2", member_id=2))
         self.assertEqual(h.verification_status, "Rejected")
 
@@ -198,7 +209,7 @@ class TwoMemberApproval(unittest.TestCase):
 
     def test_resubmit_rejects_bad_lines(self):
         h = self.create([1, 2])
-        r.reject_hundi(h.id, HundiRejectIn(reason="x"), self.req, self.db, self.admin)
+        r.reject_hundi(h.id, HundiRejectIn(reason="Short by 500"), self.req, self.db, self.admin)
         bad = HundiResubmitIn(items=[{"hundi_item_id": 1, "item_name": "Notes", "item_type": "Cash", "value": 0}], note="Recounted")
         self.status(422, lambda: r.resubmit_hundi(h.id, bad, self.req, self.db, self.admin))
         with self.assertRaises(ValidationError):

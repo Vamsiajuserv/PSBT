@@ -23,6 +23,7 @@ from ..security import RequireModule, RequireRole, log_action, client_ip, STORES
 from ..helpers import clean_mobile  # mobile / email format (2026-11-26)
 from ..committee import pick_member, check_approver, member_out as _member_out   # one chosen member approves (2026-12-10)
 
+from ..helpers import like_text   # % and _ typed are not wildcards (QA 2026-12-13, 5-11)
 router = APIRouter(prefix="/api/stores", tags=["stores"])
 read = RequireModule("Stores")
 # Every store entry (tag, place, move…) is the Store Manager's; Counter Staff only view stock (client, 2026-11-27)
@@ -108,8 +109,8 @@ class TagRow(BaseModel):
     hundi_line_id: int | None = None        # hundi: which counted line this piece belongs to
     description: str | None = Field(default=None, max_length=200)
     details: str | None = Field(default=None, max_length=120)
-    weight_g: Decimal | None = Field(default=None, gt=0, le=1000000)
-    est_value: Decimal | None = Field(default=None, ge=0, le=100000000)
+    weight_g: Decimal | None = Field(default=None, gt=0, le=1000000, decimal_places=3)
+    est_value: Decimal | None = Field(default=None, ge=0, le=100000000, decimal_places=2)
     # Optional: blank = Awaiting Placement. Hundi pieces fall back to the custody location.
     location_id: int | None = None
     # Why the value differs from the receipt value (the devotee's stated value per piece)
@@ -165,7 +166,7 @@ class ManualIn(BaseModel):
     "Temple purchase" = bought from a shop; its bill fields are optional — with a bill no. the entry
     counts at once, without one a Committee member verifies it like any other manual entry."""
     category_id: int
-    quantity: Decimal = Field(..., gt=0, le=1000000)
+    quantity: Decimal = Field(..., gt=0, le=1000000, decimal_places=3)   # never rounded (QA 2026-12-13, 6-4)
     source: str
     donor_name: str | None = Field(default=None, max_length=120)
     donor_mobile: str | None = Field(default=None, max_length=20)
@@ -175,7 +176,7 @@ class ManualIn(BaseModel):
     shop_name: str | None = Field(default=None, max_length=120)
     bill_no: str | None = Field(default=None, max_length=60)
     bill_date: date | None = None
-    bill_amount: Decimal | None = Field(default=None, ge=0, le=100000000)   # optional — never counter cash
+    bill_amount: Decimal | None = Field(default=None, ge=0, le=100000000, decimal_places=2)   # optional — never counter cash
     committee_member_id: int | None = None  # without a bill no.: the ONE member who verifies it (2026-12-10)
 
     @field_validator("reason", "shop_name", "bill_no")
@@ -362,6 +363,16 @@ def receive_info(d: Donation, rec: StoreReceipt | None, cutoff: int | None) -> d
     return out
 
 
+# Tagging progress counts each gold / silver piece at the weight it was tagged with (QA 2026-12-13, 5-2): a
+# lower weight approved later is a loss on the piece, not grams of the receipt left to tag.
+TAGGED_WEIGHT = func.coalesce(StockItem.tagged_weight_g, StockItem.weight_g)
+
+
+def tagged_weight(i: StockItem) -> Decimal:
+    v = i.tagged_weight_g if i.tagged_weight_g is not None else i.weight_g
+    return Decimal(str(v or 0))
+
+
 def _progress(db: Session, source_type: str, obj) -> dict:
     """How much of a source is tagged: count for pieces, grams for gold/silver. For a counter
     receipt that goes through Receive at store, "needed" is what the store received."""
@@ -379,7 +390,7 @@ def _progress(db: Session, source_type: str, obj) -> dict:
         return _hundi_progress(db, obj)
     items = q.filter(StockItem.bundle_id.is_(None)).all()   # a bundle's parts are not tagged pieces of their own
     if _is_weight(unit):
-        done = sum((Decimal(str(i.weight_g or 0)) for i in items), Decimal("0"))
+        done = sum((tagged_weight(i) for i in items), Decimal("0"))
         out = {"mode": "weight", "needed": float(needed), "done": float(done), "pieces": len(items),
                "complete": done >= needed - WEIGHT_TOLERANCE}
     else:
@@ -470,7 +481,7 @@ def _hundi_progress(db: Session, h: HundiCollection, pieces_of: dict | None = No
                 need = Decimal("1") if need > 0 else Decimal("0")
         pieces = (pieces_of.get(li.id, []) if pieces_of is not None
                   else db.query(StockItem).filter(StockItem.hundi_line_id == li.id).all())
-        done = (sum((Decimal(str(p.weight_g or 0)) for p in pieces), Decimal("0")) if mode == "weight"
+        done = (sum((tagged_weight(p) for p in pieces), Decimal("0")) if mode == "weight"
                 else Decimal(min(len(pieces), 1) if mode == "value" else len(pieces)))
         lines.append({"line_id": li.id, "item_name": li.item_name, "item_type": li.item_type, "unit": li.unit,
                       "quantity": float(li.quantity) if li.quantity is not None else None,
@@ -492,7 +503,7 @@ def donation_codes(db: Session, items) -> dict:
 
 def donation_code_match(like: str):
     """Pieces from a donation whose Donation ID (DON-…) matches — for the register searches."""
-    return StockItem.donation_id.in_(select(Donation.id).where(Donation.donation_code.ilike(like)))
+    return StockItem.donation_id.in_(select(Donation.id).where(Donation.donation_code.ilike(like, escape="\\")))
 
 
 def _item_dict(i: StockItem, loc_names: dict, codes: dict | None = None) -> dict:
@@ -532,17 +543,24 @@ def _loc_names(db: Session) -> dict:
 
 
 # ── Store locations ──────────────────────────────────────────────────────────
-def _loc_dict(l: StoreLocation, counts: dict) -> dict:
+def _loc_dict(l: StoreLocation, counts: dict, split: dict | None = None) -> dict:
+    by = (split or {}).get(l.id, {})
+    # pieces = on the shelf (In Store + In Open Sale); split by status so the screen's links open the register
+    # on exactly the pieces counted (QA 2026-12-13, 5-14)
     return {"id": l.id, "code": l.code, "name": l.name, "loc_type": l.loc_type, "custodian": l.custodian,
-            "active": l.active, "pieces": counts.get(l.id, 0)}
+            "active": l.active, "pieces": counts.get(l.id, 0),
+            "in_store": int(by.get("In Store", 0)), "in_open_sale": int(by.get("In Open Sale", 0))}
 
 
 @router.get("/locations")
 def list_locations(db: Session = Depends(get_db), user=Depends(read)):
-    counts = dict(db.query(StockItem.location_id, func.coalesce(func.sum(StockItem.pieces), 0))
-                  .filter(StockItem.status.in_(ON_SHELF)).group_by(StockItem.location_id).all())
+    split: dict = {}
+    for lid, st, n in (db.query(StockItem.location_id, StockItem.status, func.coalesce(func.sum(StockItem.pieces), 0))
+                       .filter(StockItem.status.in_(ON_SHELF)).group_by(StockItem.location_id, StockItem.status).all()):
+        split.setdefault(lid, {})[st] = int(n or 0)
+    counts = {lid: sum(v.values()) for lid, v in split.items()}
     rows = db.query(StoreLocation).order_by(StoreLocation.name).all()
-    return {"items": [_loc_dict(l, counts) for l in rows]}
+    return {"items": [_loc_dict(l, counts, split) for l in rows]}
 
 
 @router.post("/locations", status_code=201)
@@ -660,7 +678,8 @@ def _source_summary(db: Session, source_type: str, obj, cat) -> dict:
                 "piece_value": (float(v) if (v := piece_value(obj)) is not None else None)}
     elif source_type == "Manual":
         base = {"source_type": "Manual", "source_id": obj.id, "source_ref": obj.code,
-                "donor_name": obj.donor_name or f"Manual — {obj.source}", "donor_mobile": obj.donor_mobile,
+                "donor_name": obj.donor_name or None, "donor_mobile": obj.donor_mobile,      # QA 2026-12-13, 5-13
+                "source": obj.source, "shop_name": getattr(obj, "shop_name", None), "bill_no": getattr(obj, "bill_no", None),
                 "item_name": obj.item_name, "quantity": float(obj.quantity), "unit": obj.unit,
                 "date": str(_ist_date(obj.verified_at)) if obj.verified_at else None, "location_id": obj.location_id}
     else:
@@ -687,7 +706,7 @@ def _pending_donations(db: Session, tagged: dict) -> list[dict]:
     cutoff = receive_cutoff(db)
     recs = _receipt_rows(db, [d.id for d in dons if needs_receiving(d, cutoff)])
     done = {did: (n, Decimal(str(w or 0))) for did, n, w in db.query(
-        StockItem.donation_id, func.sum(StockItem.tagged_pieces), func.sum(StockItem.weight_g))
+        StockItem.donation_id, func.sum(StockItem.tagged_pieces), func.sum(TAGGED_WEIGHT))
         .filter(StockItem.donation_id.in_([d.id for d in dons]), StockItem.bundle_id.is_(None))
         .group_by(StockItem.donation_id).all()}
     names = dict(db.query(User.username, User.name).filter(
@@ -771,7 +790,7 @@ def untagged_donations(db: Session, day: date | None = None) -> list[dict]:
     cutoff = receive_cutoff(db)
     recs = _receipt_rows(db, [d.id for d in dons if needs_receiving(d, cutoff)])
     done = {did: (n, Decimal(str(w or 0))) for did, n, w in db.query(
-        StockItem.donation_id, func.sum(StockItem.tagged_pieces), func.sum(StockItem.weight_g))
+        StockItem.donation_id, func.sum(StockItem.tagged_pieces), func.sum(TAGGED_WEIGHT))
         .filter(StockItem.donation_id.in_([d.id for d in dons] or [0]), StockItem.bundle_id.is_(None))
         .group_by(StockItem.donation_id).all()}
     out = []
@@ -825,7 +844,9 @@ def receive_counts(db: Session) -> dict:
 
 
 def _unsold_query(db: Session):
-    return db.query(StockItem).filter(StockItem.status == "In Store", StockItem.unsold_count > 0)
+    # an emptied bundle (0 left on the shelf) has nothing to re-auction (QA 2026-12-13, 5-7)
+    return db.query(StockItem).filter(StockItem.status == "In Store", StockItem.unsold_count > 0,
+                                      or_(StockItem.pieces.is_(None), StockItem.pieces > 0))
 
 
 @router.get("/unsold")
@@ -883,7 +904,7 @@ def tag_items(body: TagIn, request: Request, db: Session = Depends(get_db), user
                       donor_mobile=obj.mobile, received_on=obj.donated_on)
     elif body.source_type == "Manual":
         common.update(source_ref=obj.code, manual_entry_id=obj.id,
-                      donor_name=obj.donor_name or f"Manual — {obj.source}", donor_mobile=obj.donor_mobile,
+                      donor_name=obj.donor_name or None, donor_mobile=obj.donor_mobile,   # no fake "Manual — …" donor (5-13)
                       received_on=_ist_date(obj.verified_at) if obj.verified_at else ist_today())
     else:
         common.update(source_ref=obj.code, hundi_id=obj.id, donor_name="Anonymous (Hundi)",
@@ -973,17 +994,20 @@ def tag_items(body: TagIn, request: Request, db: Session = Depends(get_db), user
         c = cats[None] if body.source_type != "Hundi" else cats[r.category_id]
         item = StockItem(tag_id=_next_tag(db, c.id_prefix), category_id=c.id, item_name=c.name,
                          description=(r.description or "").strip() or None, details=(r.details or "").strip() or None,
-                         weight_g=r.weight_g, purity=None,
+                         weight_g=r.weight_g, tagged_weight_g=r.weight_g, purity=None,
                          est_value=r.est_value if r.est_value is not None
                          else (c.default_value * r.pieces if c.default_value is not None else None),
                          location_id=r.location_id, status="In Store" if r.location_id else AWAITING,
                          hundi_line_id=r.hundi_line_id, pieces=r.pieces, tagged_pieces=r.pieces, **common)
         db.add(item); db.flush()
         bundle = f"Bundle of {r.pieces} — " if r.pieces > 1 else ""
+        # a purchased / opening-stock piece has no donor: say where it came from (QA 2026-12-13, 5-13)
+        who = item.donor_name or (("Purchased" if obj.source == BOUGHT_SOURCE else "Opening stock")
+                                  if body.source_type == "Manual" else "—")
         if r.location_id:
-            _move(db, item, user, "Tagged", f"{bundle}From {item.source_ref} ({item.donor_name}) — placed in {locations[r.location_id].name}")
+            _move(db, item, user, "Tagged", f"{bundle}From {item.source_ref} ({who}) — placed in {locations[r.location_id].name}")
         else:
-            _move(db, item, user, TAGGED_UNPLACED, f"{bundle}From {item.source_ref} ({item.donor_name})")
+            _move(db, item, user, TAGGED_UNPLACED, f"{bundle}From {item.source_ref} ({who})")
         e = expected.get(n)
         if e is not None and item.est_value is not None and abs(Decimal(str(item.est_value)) - e) >= 1:
             _move(db, item, user, VALUE_SET, f"₹{_qty(item.est_value)} instead of ₹{_qty(e)} (receipt value) — "
@@ -1004,12 +1028,12 @@ def _register_filters(query, *, q: str = "", category_id: int | None = None, loc
                       deity_used: bool | None = None, origin: str = ""):
     """The Stock Register filters — the list and its status chips use the same ones (2026-12-07)."""
     if q and q.strip():
-        like = f"%{q.strip()}%"
-        query = query.filter(or_(StockItem.tag_id.ilike(like), StockItem.donor_name.ilike(like),
-                                 StockItem.source_ref.ilike(like), StockItem.description.ilike(like),
+        like = like_text(q)
+        query = query.filter(or_(StockItem.tag_id.ilike(like, escape="\\"), StockItem.donor_name.ilike(like, escape="\\"),
+                                 StockItem.source_ref.ilike(like, escape="\\"), StockItem.description.ilike(like, escape="\\"),
                                  donation_code_match(like),
                                  StockItem.manual_entry_id.in_(select(ManualStockEntry.id).where(or_(  # shop / bill no.
-                                     ManualStockEntry.bill_no.ilike(like), ManualStockEntry.shop_name.ilike(like))))))
+                                     ManualStockEntry.bill_no.ilike(like, escape="\\"), ManualStockEntry.shop_name.ilike(like, escape="\\"))))))
     if category_id:
         query = query.filter(StockItem.category_id == category_id)
     if location_id:
@@ -1092,6 +1116,7 @@ def _attach_came_from(db: Session, out: list[dict], rows: list[StockItem]) -> No
                 kind = ("Opening stock" if m and m.source.startswith("Opening") else "Old stock" if m and m.source.startswith("Old")
                         else "Manual entry")
                 d["came_from"] = {"kind": kind, "who": None, "ref": i.source_ref or (m.code if m else None),
+                                  "source": m.source if m else None,
                                   "verified_by": m.verified_by if m else None, "date": when}
 
 
@@ -1220,6 +1245,9 @@ def item_detail(key: str, db: Session = Depends(get_db), user=Depends(read)):
     if not item:
         raise HTTPException(404, f"No item with ID {key}")
     d = _item_dict(item, _loc_names(db))
+    _attach_came_from(db, [d], [item])        # "Purchased · shop · Bill …" / "Opening stock · MSE-…" (QA 2026-12-13, 5-13)
+    if item.source_type == "Manual" and (d.get("donor_name") or "").startswith("Manual — "):
+        d["donor_name"] = None                # old pieces were tagged with "Manual — <source>" as their donor
     d["history"] = [{"action": m.action, "detail": m.detail, "by": m.by, "at": m.at.isoformat() if m.at else None}
                     for m in db.query(StockMovement).filter(StockMovement.item_id == item.id)
                     .order_by(StockMovement.id).all()]
@@ -1258,8 +1286,8 @@ def _piece_source(db: Session, item: StockItem):
 class CorrectIn(BaseModel):
     description: str | None = Field(default=None, max_length=200)
     details: str | None = Field(default=None, max_length=120)
-    weight_g: Decimal | None = Field(default=None, gt=0, le=1000000)
-    est_value: Decimal | None = Field(default=None, ge=0, le=100000000)   # ignored: the value comes from the receipt
+    weight_g: Decimal | None = Field(default=None, gt=0, le=1000000, decimal_places=3)
+    est_value: Decimal | None = Field(default=None, ge=0, le=100000000, decimal_places=2)   # ignored: the value comes from the receipt
     reason: str = Field(..., max_length=300)
     committee_member_id: int | None = None   # a lower gold / silver weight: the ONE member who approves it (2026-12-10)
 
@@ -1284,9 +1312,13 @@ def correct_item(iid: int, body: CorrectIn, request: Request, db: Session = Depe
     if item.status in ("Sold", "Written Off"):
         raise HTTPException(409, f"{item.tag_id} is {item.status.lower()} — its details can no longer be corrected.")
     clean = lambda x: (x or "").strip() or None
+    # Only the fields sent are corrected — one left out of the body keeps its value (QA 2026-12-13, 5-10:
+    # it was wiped). A field sent empty still clears description / details.
+    sent = body.model_fields_set
     new = {"description": clean(body.description), "details": clean(body.details),     # no purity (client, 2026-11-20)
            "weight_g": body.weight_g if item.weight_g is not None else None}
-    if item.weight_g is not None and body.weight_g is None:
+    new = {k: v for k, v in new.items() if k in sent}
+    if item.weight_g is not None and "weight_g" in sent and body.weight_g is None:
         raise HTTPException(422, "Enter the weight (g).")
     labels = CORRECT_LABELS
     shown = _shown
@@ -1303,6 +1335,8 @@ def correct_item(iid: int, body: CorrectIn, request: Request, db: Session = Depe
             continue
         changes.append(f"{labels[k]} {shown(k, old)} → {shown(k, v)}")
         setattr(item, k, v)
+        if k == "weight_g":                     # a higher weight corrects the tagging itself (5-2)
+            item.tagged_weight_g = max(tagged_weight(item), Decimal(str(v)))
     if not changes and not held:
         raise HTTPException(422, "Nothing was changed.")
     case = request_change(db, item, user, "Correction", held, body.reason, body.committee_member_id) if held else None
@@ -1385,6 +1419,10 @@ def apply_change(db: Session, item: StockItem, case, user) -> None:
             continue
         v = Decimal(str(v)) if k == "weight_g" else v
         done.append(f"{CORRECT_LABELS[k]} {_shown(k, getattr(item, k))} → {_shown(k, v)}")
+        if k == "weight_g":
+            # the receipt's grams stay used by this piece: a lower weight is a loss on the piece, a higher one
+            # (weighed on return) raises what it holds (QA 2026-12-13, 5-2)
+            item.tagged_weight_g = max(tagged_weight(item), v)
         setattr(item, k, v)
     if done:
         _move(db, item, user, CORRECTED, " · ".join(done) + f" (approved by {_who(user)})")
@@ -1397,6 +1435,8 @@ def move_item(iid: int, body: MoveIn, request: Request, db: Session = Depends(ge
         raise HTTPException(404, "Item not found")
     if item.status not in ON_SHELF:
         raise HTTPException(409, f"Only a piece that is In Store or In Open Sale can be moved (this one is {item.status}).")
+    if is_bundle(item) and (item.pieces or 0) < 1:      # the screen hides Move for it (QA 2026-12-13, 5-8)
+        raise HTTPException(409, f"No pieces of bundle {item.tag_id} are on the shelf — there is nothing to move.")
     if item.location_id == body.location_id:
         raise HTTPException(422, "The piece is already kept there.")
     names = _loc_names(db)
@@ -1634,8 +1674,18 @@ def write_off(iid: int, body: WriteOffIn, request: Request, db: Session = Depend
 
 
 # ── Manual stock entries (Committee verifies) ────────────────────────────────
-def _manual_dict(m: ManualStockEntry, names: dict) -> dict:
-    return {"id": m.id, "code": m.code, "category_id": m.category_id, "item_name": m.item_name,
+def _staff_names(db: Session, logins) -> dict:
+    """login → the person's name, for "Entered by" (QA 2026-12-13, 5-16: the screen showed "qa_stores")."""
+    logins = {x for x in logins if x}
+    return {u: n for u, n in db.query(User.username, User.name).filter(User.username.in_(logins)).all() if n} if logins else {}
+
+
+def _manual_dict(m: ManualStockEntry, names: dict, people: dict | None = None) -> dict:
+    if people is None:
+        people = _staff_names(object_session(m), [m.created_by, m.verified_by])
+    return {"created_by_name": people.get(m.created_by, m.created_by),
+            "verified_by_name": people.get(m.verified_by, m.verified_by) if m.verified_by else None,
+            "id": m.id, "code": m.code, "category_id": m.category_id, "item_name": m.item_name,
             "quantity": float(m.quantity), "unit": m.unit, "source": m.source, "donor_name": m.donor_name,
             "donor_mobile": m.donor_mobile, "location_id": m.location_id, "location": names.get(m.location_id),
             "reason": m.reason, "status": m.status, "verified_by": m.verified_by,
@@ -1661,11 +1711,11 @@ def list_manual(status: str = "", db: Session = Depends(get_db), user=Depends(re
     if status:
         qry = qry.filter(ManualStockEntry.status == status)
     if q.strip():
-        like = f"%{q.strip()}%"
-        qry = qry.filter(or_(ManualStockEntry.code.ilike(like), ManualStockEntry.item_name.ilike(like),
-                             ManualStockEntry.donor_name.ilike(like), ManualStockEntry.donor_mobile.ilike(like),
-                             ManualStockEntry.reason.ilike(like), ManualStockEntry.shop_name.ilike(like),
-                             ManualStockEntry.bill_no.ilike(like)))
+        like = like_text(q)
+        qry = qry.filter(or_(ManualStockEntry.code.ilike(like, escape="\\"), ManualStockEntry.item_name.ilike(like, escape="\\"),
+                             ManualStockEntry.donor_name.ilike(like, escape="\\"), ManualStockEntry.donor_mobile.ilike(like, escape="\\"),
+                             ManualStockEntry.reason.ilike(like, escape="\\"), ManualStockEntry.shop_name.ilike(like, escape="\\"),
+                             ManualStockEntry.bill_no.ilike(like, escape="\\")))
     if category_id:
         qry = qry.filter(ManualStockEntry.category_id == category_id)
     if source:
@@ -1683,7 +1733,8 @@ def list_manual(status: str = "", db: Session = Depends(get_db), user=Depends(re
     # a verified tagged entry says how far its tagging got — "Tag items" goes once every piece has an ID (2026-12-07)
     tagged_cats = {c.id for c in db.query(DonationCategory).filter(
         DonationCategory.id.in_({m.category_id for m in rows} or {0}), DonationCategory.tracking == "Tagged").all()}
-    return {"items": [{**_manual_dict(m, names),
+    people = _staff_names(db, [x for m in rows for x in (m.created_by, m.verified_by)])
+    return {"items": [{**_manual_dict(m, names, people),
                        "tagging": _progress(db, "Manual", m) if m.status == "Verified" and m.category_id in tagged_cats else None}
                       for m in rows], "total": total, "sources": list(ALL_SOURCES)}
 
@@ -1777,7 +1828,9 @@ def _pending_manual(db: Session, mid: int, user) -> tuple[ManualStockEntry, str 
     """The entry waiting for verification, and the member's name when an Administrator acts for them.
     Only the member chosen (2026-12-10) or the Administrator; an older entry with no member: any
     Committee member or the Administrator. Never the person who made it."""
-    m = db.get(ManualStockEntry, mid)
+    # Locked (QA 2026-12-13, 5-1): a verify and a reject sent together are handled one after the other
+    m = (db.query(ManualStockEntry).filter(ManualStockEntry.id == mid).with_for_update()
+         .populate_existing().first())
     if not m:
         raise HTTPException(404, "Purchased item entry not found")
     if m.status != "Pending Verification":

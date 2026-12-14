@@ -498,6 +498,8 @@ class DonationOut(ORM):
     item_desc: Optional[str] = None
     rate_per_g: Optional[Decimal] = None
     est_value: Optional[Decimal] = None
+    voided: Optional[bool] = False        # listed with ?status=voided / all (QA 2026-12-13, 3-17)
+    void_reason: Optional[str] = None
     expiry_date: Optional[date] = None
 
     # Phase 1 Security (PRIV-001): Mask PAN in API responses
@@ -660,6 +662,8 @@ class LotItemIn(BaseModel):
     def _above_zero(cls, v):
         if v is None or v <= 0:
             raise ValueError("Enter a base price above ₹0 for every item.")
+        if v != v.quantize(Decimal("0.01")):           # 100.555 was stored as 100.56 (QA 2026-12-13, 4-16)
+            raise ValueError("A base price can have at most 2 digits after the point (paise).")
         return v
 
 
@@ -687,6 +691,13 @@ class LotLineIn(BaseModel):
     devotee_id: Optional[int] = None                           # picked from the devotee search (None = outsider)
     piece_ids: list[int] = Field(..., min_length=1)            # AuctionPiece ids
     amount: Decimal = Field(..., gt=0, le=100000000)
+
+    @field_validator("amount")
+    @classmethod
+    def _paise(cls, v):
+        if v is not None and v != v.quantize(Decimal("0.01")):   # QA 2026-12-13, 4-16
+            raise ValueError("An amount can have at most 2 digits after the point (paise).")
+        return v
 
     @field_validator("buyer_name")
     @classmethod
@@ -798,6 +809,8 @@ class AnnadanamOut(ORM):
     scheduled_on: Optional[date] = None
     occasion: Optional[str] = None
     created_at: Optional[datetime] = None
+    voided: Optional[bool] = False        # listed with ?status=voided / all (QA 2026-12-13, 3-17)
+    void_reason: Optional[str] = None
 
 
 # ── Poojari ──────────────────────────────────────────────────────────────────
@@ -982,8 +995,17 @@ class BookingCancelIn(BaseModel):
 # ── Hundi Operations (API-002-REG: API-003 to API-005) ────────────────────────
 
 class HundiRejectIn(BaseModel):
-    """Reject a hundi collection with a reason."""
-    reason: str = Field(..., min_length=1, max_length=500)
+    """Reject a hundi collection with a reason — at least 5 letters after trimming, like void and
+    resubmit (QA 2026-12-13, 3-12: spaces only was accepted)."""
+    reason: str = Field(..., max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def _reason(cls, v):
+        v = (v or "").strip()
+        if len(v) < 5:
+            raise ValueError("Enter the reason for the rejection (at least 5 characters).")
+        return v
 
 
 class HundiResubmitIn(BaseModel):

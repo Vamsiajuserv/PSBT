@@ -36,7 +36,8 @@ def committee_only(user=Depends(get_current_user)):
 
 
 def _inr(v) -> str:
-    return f"₹{Decimal(str(v or 0)):,.0f}"
+    from ..helpers import inr_text      # paise shown, Indian grouping (QA 2026-12-13, 4-15)
+    return inr_text(v)
 
 
 class MoveIn(BaseModel):
@@ -44,9 +45,23 @@ class MoveIn(BaseModel):
     price: Decimal = Field(..., gt=0, le=100000000)               # per piece — a bundle sells at this × pieces
     pieces: dict[int, int] = Field(default_factory=dict)         # bundles: how many of each go on sale (all if left out)
 
+    @field_validator("price")
+    @classmethod
+    def _paise(cls, v):
+        if v is not None and v != v.quantize(Decimal("0.01")):   # QA 2026-12-13, 4-16
+            raise ValueError("A price can have at most 2 digits after the point (paise).")
+        return v
+
 
 class PriceIn(BaseModel):
     price: Decimal = Field(..., gt=0, le=100000000)
+
+    @field_validator("price")
+    @classmethod
+    def _paise(cls, v):
+        if v is not None and v != v.quantize(Decimal("0.01")):
+            raise ValueError("A price can have at most 2 digits after the point (paise).")
+        return v
 
 
 class SellIn(BaseModel):
@@ -93,9 +108,10 @@ def list_open_sale(db: Session = Depends(get_db), user=Depends(read),
     names = _loc_names(db)
     query = db.query(StockItem).filter(StockItem.status == "In Open Sale")
     if q.strip():
-        like = f"%{q.strip()}%"
-        query = query.filter(or_(StockItem.tag_id.ilike(like), StockItem.item_name.ilike(like), StockItem.description.ilike(like),
-                                 StockItem.donor_name.ilike(like), StockItem.source_ref.ilike(like),
+        from ..helpers import like_text   # QA 2026-12-13, 5-11
+        like = like_text(q)
+        query = query.filter(or_(StockItem.tag_id.ilike(like, escape="\\"), StockItem.item_name.ilike(like, escape="\\"), StockItem.description.ilike(like, escape="\\"),
+                                 StockItem.donor_name.ilike(like, escape="\\"), StockItem.source_ref.ilike(like, escape="\\"),
                                  donation_code_match(like)))
     if category_id:
         query = query.filter(StockItem.category_id == category_id)
@@ -174,7 +190,7 @@ def _on_sale(db: Session, iid: int, lock: bool = False) -> StockItem:
 
 @router.put("/{iid}/price")
 def change_price(iid: int, body: PriceIn, request: Request, db: Session = Depends(get_db), user=Depends(committee_only)):
-    item = _on_sale(db, iid)
+    item = _on_sale(db, iid, lock=True)      # one at a time with a sale (QA 2026-12-13, 4-4)
     old = item.open_sale_price
     item.open_sale_price, item.open_sale_by, item.open_sale_at = body.price, _who(user), datetime.now(timezone.utc)
     _move(db, item, user, "Open Sale price", f"{_inr(old)} → {_inr(body.price)} (committee)")
@@ -187,7 +203,7 @@ def change_price(iid: int, body: PriceIn, request: Request, db: Session = Depend
 @router.post("/{iid}/back")
 def back_to_store(iid: int, request: Request, db: Session = Depends(get_db), user=Depends(committee_only)):
     """Committee takes a piece off Open Sale (e.g. to auction it again)."""
-    item = _on_sale(db, iid)
+    item = _on_sale(db, iid, lock=True)      # one at a time with a sale (QA 2026-12-13, 4-4)
     item.status, item.open_sale_price = "In Store", None
     _move(db, item, user, "Back to store", f"taken off Open Sale by the committee; at {_loc_names(db).get(item.location_id, 'store')}")
     item = merge_back(db, item, user, "taken off Open Sale by the committee")   # a bundle's pieces go back into it

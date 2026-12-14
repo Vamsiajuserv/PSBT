@@ -201,8 +201,43 @@ class Stores(unittest.TestCase):
         self.assertEqual(m["status"], "Verified")
         self.status(409, lambda: r.reject_manual(m["id"], r.ReasonIn(reason="too late now"), self.req, self.db, self.committee))
         out = self.tag("Manual", m["id"], [{"location_id": 1}, {"location_id": 1}])
-        self.assertEqual(out["items"][0]["donor_name"], "Manual — Old stock in store")
+        # No made-up "Manual — Old stock in store" donor any more; the item page says where it came from (QA 2026-12-13, 5-13)
+        self.assertIsNone(out["items"][0]["donor_name"])
+        page = r.item_detail(out["items"][0]["tag_id"], self.db, self.counter)
+        self.assertEqual((page["came_from"]["kind"], page["came_from"]["source"]), ("Old stock", "Old stock in store"))
+        self.assertIsNone(page["donor_name"])
         self.assertTrue(out["progress"]["complete"])
+
+    # ── QA 2026-12-13 group L ──
+    def test_register_search_treats_percent_and_underscore_as_typed(self):
+        """5-11: q=% listed every piece, q=PAN_0005 matched PAN-00051 too."""
+        d = self.donation("Cloth / Vastram", 3, "Nos", donor="Ravi 100% Kumar")
+        self.tag("Donation", d.id, [{"location_id": 1}] * 3)
+        d2 = self.donation("Cloth / Vastram", 1, "Nos", donor="Sita", rid=9)
+        self.tag("Donation", d2.id, [{"location_id": 1}])
+        total = lambda q: r.list_items(q=q, db=self.db, user=self.counter)["total"]
+        self.assertEqual(total(""), 4)
+        self.assertEqual(total("%"), 3)                   # only the donor whose name holds a "%"
+        self.assertEqual(total("_"), 0)                   # no ID / name holds "_"
+        self.assertEqual(total("PAN_0000"), 0)            # "_" is not "any one letter"
+        self.assertEqual(total("PAN-0000"), 4)
+        self.assertEqual(total("100%"), 3)
+        from app.helpers import like_text
+        self.assertEqual(like_text(" a_b%c\\ "), "%a\\_b\\%c\\\\%")
+        self.assertEqual(r.list_manual(q="%", db=self.db, user=self.counter)["total"], 0)
+
+    def test_manual_entry_shows_staff_names_not_logins(self):
+        """5-16: Purchased Items showed "store1" under the code."""
+        from app.models import User
+        self.db.add(User(employee_id="E-S1", username="store1", name="Sri Store Keeper", password_hash="x", role="Store Manager"))
+        self.db.commit()
+        officer = SimpleNamespace(username="store1", name="Sri Store Keeper", role="Store Manager", modules="Stores")
+        m = r.create_manual(r.ManualIn(category_id=1, quantity=1, source="Old stock in store", location_id=1,
+                                       reason="Found in October audit", committee_member_id=approver(self.db, self.committee)),
+                            self.req, self.db, officer)
+        self.assertEqual((m["created_by"], m["created_by_name"]), ("store1", "Sri Store Keeper"))
+        row = r.list_manual(db=self.db, user=self.counter)["items"][0]
+        self.assertEqual((row["created_by_name"], row["verified_by_name"]), ("Sri Store Keeper", None))
 
     def test_manual_reject(self):
         m = r.create_manual(r.ManualIn(category_id=1, quantity=1, source="Other", location_id=1,

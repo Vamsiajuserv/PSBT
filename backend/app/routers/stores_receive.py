@@ -159,7 +159,7 @@ def list_shortages(status: str = "open", db: Session = Depends(get_db), user=Dep
 
 # ── Receive ──────────────────────────────────────────────────────────────────
 class ReceiveIn(BaseModel):
-    quantity: Decimal = Field(..., ge=0, le=Decimal("1000000"))
+    quantity: Decimal = Field(..., ge=0, le=Decimal("1000000"), decimal_places=3)   # never rounded (QA 2026-12-13, 6-4)
     reason: str | None = Field(default=None, max_length=60)
     note: str | None = Field(default=None, max_length=300)
     location_id: int | None = None          # consumables: where it is kept (required for them)
@@ -168,7 +168,7 @@ class ReceiveIn(BaseModel):
 
 
 class RestIn(BaseModel):
-    quantity: Decimal = Field(..., gt=0, le=Decimal("1000000"))
+    quantity: Decimal = Field(..., gt=0, le=Decimal("1000000"), decimal_places=3)
     note: str | None = Field(default=None, max_length=300)
 
 
@@ -220,7 +220,8 @@ def receive(did: int, body: ReceiveIn, request: Request, db: Session = Depends(g
         raise HTTPException(422, "Enter how much was received.")
     # "Fewer arrived" is recorded while tagging: never less than what is already tagged
     tagged = [] if consumable else db.query(StockItem).filter(StockItem.donation_id == d.id).all()
-    done = sum((Decimal(str(i.weight_g or 0)) for i in tagged), Decimal("0")) if weight else Decimal(len(tagged))
+    from .stores import tagged_weight            # the weight at tagging (QA 2026-12-13, 5-2)
+    done = sum((tagged_weight(i) for i in tagged), Decimal("0")) if weight else Decimal(len(tagged))
     if body.quantity < done - tol:
         raise HTTPException(422, f"{_qty(done)} {unit} are already tagged from {d.receipt_no} — enter at least that.")
     member = _short_member(db, body.committee_member_id) if short else None
@@ -326,7 +327,7 @@ def close_receipt_shortage(rid: int, body: CloseIn, request: Request, db: Sessio
 # ── Hundi valuables ──────────────────────────────────────────────────────────
 class HundiLineIn(BaseModel):
     line_id: int
-    quantity: Decimal | None = Field(default=None, ge=0, le=Decimal("1000000"))   # grams / pieces
+    quantity: Decimal | None = Field(default=None, ge=0, le=Decimal("1000000"), decimal_places=3)   # grams / pieces
     received: bool | None = None                                                  # a line counted only by value
 
 

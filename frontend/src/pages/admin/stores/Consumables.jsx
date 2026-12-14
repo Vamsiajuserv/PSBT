@@ -11,7 +11,7 @@ import { TableStates } from '../../../components/common/states.jsx'
 import { NumberField, DateField, Combobox, Select } from '../../../components/common/Field.jsx'
 import { promptDialog, confirmDialog, toast } from '../../../components/common/Dialog.jsx'
 import { T, tr, personName, useLang, getLang } from '../../../i18n/LanguageContext.jsx'
-import { canWriteStores, canManageStores, isAdminUser, staffName, storeDetail, sourceRef, useStoresMeta, StoresTabs } from './shared.jsx'
+import { canWriteStores, canManageStores, isAdminUser, staffName, storeDetail, batchText, sourceRef, useStoresMeta, StoresTabs } from './shared.jsx'
 import { useTemple } from '../../../lib/SiteContext.jsx'
 import TempleHeading from '../../../components/common/TempleHeading.jsx'
 import ShortageApprovals from './ShortageApprovals.jsx'
@@ -50,7 +50,7 @@ const daysText = (b) => (b.days_left == null ? tr('No date') : b.days_left < 0 ?
 const LEDGER_OFF = { Cancelled: 'gray', Rejected: 'gray', 'Pending approval': 'amber' }
 // An item history row: its label / colour, its details, and the Download's columns (2026-12-10)
 const entryLabel = (e) => (e.status === 'Waiting' ? 'Waiting' : e.what === 'Written off' ? 'Written off' : e.kind === 'Use' ? 'Used'
-  : e.kind === 'Move' ? 'Moved' : e.source ? srcLabel(e.source) : e.kind === 'Manual entry' ? 'Purchased item' : e.kind)
+  : e.kind === 'Move' ? 'Moved' : e.found_in_count ? 'Found in count' : e.source ? srcLabel(e.source) : e.kind === 'Manual entry' ? 'Purchased item' : e.kind)
 const entryTone = (e) => (e.status === 'Waiting' ? 'amber' : e.what === 'Written off' ? 'orange' : SOURCE_TONE[e.source] || KIND_TONE[e.kind] || 'gray')
 const entryDetail = (e, unit, lang) => (e.kind === 'Donation' ? personName({ name: e.detail }, lang)
   : e.kind === 'Move' ? `${q3(e.moved)} ${tr(unit || '')} · ${placeName(e.from)} → ${placeName(e.to)}` : storeDetail(e.detail))
@@ -142,7 +142,8 @@ export default function Consumables() {
     if (pushKey) load()
   }, [pushKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Every field checked here first (form rules, 2026-12-09); the server refuses the same
+  // Every field checked here first (form rules, 2026-12-09); the server refuses the same. The forms carry
+  // noValidate, so these plain messages show instead of the browser's English bubble (QA 2026-12-13, 6-11)
   const whyCantRecordUse = (u) => {
     if (!u.item) return tr('Choose the item.')
     const q = Number(u.quantity)
@@ -153,8 +154,9 @@ export default function Consumables() {
       : !u.used_on ? tr('Enter the date.')
       : u.used_on > todayISO() ? tr('The date of use cannot be in the future.')
       : u.used_on < addDaysISO(todayISO(), -USE_BACK_DAYS) ? tr('The date of use can be at most {n} days back.').replace('{n}', USE_BACK_DAYS)
-      : data?.start_date && u.used_on < data.start_date ? `${tr('Donations are counted from')} ${fmtDate(data.start_date)}.`
-      : !u.purpose.trim() ? tr('Say what it was used for.') : ''
+      : data?.start_date && u.used_on < data.start_date ? `${tr('Consumables are counted from')} ${fmtDate(data.start_date)}.`
+      : !u.purpose.trim() ? tr('Say what it was used for.')
+      : u.purpose.trim().length > 80 ? tr('Used for: at most 80 characters.') : ''   // QA 2026-12-13, 6-10
   }
   const moveWhy = (m) => {
     const q = Number(m.quantity)
@@ -303,10 +305,10 @@ export default function Consumables() {
           {/* the counting start date; the Administrator can change it */}
           {data && (
             <div className="flex flex-wrap items-center gap-2">
-              <span>{tr('Donations are counted from')} <b>{fmtDate(data.start_date)}</b>.</span>
-              {isAdminUser(user) && startEdit === null && <button type="button" onClick={() => setStartEdit(data.start_date)} className="btn-outline !py-1 !px-2.5 text-[0.8125rem]"><T>Change</T></button>}
+              <span>{tr('Consumables are counted from')} <b>{fmtDate(data.start_date)}</b>.</span>
+              {isAdminUser(user) && startEdit === null && !data.start_fixed && <button type="button" onClick={() => setStartEdit(data.start_date)} className="btn-outline !py-1 !px-2.5 text-[0.8125rem]"><T>Change</T></button>}
               {canManage && startEdit !== null && (
-                <form onSubmit={saveStart} className="flex items-center gap-2">
+                <form onSubmit={saveStart} noValidate className="flex items-center gap-2">
                   <div className="w-[10rem]"><DateField required max={todayISO()} value={startEdit} onChange={(e) => setStartEdit(e.target.value)} className="input !py-1.5" /></div>
                   {/* inline edit with no other way to close it: Cancel stays, left of Save (form rules, 2026-12-09) */}
                   <button type="button" disabled={saving} onClick={() => setStartEdit(null)} className="btn-outline !py-1.5 !px-3 text-[0.8125rem] disabled:opacity-40"><T>Cancel</T></button>
@@ -388,7 +390,7 @@ export default function Consumables() {
       {useFor && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
           <div className="absolute inset-0 bg-black/40" onClick={() => !saving && setUseFor(null)} />
-          <form onSubmit={saveUse} className="relative bg-white rounded-xl shadow-2xl w-full max-w-md">
+          <form onSubmit={saveUse} noValidate className="relative bg-white rounded-xl shadow-2xl w-full max-w-md">
             <div className="px-5 py-4 border-b border-gray-100 flex items-start justify-between">
               <div><h3 className="font-serif text-lg font-bold text-maroon-800"><T>Record use</T></h3>
                 {useFor.item && <div className="text-[0.8125rem] text-gray-500">{tr(useFor.item.name)} · {q3(useFor.item.remaining)} {tr(useFor.item.unit || '')} {tr('left')}</div>}</div>
@@ -415,7 +417,7 @@ export default function Consumables() {
                   {(useFor.item.locations || []).map((l) => <option key={locKey(l)} value={locKey(l)}>{placeName(l.location)} ({q3(l.left)} {tr(useFor.item.unit || '')})</option>)}
                 </Select></div>
               <div className="col-span-2"><label className="label"><T>Used for *</T></label>
-                <Combobox required value={useFor.purpose} onChange={(e) => setUseFor({ ...useFor, purpose: e.target.value })} options={PURPOSES.map((p) => ({ value: p, label: tr(p) }))} placeholder={tr('Select or type')} className="input" /></div>
+                <Combobox required maxLength={80} value={useFor.purpose} onChange={(e) => setUseFor({ ...useFor, purpose: e.target.value })} options={PURPOSES.map((p) => ({ value: p, label: tr(p) }))} placeholder={tr('Select or type')} className="input" /></div>
               <div className="col-span-2"><label className="label"><T>Issued to</T></label>
                 <input className="input" maxLength={120} value={useFor.issued_to} onChange={(e) => setUseFor({ ...useFor, issued_to: e.target.value })} placeholder={tr('e.g. Poojari Venkatesh')} /></div>
               <div className="col-span-2"><label className="label"><T>Notes</T></label>
@@ -439,7 +441,7 @@ export default function Consumables() {
       {moveFor && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
           <div className="absolute inset-0 bg-black/40" onClick={() => !saving && setMoveFor(null)} />
-          <form onSubmit={saveMove} className="relative bg-white rounded-xl shadow-2xl w-full max-w-md">
+          <form onSubmit={saveMove} noValidate className="relative bg-white rounded-xl shadow-2xl w-full max-w-md">
             <div className="px-5 py-4 border-b border-gray-100 flex items-start justify-between">
               <div><h3 className="font-serif text-lg font-bold text-maroon-800">{tr('Move')} — {tr(moveFor.item.name)}</h3>
                 <div className="text-[0.8125rem] text-gray-500">{whereText(moveFor.item.locations, moveFor.item.unit)}</div></div>
@@ -542,8 +544,9 @@ export default function Consumables() {
         </div>
       )}
       {entry && ledger && <EntryDetails e={entry} unit={ledger.unit} lang={lang} onClose={() => setEntry(null)}
-        onSlip={entry.kind === 'Use' ? () => openSlip(entry.id) : null}
-        onCancel={canManage && entry.kind === 'Use' && entry.status === 'Active' ? () => { setEntry(null); cancelUse(entry) } : null} />}
+        onSlip={entry.kind === 'Use' && entry.what !== 'Written off' ? () => openSlip(entry.id) : null}
+        onCancel={canManage && entry.kind === 'Use' && entry.status === 'Active' && (entry.what !== 'Written off' || isAdminUser(user))
+          ? () => { setEntry(null); cancelUse(entry) } : null} />}
       {slip && <IssueSlip slip={slip} onClose={() => setSlip(null)} />}
     </div>
   )
@@ -606,7 +609,7 @@ function IssueSlip({ slip, onClose }) {
             {row(tr('Issued to'), staffName(slip.issued_to))}
             {row(tr('Issued by'), staffName(slip.issued_by))}
             {row(tr('Notes'), tr(slip.notes))}
-            {slip.batch_note && <div className="text-[0.75rem] text-gray-500">{slip.batch_note}</div>}
+            {slip.batch_note && <div className="text-[0.75rem] text-gray-500">{batchText(slip.batch_note)}</div>}
           </div>
           <div className="grid grid-cols-2 gap-6 mt-10 text-center text-[0.75rem] text-gray-600">
             <div className="border-t border-gray-400 pt-1"><T>Issued by (signature)</T></div>
@@ -718,7 +721,7 @@ function Batches({ canEdit, items = [], onWriteOff, tabs }) {
       {edit && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div className="absolute inset-0 bg-black/40" onClick={() => !saving && setEdit(null)} />
-          <form onSubmit={saveDate} className="relative bg-white rounded-xl shadow-2xl w-full max-w-sm">
+          <form onSubmit={saveDate} noValidate className="relative bg-white rounded-xl shadow-2xl w-full max-w-sm">
             <div className="px-5 py-4 border-b border-gray-100 relative pr-12">
               <button type="button" disabled={saving} onClick={() => setEdit(null)} className="absolute right-4 top-4 text-gray-400 hover:text-maroon-700" aria-label={tr('Close')}><X size={18} /></button><h3 className="font-serif text-lg font-bold text-maroon-800"><T>Expiry date</T></h3>
               <div className="text-[0.8125rem] text-gray-500">{tr(edit.name)} · {sourceRef(edit, edit.ref)} · {tr('received')} {fmtDate(edit.received)}</div></div>

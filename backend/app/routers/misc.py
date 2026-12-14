@@ -13,12 +13,16 @@ from ..schemas import (HundiCreate, HundiOut, HundiRejectIn, HundiResubmitIn, Hu
                        AuctionCreate, AuctionOut, AuctionResultIn, AuctionEditIn, AuctionReauctionIn,
                        AuctionRejectIn, AuctionPaymentIn,
                        AnnadanamCreate, AnnadanamOut, DonationVoidIn)
-from ..helpers import validate_pagination, sort_expr, apply_column_filters
+from ..helpers import validate_pagination, sort_expr, apply_column_filters, EXPORT_MAX_SIZE
 from ..helpers import ist_day, ist_paid_day, ist_date_of, ist_today, ist_paid_time, ist_now
 from ..security import RequireModule, RequireRole, require_admin, log_action, client_ip, ADMIN_ROLES
 from .. import staff_alerts
 from ..helpers import next_code_seq, assert_positive, assert_txn_date_open, ist_now, ist_today, IST_OFFSET, assert_utr, day_is_closed, assert_not_after_now
 from ..helpers import clean_mobile, is_indian_mobile  # mobile / email format (2026-11-26)
+from ..helpers import clean_text, to_number, MAX_MONEY, MAX_QTY   # one input rule (QA 2026-12-13, group C)
+from ..helpers import ONLINE_MODES, assert_payment_ref   # every non-cash mode needs its reference (QA 2026-12-13, 3-8)
+HUNDI_MAX_VALUE = 9_999_999_999   # Numeric(14, 2)
+ANNADANAM_MAX_PERSONS = 10000
 
 # ── Hundi ────────────────────────────────────────────────────────────────────
 hundi_router = APIRouter(prefix="/api/hundi", tags=["hundi"])
@@ -118,6 +122,13 @@ def _positive_lines(lines: list[dict]) -> None:
     from .metal_rates import metal_of
     from .stores import _is_weight
     for li in lines:
+        # Money with at most 2 decimals, a count / weight with at most 3 — refused, never rounded
+        # (QA 2026-12-13, 3-18)
+        li["value"] = to_number(li.get("value") or 0, "Item value", places=2, max_value=HUNDI_MAX_VALUE, positive=False)
+        if li.get("quantity") is not None:
+            li["quantity"] = to_number(li["quantity"], "Quantity", places=3, max_value=MAX_QTY * 10, positive=False)
+        if li["value"] < 0 or (li.get("quantity") is not None and li["quantity"] < 0):
+            raise HTTPException(422, "All item values must be greater than zero.")
         if metal_of(li.get("item_type")) and _is_weight(li.get("unit")):
             if Decimal(str(li.get("quantity") or 0)) <= 0:
                 raise HTTPException(422, "Enter the weight in grams for gold and silver.")
@@ -206,6 +217,14 @@ def hundi_stats(db: Session = Depends(get_db), user=Depends(h_read)):
         month_cash += cash
         month_valuables += valuables
 
+    def cash_sum(*filters):
+        """The CASH part of the matching counts — what is deposited in the bank; valuables go to the
+        vault and are never cash (QA 2026-12-13, 3-3)."""
+        q = db.query(HundiCollection)
+        for f in filters:
+            q = q.filter(f)
+        return float(sum((hundi_cash(h) for h in q.all()), Decimal("0")))
+
     latest = db.query(HundiCollection).filter(verified).order_by(HundiCollection.collected_on.desc(),
                                                                  HundiCollection.id.desc()).first()
     pending = HundiCollection.verification_status == "Pending Verification"
@@ -221,19 +240,21 @@ def hundi_stats(db: Session = Depends(get_db), user=Depends(h_read)):
         "month_cash": float(month_cash),
         "month_valuables": float(month_valuables),
         # Cash deposit stats
-        "deposited_month_amount": msum(HundiCollection.deposit_status == "Deposited",
+        "deposited_month_amount": cash_sum(HundiCollection.deposit_status == "Deposited",
                                        func.date(HundiCollection.deposited_on) >= month_start),
         "deposited_month_count": mcount(HundiCollection.deposit_status == "Deposited",
                                         func.date(HundiCollection.deposited_on) >= month_start),
-        "pending_deposit_amount": msum(HundiCollection.deposit_status == "Pending Deposit"),
-        "pending_deposit_count": mcount(HundiCollection.deposit_status == "Pending Deposit"),
+        # only a VERIFIED count can be deposited / stored: a rejected or still-unverified one keeps its
+        # "Pending Deposit" / "Pending Custody" mark but is not counted here (QA 2026-12-13, 3-14)
+        "pending_deposit_amount": cash_sum(verified, HundiCollection.deposit_status == "Pending Deposit"),
+        "pending_deposit_count": mcount(verified, HundiCollection.deposit_status == "Pending Deposit"),
         # Valuables custody stats
         "stored_month_count": mcount(HundiCollection.valuables_status == "In Store",
                                      func.date(HundiCollection.valuables_stored_on) >= month_start),
-        "pending_custody_count": mcount(HundiCollection.valuables_status == "Pending Custody"),
+        "pending_custody_count": mcount(verified, HundiCollection.valuables_status == "Pending Custody"),
         # Legacy keys for backward compatibility
-        "pending_amount": msum(HundiCollection.deposit_status == "Pending Deposit"),
-        "pending_count": mcount(HundiCollection.deposit_status == "Pending Deposit"),
+        "pending_amount": cash_sum(verified, HundiCollection.deposit_status == "Pending Deposit"),
+        "pending_count": mcount(verified, HundiCollection.deposit_status == "Pending Deposit"),
     }
 
 
@@ -274,7 +295,7 @@ def list_hundi(q: str = "", verification: str = "", deposit: str = "",
 
     INF-001: Added pagination validation to prevent unbounded result sets.
     """
-    page, size = validate_pagination(page, size)
+    page, size = validate_pagination(page, size, max_size=EXPORT_MAX_SIZE)   # export: every row (QA 2026-12-13, 7-2)
     query = db.query(HundiCollection)
     if verification != VOIDED:   # voided counts appear only when asked for
         query = query.filter(HundiCollection.verification_status != VOIDED)
@@ -432,7 +453,10 @@ def verify_hundi(hid: int, request: Request, db: Session = Depends(get_db),
     may approve it, and it becomes Verified once REQUIRED_APPROVALS of them have.
     An Administrator may override and verify it at once. Deliberately a separate act
     from recording it — the person who recorded the count cannot approve it."""
-    h = db.get(HundiCollection, hid)
+    # Locked (QA 2026-12-13): two members approving, or an approval and a rejection, sent together are
+    # handled one after the other — an approval is never counted twice
+    h = (db.query(HundiCollection).filter(HundiCollection.id == hid).with_for_update()
+         .populate_existing().first())
     if not h:
         raise HTTPException(404, "Hundi collection not found")
     if h.verification_status == "Verified":
@@ -474,6 +498,9 @@ def verify_hundi(hid: int, request: Request, db: Session = Depends(get_db),
     db.commit(); db.refresh(h)
     log_action(db, username=user.username, action="UPDATE", entity="Hundi", detail=detail, ip=client_ip(request))
     staff_alerts.mark_entity_read(db, user, "Hundi", h.id)
+    # nothing is left to approve: every assigned member's "waiting for your approval" (and an older
+    # "rejected" alert of this count) is settled for everyone, also after an Admin override (QA 2026-12-13, 7-10)
+    staff_alerts.settle_entity(db, "Hundi", h.id, stages=("approve", "rejected"))
     staff_alerts.hundi_alert(db, h, "verified", actor=user)    # Administrator + Accountant
     return h
 
@@ -486,7 +513,10 @@ def reject_hundi(hid: int, body: HundiRejectIn, request: Request, db: Session = 
 
     API-003: Uses typed HundiRejectIn schema for input validation.
     """
-    h = db.get(HundiCollection, hid)
+    # Locked (QA 2026-12-13): two members approving, or an approval and a rejection, sent together are
+    # handled one after the other — an approval is never counted twice
+    h = (db.query(HundiCollection).filter(HundiCollection.id == hid).with_for_update()
+         .populate_existing().first())
     if not h:
         raise HTTPException(404, "Hundi collection not found")
     if h.verification_status == "Verified":
@@ -507,6 +537,8 @@ def reject_hundi(hid: int, body: HundiRejectIn, request: Request, db: Session = 
     log_action(db, username=user.username, action="UPDATE", entity="Hundi",
                detail=f"Rejected {h.code}: {reason[:80]}", ip=client_ip(request))
     staff_alerts.mark_entity_read(db, user, "Hundi", h.id)
+    # the other members' "waiting for your approval" is settled too (QA 2026-12-13, 7-10)
+    staff_alerts.settle_entity(db, "Hundi", h.id, stages=("approve",))
     staff_alerts.hundi_alert(db, h, "rejected", actor=user, reason=reason)   # Administrator + who counted it
     return h
 
@@ -715,6 +747,7 @@ def void_hundi(hid: int, body: DonationVoidIn, request: Request, db: Session = D
     db.commit(); db.refresh(h)
     log_action(db, username=user.username, action="UPDATE", entity="Hundi",
                detail=f"Voided {h.code} — Reason: {body.reason}", ip=client_ip(request))
+    staff_alerts.settle_entity(db, "Hundi", h.id)      # nothing about a voided count is left to do (7-10)
     return h
 
 
@@ -866,7 +899,7 @@ def list_auctions(q: str = "", status: str = "",
 
     INF-001: Added pagination validation to prevent unbounded result sets.
     """
-    page, size = validate_pagination(page, size)
+    page, size = validate_pagination(page, size, max_size=EXPORT_MAX_SIZE)   # export: every row (QA 2026-12-13, 7-2)
     query = db.query(Auction).options(selectinload(Auction.pieces), selectinload(Auction.sales))
     if q:
         like = f"%{q}%"
@@ -875,6 +908,8 @@ def list_auctions(q: str = "", status: str = "",
                              | Auction.pieces.any(AuctionPiece.tag_id.ilike(like)))   # a piece ID finds its lot
     if status:
         query = query.filter(Auction.status == status)
+    else:                                  # "All" = every auction but voided ones, as stats.total counts (QA 2026-12-13, 4-17)
+        query = query.filter(Auction.status != "Void")
     if verification == "Pending":          # results waiting for approval (a Committee login: its own)
         query = _awaiting(query, user)
     elif verification:
@@ -967,7 +1002,11 @@ def _au_log(au: Auction, user, action: str, detail: str = "") -> None:
 
 
 def _get_auction(db: Session, aid: int) -> Auction:
-    au = db.get(Auction, aid)
+    # Every caller changes the auction, so the row is locked first (QA 2026-12-13, 4-3): two approvals,
+    # an approval and a void, or a result and a payment sent together are handled one after the other —
+    # the second one then sees the first one's outcome and is refused
+    au = (db.query(Auction).filter(Auction.id == aid).with_for_update(of=Auction)
+          .populate_existing().first())
     if not au:
         raise HTTPException(404, "Auction not found")
     if au.status == "Void":
@@ -986,7 +1025,8 @@ def _check_sold(au: Auction) -> None:
 
 
 def _inr(v) -> str:
-    return f"₹{Decimal(str(v or 0)):,.0f}"
+    from ..helpers import inr_text      # paise shown, Indian grouping (QA 2026-12-13, 4-15)
+    return inr_text(v)
 
 
 def present_member(db: Session, member_id: int | None) -> CommitteeMember:
@@ -1252,9 +1292,8 @@ def collect_auction_payment(aid: int, body: AuctionPaymentIn, request: Request,
 
     API-008: Uses typed AuctionPaymentIn schema for input validation.
     """
-    # Lock the row so a double-clicked / repeated request cannot record the payment twice
-    # (_get_auction then refuses an already-paid auction with 409).
-    db.query(Auction).filter(Auction.id == aid).with_for_update(of=Auction).first()
+    # _get_auction locks the row, so a double-clicked / repeated request cannot record the payment
+    # twice (it then refuses an already-paid auction with 409).
     au = _get_auction(db, aid)
     if au.from_stock:
         raise HTTPException(409, "This is a lot auction — collect payment from each buyer separately.")
@@ -1413,16 +1452,20 @@ ANNADANAM_SORT_COLUMNS = {
 
 @annadanam_router.get("", response_model=dict)
 def list_annadanam(q: str = "", mode: str = "",
-                   start: date | None = None, end: date | None = None,
+                   start: date | None = None, end: date | None = None, status: str = "",
                    sort_by: str = "", sort_dir: str = "desc", col_filters: str = "",
                    page: int = 1, size: int = 50,
                    db: Session = Depends(get_db), user=Depends(an_read)):
-    query = db.query(Annadanam).filter(Annadanam.voided.isnot(True))
+    # bounded like the other registers; the export asks for every row (QA 2026-12-13, 3-11)
+    page, size = validate_pagination(page, size, max_size=EXPORT_MAX_SIZE)
+    from .donations import _status_filter   # voided receipts listed on request, like donations (QA 3-17)
+    query = _status_filter(db.query(Annadanam), Annadanam, status)
     if q:
         like = f"%{q}%"
         query = query.filter((Annadanam.donor.ilike(like)) | (Annadanam.mobile.ilike(like)) | (Annadanam.code.ilike(like)))
     if mode:
-        query = query.filter(Annadanam.mode == mode)
+        # "Online" covers every way an online payment was stored (QA 2026-12-13, 3-22)
+        query = query.filter(Annadanam.mode.in_(ONLINE_MODES) if mode in ONLINE_MODES else Annadanam.mode == mode)
     stamp = ist_paid_day(Annadanam.paid_at, Annadanam.created_at)
     if start:
         query = query.filter(stamp >= start)
@@ -1453,6 +1496,9 @@ def create_annadanam(body: AnnadanamCreate, request: Request,
     from .settings import annadanam_rate, donation_backdate_days
     year = ist_today().year
     data = body.model_dump()
+    # The donor's name required (not spaces only), names / occasion within their columns (QA 2026-12-13, 3-5)
+    data["donor"] = clean_text(data.get("donor"), "Donor name", max_len=120)
+    data["occasion"] = clean_text(data.get("occasion"), "Occasion", max_len=120, required=False)
     # Amount = persons × the rate in Settings (2026-11-15: the rate is the temple's, not the
     # counter's — anything extra is a separate donation). Never trusted from the client.
     plates = int(data.get("plates") or 0)
@@ -1460,11 +1506,16 @@ def create_annadanam(body: AnnadanamCreate, request: Request,
     data["rate"] = rate
     if plates <= 0:
         raise HTTPException(422, "Number of persons must be greater than zero.")
+    if plates > ANNADANAM_MAX_PERSONS:
+        raise HTTPException(422, "Number of persons can be at most 10,000.")
     if rate <= 0:
         raise HTTPException(422, "Per-plate rate must be greater than zero.")
     data["amount"] = plates * rate
-    # Online needs its UTR, never already on another bill (one rule everywhere)
-    data["txn_ref"] = assert_utr(db, data.get("txn_ref"), required=True) if data.get("mode") == "UPI/QR Code" else None
+    if data["amount"] > MAX_MONEY:
+        raise HTTPException(422, "The amount is too large — check the number of persons.")
+    # Every non-cash mode carries its reference: Online its UTR (never on two bills), a cheque its
+    # number, a card its reference (QA 2026-12-13, 3-8 — helpers.assert_payment_ref)
+    data["txn_ref"] = assert_payment_ref(db, data.get("mode"), data.get("txn_ref"))
     # Like donations: Counter Staff record today's; the Administrator may date one N days back
     # Paid is a past event: never later than now, today included (2026-12-10)
     paid = data["paid_at"] = assert_not_after_now(data.get("paid_at"))
@@ -1486,7 +1537,8 @@ def create_annadanam(body: AnnadanamCreate, request: Request,
         raise HTTPException(422, f"An annadanam can be planned at most {ahead} days ahead.")
     data["paid_at"] =data.get("paid_at") or ist_now().replace(microsecond=0)   # always when it was paid (IST)
     # A walk-in donor's mobile links (or registers) the devotee — one devotee per phone
-    data["mobile"] = clean_mobile(data.get("mobile"), foreign_ok=True) if "mobile" in data else None
+    # Same mobile rule as donations / bookings: 10 digits, or a foreign number with its "+code" (QA 3-21)
+    data["mobile"] = clean_mobile(data.get("mobile"), foreign_needs_code=True) if "mobile" in data else None
     if not data.get("devotee_id") and data.get("mobile"):
         from .devotees import link_devotee_by_mobile
         data["devotee_id"] = link_devotee_by_mobile(db, data.get("donor"), data["mobile"])
@@ -1532,3 +1584,4 @@ def void_annadanam(aid: int, body: DonationVoidIn, request: Request,
     log_action(db, username=user.username, action="UPDATE", entity="Annadanam",
                detail=f"Voided {a.code} — Reason: {body.reason}", ip=client_ip(request))
     db.commit()
+    staff_alerts.settle_entity(db, "Annadanam", a.id)  # its alert is no longer news (QA 2026-12-13, 3-20)

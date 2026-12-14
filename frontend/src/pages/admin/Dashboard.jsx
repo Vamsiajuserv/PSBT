@@ -10,7 +10,7 @@ import { DashboardAPI } from '../../api/client.js'
 import { DateField } from '../../components/common/Field.jsx'
 import { toast } from '../../components/common/Dialog.jsx'
 import FitText from '../../components/common/FitText.jsx'
-import { KpiGrid } from '../../components/admin/ui.jsx'
+import { KpiGrid, inr as inrShared } from '../../components/admin/ui.jsx'
 import { ErrorBlock } from '../../components/common/states.jsx'
 import { todayIST } from '../../lib/slots.js'
 import { T, tr, personName, useLang, stamp, clock12 } from '../../i18n/LanguageContext.jsx'
@@ -18,7 +18,7 @@ import { useFilterParams } from '../../hooks/useUrlState.js'
 import { statusChip } from '../../lib/bookingStatus.js'
 import { canAccessKey, keyOf } from '../../auth/access.js'
 
-const inr = (n) => '₹' + Number(n || 0).toLocaleString('en-IN')
+const inr = inrShared   // the shared rule: paise shown as 2 decimals, Indian grouping (QA 2026-12-13)
 const num = (n) => Number(n || 0).toLocaleString('en-IN')
 const DON_COLORS = ['#8a1c1c', '#ea580c', '#059669', '#2563eb', '#7c3aed', '#9ca3af']
 const OVERVIEW_ICONS = {
@@ -236,13 +236,22 @@ export default function Dashboard() {
               const row = (
                 <div className={`flex items-center gap-3 rounded-lg -mx-1 px-1 py-1 ${to ? 'hover:bg-gray-50' : ''}`}>
                   <div className={`w-9 h-9 rounded-lg grid place-items-center shrink-0 ${m.bg}`} style={{ color: m.c }}><Icon size={17} /></div>
-                  <span className="text-[0.8125rem] text-gray-700 flex-1">{tr(o.label)}</span>
+                  <span className="text-[0.8125rem] text-gray-700 flex-1">{o.label === 'Hundi Collection' ? tr('Hundi Collection (cash)') : tr(o.label)}</span>
                   <span className="text-[0.8125rem] font-bold text-gray-800">{num(o.count)}</span>
                   <span className="text-[0.8125rem] font-bold text-maroon-700 w-24 text-right">{inr(o.amount)}</span>
                 </div>
               )
               return to ? <Link key={o.label} to={to} className="block">{row}</Link> : <div key={o.label}>{row}</div>
             })}
+            {/* Gold / silver estimate: goes to the vault, never money — shown on its own (QA 2026-12-13, 7-1) */}
+            {d?.hundi_valuables?.count > 0 && (
+              <div className="flex items-center gap-3 -mx-1 px-1 py-1 text-gray-500" title={tr('Not money — the valuables go to the vault')}>
+                <div className="w-9 h-9 shrink-0" />
+                <span className="text-[0.75rem] flex-1">{tr('Hundi valuables (est.)')} · <T>not in the total</T></span>
+                <span className="text-[0.75rem] font-semibold">{num(d.hundi_valuables.count)}</span>
+                <span className="text-[0.75rem] font-semibold w-24 text-right">{inr(d.hundi_valuables.amount)}</span>
+              </div>
+            )}
           </div>
           {hasModule('Reports') && <Link to="/admin/reports" className="mt-4 flex items-center justify-center gap-2 border border-maroon-200 text-maroon-700 rounded-lg py-2.5 text-[0.8125rem] font-semibold hover:bg-maroon-50"><TrendingUp size={15} />{' '}<T>View All Reports</T></Link>}
         </div>
@@ -255,7 +264,11 @@ export default function Dashboard() {
           <div className="grid grid-cols-3 gap-2 mt-4 pt-4 border-t border-gray-100 text-center">
             <div><div className="text-[0.6875rem] text-gray-600"><T>This Period</T></div><div className="text-lg font-extrabold text-gray-800 tabular-nums">{d ? num(d.week_chart.this_week) : '—'}</div></div>
             <div><div className="text-[0.6875rem] text-gray-600"><T>Prev Period</T></div><div className="text-lg font-extrabold text-gray-800 tabular-nums">{d ? num(d.week_chart.last_week) : '—'}</div></div>
-            <div><div className="text-[0.6875rem] text-gray-600"><T>Change</T></div><div className={`text-lg font-extrabold flex items-center justify-center gap-1 tabular-nums ${d?.week_chart.change_pct >= 0 ? 'text-emerald-600' : 'text-red-600'}`}><TrendingUp size={14} /> {d ? `${d.week_chart.change_pct}%` : '—'}</div></div>
+            <div><div className="text-[0.6875rem] text-gray-600"><T>Change</T></div><div className={`text-lg font-extrabold flex items-center justify-center gap-1 tabular-nums ${d?.week_chart.change_pct == null ? 'text-gray-500' : d.week_chart.change_pct >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
+              {/* no bookings in the previous period: nothing to compare with — "New" / "—", not a fake 0% (QA 2026-12-13, 7-21) */}
+              {!d ? '—' : d.week_chart.change_pct == null
+                ? (d.week_chart.this_week > 0 ? <T>New</T> : '—')
+                : <><TrendingUp size={14} /> {`${d.week_chart.change_pct}%`}</>}</div></div>
           </div>
         </div>}
 

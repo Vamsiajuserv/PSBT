@@ -9,8 +9,8 @@ from ..models import (User, Booking, Donation, HundiCollection, Auction, Annadan
                       WasteSale, OpenSale, AuditLog)
 from ..schemas import AuditOut
 from ..security import RequireModule, RequireRole, get_current_user, log_action, client_ip
-from ..helpers import fmt_ist_time, sort_expr, apply_column_filters
-from ..helpers import ist_day, ist_today
+from ..helpers import fmt_ist_time, sort_expr, apply_column_filters, validate_pagination
+from ..helpers import ist_day, ist_today, enforce_rate_limit
 
 router = APIRouter(prefix="/api", tags=["dashboard"])
 
@@ -61,70 +61,56 @@ def dashboard(start: str = "", end: str = "", day: str = "",
     prev_start, prev_end = s - timedelta(days=span), s - timedelta(days=1)
 
     def _live(model):
-        # Exclude soft-voided / non-collected records so KPIs reconcile with Daily Closing.
-        if model is Donation:
-            return (Donation.voided.isnot(True),)
-        if model is Annadanam:
-            return (Annadanam.voided.isnot(True),)
-        if model is HundiCollection:   # counted once the committee verified it
-            return (HundiCollection.verification_status == "Verified",)
-        if model is Auction:   # money counted once paid (2026-11-15)
-            return (Auction.status != "Void", Auction.payment_status == "Paid")
-        if model is WasteSale:
-            return (WasteSale.status == "Paid",)
+        # Bookings: every PAID booking, even if cancelled later — the same rule as Daily Closing
+        # (a cancellation is reversed by its Refund row) (QA 2026-12-13, 7-4)
         if model is Booking:
-            return (Booking.payment_status == "Paid", Booking.status != "Cancelled")
+            return (Booking.payment_status == "Paid",)
         return ()
-
-    def _rng(model):
-        return (ist_day(model.created_at) >= s, ist_day(model.created_at) <= e, *_live(model))
-
-    def csum(col, model):
-        return float(db.query(func.coalesce(func.sum(col), 0)).filter(*_rng(model)).scalar() or 0)
-
-    def ccount(model):
-        return int(db.query(func.count(model.id)).filter(*_rng(model)).scalar() or 0)
 
     single = (s == e)
     range_label = (s.strftime("%d %b %Y") if single
                    else f"{s.strftime('%d %b')} – {e.strftime('%d %b %Y')}")
 
-    # ── KPI tiles (range totals) ──
-    booking_amt = csum(Booking.amount, Booking)
-    donation_amt = csum(Donation.amount, Donation)
-    hundi_amt = csum(HundiCollection.counted_amount, HundiCollection)
-    # Auction money by the day it was PAID — single auctions and each lot buyer (as in Daily Closing)
-    from .misc import auction_receipts
-    _auc = auction_receipts(db, s, e)
-    auction_amt = float(sum(r["amount"] for r in _auc))
-    waste_amt = csum(WasteSale.amount, WasteSale)
-    waste_weight = csum(WasteSale.weight_kg, WasteSale)
-    _os_rng = (ist_day(OpenSale.sold_at) >= s, ist_day(OpenSale.sold_at) <= e)
-    _os_amt = float(db.query(func.coalesce(func.sum(OpenSale.amount), 0)).filter(*_os_rng).scalar() or 0)
-    _os_count = int(db.query(func.count(OpenSale.id)).filter(*_os_rng).scalar() or 0)
-    annadanam_count = ccount(Annadanam)
-    annadanam_beneficiaries = int(db.query(func.coalesce(func.sum(Annadanam.plates), 0))
-                                  .filter(*_rng(Annadanam)).scalar() or 0)
+    # ── Money by head: the one rule Daily Closing and Reports use (app/money.py, QA 2026-12-13 group D):
+    # paid bookings; donations without goods; hundi = verified counts' CASH by collection date;
+    # auction money paid; annadanam / other sales on the day paid; Open Sale.
+    from .. import money
+    recs = money.records(db, s, e)
+    heads = money.head_totals(recs)
+    hv = money.hundi_valuables(db, s, e)
+    # "Total Weight (kg)": only sales weighed in kg (a tonne is 1,000 kg) — pieces and bundles are not
+    # weight and were added in as kg (QA 2026-12-13, 4-21)
+    def _kg(o):
+        unit = (getattr(o, "unit", None) or "Kilogram (kg)").lower()
+        qty = float(o.weight_kg or 0)
+        return qty * 1000 if unit.startswith("tonne") else qty if ("kg" in unit or "kilogram" in unit) else 0.0
+    waste_weight = round(sum(_kg(r.obj) for r in recs if r.head == "waste"), 3)
+    annadanam_beneficiaries = int(sum(int(r.obj.plates or 0) for r in recs if r.head == "annadanam"))
+    H = lambda k: heads[k]
 
     tiles = {
-        "pooja_bookings": {"count": ccount(Booking), "amount": booking_amt},
-        "donations": {"amount": donation_amt, "receipts": ccount(Donation)},
-        "hundi": {"count": ccount(HundiCollection), "amount": hundi_amt, "date": range_label},
-        "auction": {"amount": auction_amt, "date": range_label},
-        "annadanam": {"count": annadanam_count, "beneficiaries": annadanam_beneficiaries},
-        "waste": {"count": ccount(WasteSale), "amount": waste_amt, "weight": waste_weight},
+        "pooja_bookings": {"count": H("pooja")["count"], "amount": H("pooja")["amount"]},
+        "donations": {"amount": H("donation")["amount"], "receipts": H("donation")["count"]},
+        "hundi": {"count": H("hundi")["count"], "amount": H("hundi")["amount"], "date": range_label,
+                  "valuables": hv["amount"]},   # the ₹ estimate of gold / silver — not money, not in any total
+        "auction": {"amount": H("auction")["amount"], "date": range_label},
+        "annadanam": {"count": H("annadanam")["count"], "beneficiaries": annadanam_beneficiaries},
+        "waste": {"count": H("waste")["count"], "amount": H("waste")["amount"], "weight": waste_weight},
     }
 
     # ── Overview (range totals) ──
     today_overview = [
-        {"label": "Pooja Bookings", "count": ccount(Booking), "amount": booking_amt},
-        {"label": "Donations Received", "count": ccount(Donation), "amount": donation_amt},
-        {"label": "Annadanam Sponsors", "count": annadanam_count, "amount": csum(Annadanam.amount, Annadanam)},
-        {"label": "Hundi Collection", "count": ccount(HundiCollection), "amount": hundi_amt},
-        {"label": "Auction Sales", "count": len(_auc), "amount": auction_amt},
-        {"label": "Other Material Sales", "count": ccount(WasteSale), "amount": waste_amt},
-        {"label": "Open Sale (Stores)", "count": _os_count, "amount": _os_amt},
+        {"label": "Pooja Bookings", "count": H("pooja")["count"], "amount": H("pooja")["amount"]},
+        {"label": "Donations Received", "count": H("donation")["count"], "amount": H("donation")["amount"]},
+        {"label": "Annadanam Sponsors", "count": H("annadanam")["count"], "amount": H("annadanam")["amount"]},
+        {"label": "Hundi Collection", "count": H("hundi")["count"], "amount": H("hundi")["amount"]},
+        {"label": "Auction Sales", "count": H("auction")["count"], "amount": H("auction")["amount"]},
+        {"label": "Other Material Sales", "count": H("waste")["count"], "amount": H("waste")["amount"]},
+        {"label": "Open Sale (Stores)", "count": H("open_sale")["count"], "amount": H("open_sale")["amount"]},
     ]
+    money_total = {"count": sum(h["count"] for h in heads.values()),
+                   "amount": float(sum(r.amount for r in recs))}
+    hundi_valuables = {"label": "Hundi valuables (est.)", "count": hv["count"], "amount": hv["amount"]}
 
     # ── Bookings bar chart across the range (daily buckets; capped for readability) ──
     bucket_days = [s + timedelta(days=i) for i in range(span)]
@@ -135,12 +121,13 @@ def dashboard(start: str = "", end: str = "", day: str = "",
     for dd in bucket_days:
         c = db.query(func.count(Booking.id)).filter(ist_day(Booking.created_at) == dd, *_live(Booking)).scalar() or 0
         days.append({"label": dd.strftime(lbl_fmt), "count": int(c)})
-    this_period = ccount(Booking)
-    # like with like: paid, not-cancelled bookings in both periods (and in the daily bars)
+    this_period = H("pooja")["count"]
+    # like with like: paid bookings in both periods (and in the daily bars)
     prev_period = int(db.query(func.count(Booking.id)).filter(
         ist_day(Booking.created_at) >= prev_start, ist_day(Booking.created_at) <= prev_end,
         *_live(Booking)).scalar() or 0)
-    change = round(((this_period - prev_period) / prev_period * 100), 2) if prev_period else 0.0
+    # nothing to compare with → None (the screen shows "—" / "New"), never a fake 0% (QA 2026-12-13, 7-21)
+    change = money.growth_pct(this_period, prev_period)
 
     # ── Recent pooja bookings ──
     recent = db.query(Booking).order_by(Booking.id.desc()).limit(5).all()
@@ -162,10 +149,12 @@ def dashboard(start: str = "", end: str = "", day: str = "",
     } for (name, plan, d, cnt) in up]
 
     # ── Donations by category (over the range) ──
-    cat_rows = (db.query(Donation.fund, func.coalesce(func.sum(Donation.amount), 0))
-                .filter(*_rng(Donation))
-                .group_by(Donation.fund).order_by(func.sum(Donation.amount).desc()).all())
-    cat_total = float(sum(float(a) for _, a in cat_rows)) or 0.0
+    cat = {}
+    for r in recs:
+        if r.head == "donation":
+            cat[r.obj.fund] = cat.get(r.obj.fund, 0.0) + float(r.amount)
+    cat_rows = sorted(cat.items(), key=lambda x: -x[1])
+    cat_total = float(sum(a for _, a in cat_rows)) or 0.0
     donations_by_category = {
         "total": cat_total,
         "items": [{"fund": f, "amount": float(a), "pct": round(float(a) / cat_total * 100) if cat_total else 0}
@@ -204,6 +193,8 @@ def dashboard(start: str = "", end: str = "", day: str = "",
         "range": {"start": s.isoformat(), "end": e.isoformat(), "label": range_label, "single": single},
         "tiles": tiles,
         "today_overview": today_overview,
+        "money_total": money_total,
+        "hundi_valuables": hundi_valuables,
         "week_chart": {"days": days, "this_week": this_period, "last_week": prev_period, "change_pct": change},
         "recent_bookings": recent_bookings,
         "upcoming_special": upcoming_special,
@@ -219,35 +210,17 @@ def reports_summary(start: date | None = None, end: date | None = None,
     end = end or ist_today()
     start = start or end.replace(day=1)
 
-    def _live2(model):
-        if model is Donation:
-            return (Donation.voided.isnot(True),)
-        if model is Annadanam:
-            return (Annadanam.voided.isnot(True),)
-        if model is HundiCollection:   # counted once the committee verified it
-            return (HundiCollection.verification_status == "Verified",)
-        if model is Auction:   # money counted once paid (2026-11-15)
-            return (Auction.status != "Void", Auction.payment_status == "Paid")
-        if model is WasteSale:
-            return (WasteSale.status == "Paid",)
-        if model is Booking:
-            return (Booking.payment_status == "Paid", Booking.status != "Cancelled")
-        return ()
-
-    def sum_between(model, col):
-        return float(db.query(func.coalesce(func.sum(col), 0)).filter(
-            ist_day(model.created_at).between(start, end), *_live2(model)).scalar() or 0)
-
+    from .. import money
+    heads = money.head_totals(money.records(db, start, end, ["pooja", "donation", "hundi", "annadanam"]))
     return {
         "range": {"start": str(start), "end": str(end)},
-        "pooja_collection": sum_between(Booking, Booking.amount),
-        "donation_collection": sum_between(Donation, Donation.amount),
-        "hundi_collection": sum_between(HundiCollection, HundiCollection.counted_amount),
-        "annadanam_amount": sum_between(Annadanam, Annadanam.amount),
+        "pooja_collection": heads["pooja"]["amount"],
+        "donation_collection": heads["donation"]["amount"],
+        "hundi_collection": heads["hundi"]["amount"],          # the cash part only — valuables are not money
+        "annadanam_amount": heads["annadanam"]["amount"],
         "donation_80g_count": db.query(func.count(Donation.id)).filter(
-            Donation.g80.is_(True), Donation.voided.isnot(True), ist_day(Donation.created_at).between(start, end)).scalar() or 0,
-        "bookings_count": db.query(func.count(Booking.id)).filter(
-            ist_day(Booking.created_at).between(start, end)).scalar() or 0,
+            Donation.g80.is_(True), money.donation_live(), ist_day(Donation.created_at).between(start, end)).scalar() or 0,
+        "bookings_count": heads["pooja"]["count"],
     }
 
 
@@ -256,20 +229,47 @@ def reports_summary(start: date | None = None, end: date | None = None,
 _NOT_RATE_LIMIT = AuditLog.action != "RATE_LIMIT"
 
 
+# The lists / reports that can be downloaded or printed (the screens send these English names). Anything
+# else is refused, so the Audit Trail holds only real downloads (QA 2026-12-13, 7-19).
+EXPORT_SCREENS = frozenset({
+    "Donation Register", "Hundi Collection Register", "Auction Register", "Annadanam Register",
+    "Other Material Sales Register", "Pooja History", "Pooja Queue Report", "Pooja Performance Report",
+    "Stores Day Closing", "Consumable Stock", "Consumable Stock — Expiry", "Consumable Item History",
+    "Consumables History", "Report", "Audit Trail",
+})
+EXPORT_FORMATS = ("Excel", "PDF", "Print", "CSV")
+MAX_EXPORT_RECORDS = 1_000_000
+
+
+def export_screens() -> frozenset:
+    """Known register screens + every report on Reports / Stores → Stock Reports."""
+    from .reports import CATALOG
+    from ..stock_reports import ALL_REPORTS
+    return EXPORT_SCREENS | {r for g in CATALOG for r in g["reports"]} | set(ALL_REPORTS)
+
+
 @router.post("/audit/export")
 def record_export(body: dict, request: Request, db: Session = Depends(get_db), user=Depends(get_current_user)):
     """Every Download / Print of a list is recorded in the Audit Trail — who took what, with which
     filters and how many records (client, 2026-11-26): "Ravi · Donation Register · Excel · All dates
-    · 2,345 records"."""
-    screen = str(body.get("screen") or "").strip()[:60]
+    · 2,345 records". Always under the caller's own login; only known screens and formats, sane sizes,
+    at most 60 a minute per user (QA 2026-12-13, 7-19)."""
+    screen = str(body.get("screen") or "").strip()
     if not screen:
         raise HTTPException(422, "Say which list was downloaded.")
-    fmt = str(body.get("format") or "").strip()[:20] or "Download"
-    summary = str(body.get("summary") or "").strip()[:600] or "All dates"
+    if screen not in export_screens():
+        raise HTTPException(422, "This is not a list that can be downloaded.")
+    fmt = str(body.get("format") or "").strip() or "Excel"
+    if fmt not in EXPORT_FORMATS:
+        raise HTTPException(422, "Download format must be Excel, PDF, Print or CSV.")
+    summary = str(body.get("summary") or "").strip()[:600] or "All dates"   # bounded, as the audit column
     try:
-        records = max(0, int(body.get("records") or 0))
+        records = int(body.get("records") or 0)
     except (TypeError, ValueError):
-        records = 0
+        raise HTTPException(422, "The record count must be a whole number.")
+    if not 0 <= records <= MAX_EXPORT_RECORDS:
+        raise HTTPException(422, "The record count must be a whole number.")
+    enforce_rate_limit(db, f"audit_export:{user.username}", limit=60, window_minutes=1, ip=client_ip(request))
     log_action(db, username=user.username, action="EXPORT", entity=screen,
                detail=f"{fmt} · {summary} · {records} record(s)", ip=client_ip(request))
     return {"ok": True}
@@ -307,6 +307,9 @@ def audit_search(q: str = "", action: str = "", entity: str = "", username: str 
                  sort_by: str = "", sort_dir: str = "desc", col_filters: str = "",
                  page: int = 1, size: int = 20,
                  db: Session = Depends(get_db), user=Depends(RequireModule("Audit"))):
+    page, size = validate_pagination(page, size)   # page 0 / negative was a 500 (QA 2026-12-13, 1-1)
+    if start and end and start > end:              # was a silent empty list (QA 2026-12-13, 1-22)
+        raise HTTPException(422, "The To date cannot be before the From date.")
     query = db.query(AuditLog).filter(_NOT_RATE_LIMIT)
     if q:
         like = f"%{q}%"

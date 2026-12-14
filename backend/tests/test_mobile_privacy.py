@@ -145,7 +145,8 @@ class Middleware(unittest.TestCase):
         engine = create_engine("sqlite://")
         Base.metadata.create_all(engine)
         db = sessionmaker(bind=engine)()
-        u = User(employee_id="E1", username="acc1", name="Acc", role="Accountant", password_hash="x", is_active=True)
+        u = User(employee_id="E1", username="acc1", name="Acc", role="Accountant", password_hash="x", is_active=True,
+                 must_change_password=False)   # a pending first-login change refuses the token (QA 2026-12-13, 1-2)
         db.add(u); db.commit()
         req = SimpleNamespace(cookies={}, headers={"Authorization": f"Bearer {create_token(u)}"}, state=SimpleNamespace())
         self.assertIs(get_current_user(req, db), u)

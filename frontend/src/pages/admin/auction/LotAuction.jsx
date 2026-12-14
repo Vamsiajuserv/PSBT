@@ -128,9 +128,12 @@ export function StockAuctionDrawer({ onClose, onCreated, preset }) {
     // Every field is checked before sending; the message shows above the buttons (FORM-RULES 2026-12-09)
     const badN = chosen.find((p) => p.bundle && !(nOf(p) >= 1 && nOf(p) <= p.pieces))
     const badPrice = chosen.find(priceBad)
+    const paiseBad = chosen.find((p) => !/^\d+(\.\d{1,2})?$/.test(String(priceOf(p) ?? '').trim()))
     const err = !chosen.length ? tr('Pick at least one piece.')
       : badN ? `${badN.tag_id}: ${tr('enter how many pieces — 1 to')} ${badN.pieces}.`
       : badPrice ? `${badPrice.tag_id}: ${tr('Enter a base price above ₹0 for every item.')}`
+      // the server keeps paise only (100.555 used to be stored as 100.56 — QA 2026-12-13, 4-16)
+      : paiseBad ? `${paiseBad.tag_id}: ${tr('A base price can have at most 2 digits after the point (paise).')}`
       : !f.committee_member_id ? tr('Choose the committee member who will be present at the auction.')
       : !f.officer_id ? tr('Choose the officer who will conduct the auction.')
       : !f.auction_date ? tr('Select the auction date.')
@@ -333,6 +336,8 @@ export function LotResultModal({ auction, onClose, onSaved }) {
     if (noMob >= 0) { fail(`${no(noMob)}: ${tr("enter the buyer's 10-digit mobile number.")}`); return }
     const noAmt = lines.findIndex((l) => !(Number(l.amount) > 0))
     if (noAmt >= 0) { fail(`${no(noAmt)}: ${tr('enter the amount.')}`); return }
+    const paise = lines.findIndex((l) => !/^\d+(\.\d{1,2})?$/.test(String(l.amount ?? '').trim()))     // QA 2026-12-13, 4-16
+    if (paise >= 0) { fail(`${no(paise)}: ${tr('An amount can have at most 2 digits after the point (paise).')}`); return }
     const low = lines.findIndex((l) => Number(l.amount) < base(l))
     if (low >= 0) { fail(`${no(low)}: ${tr('the amount cannot be below the base of the ticked items ({amount}).').replace('{amount}', inr(base(lines[low])))}`); return }
     if (bids !== '' && !/^\d+$/.test(String(bids))) { fail(tr('Must be a whole number')); return }

@@ -17,7 +17,7 @@ from ..models import Booking, BookingPerformance, Devotee, PoojaPlan, Seva, Pooj
 from ..schemas import BookingCreate, BookingOut, QuickCreateBookingIn, BulkQuickCreateBookingIn
 from ..security import RequireModule, require_admin, log_action, client_ip, ADMIN_ROLES
 from ..helpers import assert_utr, booking_code, ticket_no, next_code_seq, assert_positive, assert_txn_date_open, plan_terms, validate_pagination, enforce_rate_limit, ist_today, ist_now, parse_slot_bounds, normalize_slot, slot_is_over, sort_expr, apply_column_filters
-from ..helpers import ist_day, ist_date_of
+from ..helpers import ist_day, ist_date_of, to_number
 from .settings import time_slots, max_advance_days
 from .poojas import plan_slots
 from .refunds import record_refund, refunded_so_far
@@ -241,6 +241,11 @@ def _starts_tomorrow(db: Session, plan, start: date, slot: str | None) -> bool:
     return slot_is_over(slot, ist_now().time())
 
 
+def _festival_windows(fests) -> str:
+    """"Karthika Masam: 22 Oct 2026 to 20 Nov 2026" — dates as the screens show them (QA 2026-12-13, 2-23)."""
+    return "; ".join(f"{f.name}: {f.start_date:%d %b %Y} to {f.end_date:%d %b %Y}" for f in fests)
+
+
 def _apply_booking_rules(db: Session, data: dict, plan, *, require_devotee_for_long_term=False,
                          counter=False) -> None:
     """Server-side booking rules shared by Advance Booking and Counter Billing.
@@ -251,6 +256,8 @@ def _apply_booking_rules(db: Session, data: dict, plan, *, require_devotee_for_l
     today = ist_today()
     if "mobile" in data:   # a typed mobile must be a valid Indian one; a foreign one only with its +code
         data["mobile"] = clean_mobile(data.get("mobile"), foreign_needs_code=True)
+    if counter and not data.get("mobile"):   # the Counter screen requires it — so does the server (QA 2026-12-13, 2-14)
+        raise HTTPException(422, "Enter the mobile number.")
     # The pooja and plan billed must be real, offered, and belong together — the price comes
     # from the plan, so a plan of another pooja would bill the wrong amount (audit 2026-11-15).
     pj = db.get(Pooja, data["pooja_id"]) if data.get("pooja_id") else None
@@ -294,7 +301,7 @@ def _apply_booking_rules(db: Session, data: dict, plan, *, require_devotee_for_l
         if linked:
             match = next((f for f in linked if f.start_date <= start <= f.end_date), None)
             if match is None:
-                windows = "; ".join(f"{f.name}: {f.start_date} to {f.end_date}" for f in linked)
+                windows = _festival_windows(linked)
                 raise HTTPException(422, f"This festival pooja must be scheduled within its festival window ({windows}).")
             data["festival_id"] = match.id
             fest_match = match
@@ -315,6 +322,9 @@ def _apply_booking_rules(db: Session, data: dict, plan, *, require_devotee_for_l
             data["amount"] = fest_fee
         elif plan.fee is not None:
             data["amount"] = plan.fee
+        else:   # no rate in the Pooja Master: never bill the amount the screen sent (QA 2026-12-13, 2-7)
+            raise HTTPException(422, f"No rate is set for {pj.name if pj else 'this pooja'} ({plan.plan_name}) — "
+                                     f"enter its rate in Pooja Master first.")
     assert_positive(data.get("amount"), "Amount")
 
     assert_txn_date_open(db, start, allow_future=True, label="scheduled date")
@@ -1094,6 +1104,32 @@ def undo_performed(bid: int, request: Request, db: Session = Depends(get_db),
     return b
 
 
+def _moved_dates(b: Booking, old: date | None, nd: date, allowed, valid_until, picked=None) -> str | None:
+    """The pooja dates fixed at booking (Yearly plans) moved with a reschedule (QA 2026-12-13, 2-4 — they
+    were kept, so the pooja was never performed and Verify refused the new date). One date → the new date.
+    Several (Yearly Thrice) → the dates sent (`perform_dates`, checked like at booking: the new date first,
+    all within the validity), else every date moved by the same number of days."""
+    fixed = _almanac.booked_dates(b)
+    if not fixed:
+        return b.perform_dates
+    if len(fixed) == 1 or allowed == 1:
+        return nd.isoformat()
+    if picked:
+        try:
+            dates = sorted({date.fromisoformat(str(d).strip()) for d in picked} | {nd})
+        except ValueError:
+            raise HTTPException(422, "Invalid pooja date")
+        if len(dates) != len(fixed):
+            raise HTTPException(422, f"Pick the {len(fixed)} dates of the {b.plan_name} poojas.")
+    else:
+        shift = nd - (old or fixed[0])
+        dates = sorted(d + shift for d in fixed)
+    if dates[0] != nd or (valid_until is not None and dates[-1] > valid_until):
+        last = valid_until or dates[-1]
+        raise HTTPException(422, f"The {b.plan_name} pooja dates must fall between {nd:%d %b %Y} and {last:%d %b %Y}.")
+    return ",".join(d.isoformat() for d in dates)
+
+
 @router.post("/{bid}/reschedule", response_model=BookingOut)
 def reschedule_booking(bid: int, body: dict, request: Request,
                        db: Session = Depends(get_db),
@@ -1135,14 +1171,16 @@ def reschedule_booking(bid: int, body: dict, request: Request,
             if linked:
                 match = next((f for f in linked if f.start_date <= nd <= f.end_date), None)
                 if match is None:
-                    windows = "; ".join(f"{f.name}: {f.start_date} to {f.end_date}" for f in linked)
+                    windows = _festival_windows(linked)
                     raise HTTPException(422, f"The new date must fall within the festival window ({windows}).")
                 b.festival_id = match.id
                 fest_match = match
     old = b.scheduled_date
     assert_pournami(db, plan, nd)
+    allowed, valid_until = clip_to_festival(*plan_terms(plan, nd), nd, fest_match)
+    b.perform_dates = _moved_dates(b, old, nd, allowed, valid_until, body.get("perform_dates"))
     b.scheduled_date = nd
-    b.performances_allowed, b.valid_until = clip_to_festival(*plan_terms(plan, nd), nd, fest_match)
+    b.performances_allowed, b.valid_until = allowed, valid_until
     b.time_slot = slot
     b.batch_slot = None if (b.category or "") in NO_LIST_CATEGORIES else assign_batch(db, nd, slot, body.get("batch_slot"))
     if body.get("poojari_id") not in (None, ""):
@@ -1174,21 +1212,27 @@ def cancel_booking(bid: int, body: dict | None = None, request: Request = None,
     if b.status == "Cancelled":
         raise HTTPException(409, "Booking is already cancelled")
     body = body or {}
+    # The reason is required on the server too, like a refund's (QA 2026-12-13, 2-12)
+    reason = body.get("reason") if isinstance(body.get("reason"), str) else ""
+    reason = " ".join(reason.split())
+    if len(reason) < 5:
+        raise HTTPException(422, "Enter the reason for cancelling (at least 5 characters).")
+    if len(reason) > 300:
+        raise HTTPException(422, "The reason can be at most 300 letters.")
     # Money already collected must be paid back out via a Refund record — otherwise
     # the cash silently disappears from the day's collections.
     if b.payment_status == "Paid" and float(b.amount or 0) > 0:
         raw = body.get("refund_amount")
-        amt = float(raw) if raw not in (None, "") else float(b.amount)
-        # Validate: refund amount must be between 0 and original amount (inclusive)
-        if amt < 0:
-            raise HTTPException(422, "Refund amount cannot be negative")
+        # A real amount (not "abc" / "nan"), 0 or more, at most 2 decimals (QA 2026-12-13, 2-12)
+        amt = to_number(raw, "Refund amount", places=2, allow_zero=True, required=False)
+        amt = float(amt) if amt is not None else float(b.amount)
         # never refund more than was collected, less anything already paid back for it
         left = max(float(b.amount) - float(refunded_so_far(db, "Booking", b.id)), 0.0)
         amt = min(amt, left)
         if amt > 0:
             record_refund(db, entity_type="Booking", entity_id=b.id,
                           entity_code=b.receipt_no or b.booking_code, amount=amt,
-                          mode=b.payment_method, reason=(body.get("reason") or "Booking cancelled"),
+                          mode=b.payment_method, reason=reason,
                           created_by=user.username)
     b.status = "Cancelled"
     db.commit()

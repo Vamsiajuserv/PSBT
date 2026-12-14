@@ -6,8 +6,9 @@ import { AuditAPI, getErrorMessage } from '../../api/client.js'
 import { Select, DateField } from '../../components/common/Field.jsx'
 import { useFilterableSortableTable, SortFilterPanel, SortableFilterableTh, filtersToParam } from '../../components/common/SortableTable.jsx'
 import { T, tr, auditDetail, personName, loginId, useLang } from '../../i18n/LanguageContext.jsx'
-import { toTelugu } from '../../lib/translitTelugu.js'
 import { useFilterParams } from '../../hooks/useUrlState.js'
+import ExportButtons from '../../components/common/ExportButtons.jsx'
+import { colFilters } from '../../lib/exportGuard.js'
 
 const ACTION_TONE = { LOGIN: 'blue', CREATE: 'green', UPDATE: 'amber', DELETE: 'red', DENIED: 'red', LOGOUT: 'gray' }
 const ACTIONS = ['LOGIN', 'CREATE', 'UPDATE', 'DELETE', 'DENIED']
@@ -26,9 +27,8 @@ const detailLabel = (r, lang) => (PERSON_ENTITIES.has(r.entity) && /^[A-Za-z][A-
   ? personName({ name: r.detail }, lang) : auditDetail(r.detail))
 
 // Rate-limit rows store "RateLimit:<action>:<username>" — show the action in words, keep the username.
-// The username in the label is written in Telugu letters in Telugu mode (display only;
-// "counter1" → కౌంటర్1 — each run of letters converted, digits kept).
-const userLabel = (u, lang) => (lang === 'te' ? u.replace(/[A-Za-z]+/g, (w) => toTelugu(w) || w) : u)
+// A login ID is shown exactly as typed in both languages (QA 2026-12-13, 1-20).
+const userLabel = (u) => u
 const entityLabel = (e, lang) => {
   const m = /^RateLimit:([a-z_]+)(?::(.+))?$/.exec(e)
   return m ? `${tr('Rate limit')}: ${tr(m[1])}${m[2] ? ` (${userLabel(m[2], lang)})` : ''}` : tr(e)
@@ -77,20 +77,45 @@ export default function AuditTrail() {
   }, [sorts, filters]) // eslint-disable-line react-hooks/exhaustive-deps
   const displayRows = filteredSortedRows
 
+  // From after To finds nothing — say so instead of a silent empty list (QA 2026-12-13, 1-22)
+  const badRange = !!(A.start && A.end && A.start > A.end)
+  const params = () => ({ q: A.q, action: A.action, entity: A.entity, start: A.start, end: A.end, sort_by: sorts[0]?.key || 'ts', sort_dir: sorts[0]?.direction || ((A.start || A.end) ? 'asc' : 'desc'), col_filters: filtersToParam(filters) })
+
   const load = useCallback(async () => {
+    if (badRange) { setRows([]); setTotal(0); setLoading(false); setLoadErr(''); AuditAPI.stats().then(setStats).catch(() => {}); return }
     setLoading(true); setLoadErr('')
     try {
       const [d, s] = await Promise.all([
-        AuditAPI.search({ q: A.q, action: A.action, entity: A.entity, start: A.start, end: A.end, page, size, sort_by: sorts[0]?.key || 'ts', sort_dir: sorts[0]?.direction || ((A.start || A.end) ? 'asc' : 'desc'), col_filters: filtersToParam(filters) }),
+        AuditAPI.search({ ...params(), page, size }),
         AuditAPI.stats().catch(() => null),
       ])
       setRows(d.items); setTotal(d.total); if (d.entities) setEntities(d.entities); if (s) setStats(s)
     } catch (ex) {
       setLoadErr(getErrorMessage(ex, LOAD_ERROR)); setRows([]); setTotal(0)
     } finally { setLoading(false) }
-  }, [A.q, A.action, A.entity, A.start, A.end, page, sorts, filters])
+  }, [A.q, A.action, A.entity, A.start, A.end, page, sorts, filters, badRange])
   // Load on initial mount, page changes, applied filters (Apply / Clear / a link), or reload trigger
   useEffect(() => { load() }, [page, appliedKey, reloadTrigger, listTrigger]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The download takes every matching event (the list shows 20 a page), fetched only on click — up to
+  // EXPORT_MAX; the pop-up says when the list is cut short (QA 2026-12-13, 1-22).
+  const EXPORT_MAX = 5000
+  const loadExportRows = async () => {
+    const out = []
+    for (let p = 1; out.length < Math.min(total, EXPORT_MAX); p += 1) {
+      const d = await AuditAPI.search({ ...params(), page: p, size: 200 })
+      out.push(...d.items)
+      if (d.items.length < 200) break
+    }
+    return out.slice(0, EXPORT_MAX).map((r) => ({
+      ts: fmtStamp(r.ts),
+      user: r.actor_name ? `${personName({ name: r.actor_name, name_te: r.actor_name_te }, lang)} (${r.username})` : (r.username || '—'),
+      action: tr(r.action), entity: r.entity ? entityLabel(r.entity, lang) : '—',
+      detail: r.detail ? detailLabel(r, lang) : '—', status: tr(r.status), ip: r.ip || '—',
+    }))
+  }
+  const EXPORT_COLS = [{ key: 'ts', label: tr('Timestamp') }, { key: 'user', label: tr('User') }, { key: 'action', label: tr('Action') },
+    { key: 'entity', label: tr('Entity') }, { key: 'detail', label: tr('Detail') }, { key: 'status', label: tr('Status') }, { key: 'ip', label: tr('IP Address') }]
 
   const pages = Math.max(1, Math.ceil(total / size))
   const from = total ? (page - 1) * size + 1 : 0
@@ -98,7 +123,10 @@ export default function AuditTrail() {
 
   return (
     <div>
-      <PageTitle title={tr("Audit Trail")} subtitle={tr("Immutable log of every action performed in the system.")} />
+      <PageTitle title={tr("Audit Trail")} subtitle={tr("Immutable log of every action performed in the system.")}
+        actions={<ExportButtons title={tr("Audit Trail")} screen="Audit Trail" columns={EXPORT_COLS} loadRows={loadExportRows}
+          available={badRange ? 0 : total} start={A.start} end={A.end}
+          filters={[['Search', A.q], ['Action', A.action], ['Entity', A.entity], ...colFilters(filters, SORT_COLUMNS)]} />} />
 
       <KpiGrid variant="note">
         <StatTile icon={ScrollText} color="#8a1c1c" bg="bg-maroon-50" title={tr("Total Events")} value={stats ? num(stats.total) : '—'} sub={tr("All logged actions")} />
@@ -212,7 +240,8 @@ export default function AuditTrail() {
                   <td className="px-4 py-3 font-mono text-[0.75rem] text-gray-400">{r.ip || '—'}</td>
                 </tr>
               ))}
-              {displayRows.length === 0 && <TableStates colSpan={7} loading={loading} error={loadErr} onRetry={load} empty={tr("No audit events found.")} />}
+              {displayRows.length === 0 && <TableStates colSpan={7} loading={loading} error={loadErr} onRetry={load}
+                empty={badRange ? tr("The To date cannot be before the From date.") : tr("No audit events found.")} />}
             </tbody>
           </table>
         </div>

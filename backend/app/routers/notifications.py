@@ -7,7 +7,7 @@ from ..database import get_db
 from ..models import NotificationLog
 from ..schemas import NotificationConfigUpdateIn, NotificationTestIn
 from ..security import require_admin, log_action, client_ip
-from ..helpers import sort_expr
+from ..helpers import sort_expr, validate_pagination
 from .. import notifications as notif
 
 router = APIRouter(prefix="/api/notifications", tags=["notifications"])
@@ -60,6 +60,7 @@ def stats(db: Session = Depends(get_db), admin=Depends(require_admin)):
 def logs(q: str = "", channel: str = "", status: str = "", event: str = "",
          sort_by: str = "", sort_dir: str = "desc",
          page: int = 1, size: int = 15, db: Session = Depends(get_db), admin=Depends(require_admin)):
+    page, size = validate_pagination(page, size)   # page 0 / negative was a 500 (QA 2026-12-13, 1-1)
     query = db.query(NotificationLog)
     if q:
         like = f"%{q}%"

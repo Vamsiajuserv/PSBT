@@ -13,6 +13,7 @@ from ..models import (Booking, Donation, HundiCollection, Auction, Annadanam, Wa
 from ..security import RequireModule, client_ip
 from ..helpers import mask_pan, enforce_rate_limit, fmt_ist_datetime
 from ..helpers import ist_day, ist_paid_day, ist_date_of, ist_today
+from .. import money
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
 read = RequireModule("Reports")
@@ -100,41 +101,40 @@ def _stamp(model):
     auction's paid_at and every created_at are UTC (2026-11-15)."""
     if model in (Annadanam, WasteSale):
         return ist_paid_day(model.paid_at, model.created_at)
+    if model is HundiCollection:   # its collection date, as Daily Closing — not the day it was entered (QA 2026-12-13, 7-6)
+        return HundiCollection.collected_on
     if hasattr(model, "paid_at"):
         return ist_day(func.coalesce(model.paid_at, model.created_at))
     return ist_day(model.created_at)
 
 
-def _daily_summary(db, model, amount_attr, start, end, mode_attr=None, cash_val="Cash", count_persons=None):
-    """Group records by date with amount + cash/UPI split."""
-    stamp = _stamp(model)
-    rows = db.query(model).filter(stamp.between(start, end), *_live_cond(model)).all()
+def _daily_summary(db, head, start, end, count_persons=None):
+    """Group one head's collected money (app/money.py — the Daily Closing rule) by its IST day, with
+    the cash / online split."""
     buckets = OrderedDict()
-    for r in sorted(rows, key=lambda x: (getattr(x, "paid_at", None) or x.created_at)):
-        d = (getattr(r, "paid_at", None) or r.created_at).date()
-        b = buckets.setdefault(d, {"count": 0, "persons": 0, "amount": 0.0, "cash": 0.0, "upi": 0.0})
-        amt = float(getattr(r, amount_attr) or 0)
+    for r in sorted(money.records(db, start, end, [head]), key=lambda x: (x.day or date.min)):
+        b = buckets.setdefault(r.day, {"count": 0, "persons": 0, "amount": 0.0, "cash": 0.0, "upi": 0.0})
+        amt = float(r.amount)
         b["count"] += 1
         if count_persons:
-            b["persons"] += int(getattr(r, count_persons) or 0)
+            b["persons"] += int(getattr(r.obj, count_persons, 0) or 0)
         b["amount"] += amt
-        is_cash = (getattr(r, mode_attr, None) == cash_val) if mode_attr else True
-        b["cash" if is_cash else "upi"] += amt
+        b["cash" if r.cash else "upi"] += amt
     return buckets
 
 
-def rep_daily(db, model, amount_attr, start, end, mode_attr, label, subtitle, persons=False, count_label=None):
+def rep_daily(db, head, start, end, label, subtitle, persons=False, count_label=None):
     """Day-wise summary. `count_label` names what the count column counts — each
     report passes its own (donations are not bookings); the screen, PDF and Excel
     all take their headers from here."""
-    buckets = _daily_summary(db, model, amount_attr, start, end, mode_attr, count_persons=("plates" if persons else None))
+    buckets = _daily_summary(db, head, start, end, count_persons=("plates" if persons else None))
     cols = [T("date", "Date"), N("count", count_label or ("No. of Records" if persons else "No. of Bookings"))]
     if persons:
         cols.append(N("persons", "Persons"))
     cols += [M("amount", "Collection Amount (₹)"), M("cash", "Cash (₹)"), M("upi", "Online (₹)")]
     rows, tot = [], {"count": 0, "persons": 0, "amount": 0.0, "cash": 0.0, "upi": 0.0}
     for d, b in buckets.items():
-        rows.append({"date": d.strftime("%d %b %Y"), **b})
+        rows.append({"date": d.strftime("%d %b %Y") if d else "-", **b})
         for k in tot:
             tot[k] += b.get(k, 0)
     total = {"date": "Total", "count": tot["count"], "persons": tot["persons"],
@@ -160,8 +160,8 @@ def _live_cond(model):
         return (Annadanam.voided.isnot(True),)
     if model is Auction:
         return (Auction.status != "Void",)
-    if model is WasteSale:
-        return (WasteSale.status != "Void",)
+    if model is WasteSale:   # money only: paid, not voided — a rejected sale stays until voided (QA 2026-12-13, 4-8)
+        return (money.waste_live(),)
     if model is HundiCollection:   # the register lists every status except counts voided by mistake
         return (HundiCollection.verification_status != "Voided",)
     return ()
@@ -206,7 +206,7 @@ _DELETED_BOOKING = SimpleNamespace(seva_name="(Deleted booking)", plan_name="(De
 
 def _is_cash(mode) -> bool:
     """Cash unless a digital mode is named — the same rule as Daily Closing."""
-    return (mode or "Cash").strip().lower() == "cash"
+    return money.is_cash(mode)
 
 
 def _open_sales(db, start, end):
@@ -215,9 +215,11 @@ def _open_sales(db, start, end):
 
 
 def mode_label(mode) -> str:
-    """Display name for a stored payment mode: UPI / QR Code payments read as "Online"."""
-    mode = mode or "Cash"
-    return "Online" if mode in ("UPI", "UPI/QR Code") else mode
+    """Display name for a stored payment mode: Cash, Card, Cheque, Bank Transfer — every digital
+    method (UPI, UPI/QR Code, Online …) reads as "Online" (QA 2026-12-13, 7-14)."""
+    if (mode or "").strip() == "-":     # goods carry no payment mode
+        return "-"
+    return money.mode_group(mode)
 
 
 def _collection_rows(db, start, end, key_of, base_of):
@@ -250,6 +252,45 @@ def _sum_total(rows, label_key, label, keys):
     for k in keys:
         t[k] = sum(r[k] for r in rows)
     return t
+
+
+def _auction_sold(a) -> float:
+    """The amount an auction SOLD for: completed auctions only — a scheduled / running lot's
+    current_amount is its base price, an unsold one sold nothing (QA 2026-12-13, 4-7)."""
+    return float(a.current_amount or 0) if a.status == "Completed" else 0.0
+
+
+def _auction_paid(db, auctions) -> dict:
+    """auction id → money actually collected for it (single auction paid, or its lot buyers paid)."""
+    from ..models import AuctionSale
+    out = {}
+    lot_ids = []
+    for a in auctions:
+        if a.from_stock:
+            lot_ids.append(a.id)
+        elif a.payment_status == "Paid" and a.status != "Void":
+            out[a.id] = float(a.current_amount or 0)
+    if lot_ids:
+        for sl in db.query(AuctionSale).filter(AuctionSale.auction_id.in_(lot_ids), AuctionSale.payment_status == "Paid").all():
+            out[sl.auction_id] = out.get(sl.auction_id, 0.0) + float(sl.amount or 0)
+    return out
+
+
+def _sale_status(s) -> str:
+    """An other sale's status for the registers: a rejected one is still money until it is voided."""
+    if s.verification_status == "Rejected" and s.status != "Void":
+        return "Rejected — still counted until voided"
+    return s.verification_status or "Pending"
+
+
+# How each money head is named in the reports
+_HEAD_LABEL = {"pooja": "Pooja Booking", "donation": "Donation", "hundi": "Hundi Collection", "auction": "Auction",
+               "annadanam": "Annadanam", "waste": "Other Sale", "open_sale": "Open Sale (Stores)"}
+_RECEIPT_TYPE = {"pooja": "Pooja", "donation": "Donation", "hundi": "Hundi Collection", "auction": "Auction",
+                 "annadanam": "Annadanam", "waste": "Other Sale", "open_sale": "Open Sale (Stores)"}
+_CONSOLIDATED_LABEL = {"pooja": "Pooja Bookings", "donation": "Donations", "hundi": "Hundi Collections",
+                       "auction": "Auctions", "annadanam": "Annadanam", "waste": "Other Sales",
+                       "open_sale": "Open Sale (Stores)"}
 
 
 def _goods_value(d) -> float:
@@ -432,7 +473,7 @@ def generate(report, start, end, db):
                 refunded[rf.entity_id] = refunded.get(rf.entity_id, 0.0) + float(rf.amount or 0)
         data = [{
             "ticket": b.ticket_no or b.booking_code or "-",
-            "date": b.created_at.strftime("%d %b %Y") if b.created_at else "-",
+            "date": ist_date_of(b.created_at).strftime("%d %b %Y") if b.created_at else "-",
             "devotee": b.devotee_name or "-",
             "pooja": b.seva_name or "-",
             "payment": b.payment_status or "-",
@@ -458,8 +499,9 @@ def generate(report, start, end, db):
     # ══════════════════════════════════════════════════════════════════════════
 
     if report == "Daily Donation Summary":
-        return rep_daily(db, Donation, "amount", start, end, "mode",
-                         "Daily Donation Summary", "Day-wise donation collection for the selected period.",
+        return rep_daily(db, "donation", start, end,
+                         "Daily Donation Summary",
+                         "Day-wise donation money for the selected period. Goods (material) donations are not money and are not counted here.",
                          count_label="No. of Donations")
 
     if report == "Donation Register":
@@ -471,7 +513,7 @@ def generate(report, start, end, db):
             "mobile": d.mobile or "-",
             "category": d.fund or "-",
             "notes": d.notes or "-",
-            "amount": float(d.amount or 0),
+            "amount": float(money.donation_money(d)),
             "est_value": _goods_value(d),
             "mode": mode_label(d.mode),
             "txn_ref": d.txn_ref or "-",
@@ -498,7 +540,7 @@ def generate(report, start, end, db):
             key = d.fund or "General"
             a = agg.setdefault(key, {"category": key, "count": 0, "amount": 0.0, "est_value": 0.0})
             a["count"] += 1
-            a["amount"] += float(d.amount or 0)
+            a["amount"] += float(money.donation_money(d))
             a["est_value"] += _goods_value(d)
         data = list(agg.values())
         total = {"category": "Total", "count": sum(r["count"] for r in data), "amount": sum(r["amount"] for r in data),
@@ -520,7 +562,7 @@ def generate(report, start, end, db):
             # Phase 1 Security (PRIV-001): Mask PAN in reports
             "pan": mask_pan(d.pan) or "-",
             "address": d.address or "-",
-            "amount": float(d.amount or 0),
+            "amount": float(money.donation_money(d)),
         } for d in rows]
         total = {"receipt": "Total", "date": "", "donor": "", "pan": "", "address": "",
                  "amount": sum(r["amount"] for r in data)}
@@ -536,7 +578,7 @@ def generate(report, start, end, db):
         rows = _range(Annadanam, start, end, db)
         data = [{
             "receipt": a.code or "-",
-            "date": ((a.paid_at or a.created_at).date()).strftime("%d %b %Y"),
+            "date": money.paid_day(a.paid_at, a.created_at).strftime("%d %b %Y") if (a.paid_at or a.created_at) else "-",
             "sponsor": a.donor or "-",
             "mobile": a.mobile or "-",
             "persons": a.plates or 0,
@@ -557,19 +599,19 @@ def generate(report, start, end, db):
         }
 
     if report == "Annadanam Summary":
-        return rep_daily(db, Annadanam, "amount", start, end, "mode",
+        return rep_daily(db, "annadanam", start, end,
                          "Annadanam Summary", "Day-wise annadanam sponsorship summary.", persons=True)
 
     if report == "Top Donors Report":
         # Aggregate donations by donor
-        rows = _range(Donation, start, end, db)
+        rows = [d for d in _range(Donation, start, end, db) if d.donation_type != "Material"]   # money donors only
         agg = {}
         for d in rows:
             key = (d.donor_name or "Anonymous", d.mobile or "")
             a = agg.setdefault(key, {"donor": d.donor_name or "Anonymous", "mobile": d.mobile or "-",
                                      "count": 0, "amount": 0.0, "last_date": None})
             a["count"] += 1
-            a["amount"] += float(d.amount or 0)
+            a["amount"] += float(money.donation_money(d))
             dt = d.donated_on or (ist_date_of(d.created_at) if d.created_at else None)
             if dt and (not a["last_date"] or dt > a["last_date"]):
                 a["last_date"] = dt
@@ -607,7 +649,7 @@ def generate(report, start, end, db):
                     "plan": b.plan_name or "-",
                     "gothram": (dv.gothram if dv else None) or "-",
                     "nakshatram": (dv.nakshatram if dv else None) or "-",
-                    "registered": b.created_at.strftime("%d %b %Y") if b.created_at else "-",
+                    "registered": ist_date_of(b.created_at).strftime("%d %b %Y") if b.created_at else "-",
                     "valid_until": b.valid_until.strftime("%d %b %Y") if b.valid_until else "Lifetime",
                     "amount": float(b.amount or 0),
                     "status": b.status or "-",
@@ -633,20 +675,32 @@ def generate(report, start, end, db):
 
     if report == "Hundi Collection Register":
         rows = _range(HundiCollection, start, end, db)
-        data = [{
-            "code": h.code or "-",
-            "date": (h.collected_on or ist_date_of(h.created_at)).strftime("%d %b %Y"),
-            "amount": float(h.counted_amount or 0),
-            "verified_by": h.verified_by or "-",
-            "verification": h.verification_status or "-",
-            "deposit": h.deposit_status or "-",
-        } for h in rows]
-        total = {"code": "Total", "date": "", "amount": sum(r["amount"] for r in data),
+        data = []
+        for h in rows:
+            cash, val = money.hundi_split(h)
+            data.append({
+                "code": h.code or "-",
+                "date": (h.collected_on or ist_date_of(h.created_at)).strftime("%d %b %Y"),
+                "amount": float(h.counted_amount or 0),
+                "cash": float(cash),
+                "valuables": float(val),
+                "verified_by": h.verified_by or "-",
+                "verification": h.verification_status or "-",
+                "deposit": h.deposit_status or "-",
+            })
+        # The total is the VERIFIED counts only — a rejected or still-unverified count is listed with its
+        # status but not added up (QA 2026-12-13, 7-18). Only the cash part is money; the valuables are
+        # the ₹ estimate of what went to the vault (QA 2026-12-13, 7-1).
+        ver = [r for r in data if r["verification"] == "Verified"]
+        total = {"code": "Verified total", "date": "",
+                 "amount": sum(r["amount"] for r in ver), "cash": sum(r["cash"] for r in ver),
+                 "valuables": sum(r["valuables"] for r in ver),
                  "verified_by": "", "verification": "", "deposit": ""}
         return {
             "title": "Hundi Collection Register",
-            "subtitle": "All hundi collections with verification status.",
-            "columns": [T("code", "Hundi ID"), T("date", "Collection Date"), M("amount", "Amount (₹)"),
+            "subtitle": "All hundi collections with verification status. The total adds up verified counts only. Only the cash part is money; valuables (est.) go to the vault.",
+            "columns": [T("code", "Hundi ID"), T("date", "Collection Date"), M("amount", "Counted (₹)"),
+                        M("cash", "Cash (₹)"), M("valuables", "Hundi valuables (est.) (₹)"),
                         T("verified_by", "Verified By"), T("verification", "Verification"), T("deposit", "Deposit Status")],
             "rows": data, "total": total
         }
@@ -658,7 +712,7 @@ def generate(report, start, end, db):
         data = [{
             "code": h.code or "-",
             "cdate": h.collected_on.strftime("%d %b %Y") if h.collected_on else "-",
-            "amount": float(h.counted_amount or 0),
+            "amount": float(hundi_cash(h)),     # the cash deposited — valuables go to the vault (QA 2026-12-13, 3-3)
             "bank": h.bank_name or "-",
             "ref": h.bank_ref or "-",
             "ddate": h.deposited_on.strftime("%d %b %Y") if h.deposited_on else "-",
@@ -668,34 +722,42 @@ def generate(report, start, end, db):
                  "bank": "", "ref": "", "ddate": "", "by": ""}
         return {
             "title": "Hundi Bank Deposits",
-            "subtitle": "Hundi collections deposited into the bank.",
-            "columns": [T("code", "Hundi ID"), T("cdate", "Collection Date"), M("amount", "Amount (₹)"),
+            "subtitle": "Hundi cash deposited into the bank (valuables go to the vault and are not included).",
+            "columns": [T("code", "Hundi ID"), T("cdate", "Collection Date"), M("amount", "Cash Deposited (₹)"),
                         T("bank", "Bank"), T("ref", "Challan/Ref"), T("ddate", "Deposited On"), T("by", "Verified By")],
             "rows": data, "total": total
         }
 
     if report == "Auction Summary":
         rows = _range(Auction, start, end, db)
-        agg = OrderedDict((s, {"status": s, "count": 0, "amount": 0.0}) for s in ["Scheduled", "In Progress", "Completed"])
+        paid = _auction_paid(db, rows)
+        agg = OrderedDict((st, {"status": st, "count": 0, "amount": 0.0, "paid": 0.0})
+                          for st in ["Scheduled", "In Progress", "Completed"])
         for a in rows:
-            b = agg.setdefault(a.status, {"status": a.status, "count": 0, "amount": 0.0})
-            b["count"] += 1; b["amount"] += float(a.current_amount or 0)
+            b = agg.setdefault(a.status, {"status": a.status, "count": 0, "amount": 0.0, "paid": 0.0})
+            b["count"] += 1
+            b["amount"] += _auction_sold(a)
+            b["paid"] += paid.get(a.id, 0.0)
         data = [v for v in agg.values() if v["count"]]
-        total = {"status": "Total", "count": sum(r["count"] for r in data), "amount": sum(r["amount"] for r in data)}
+        total = {"status": "Total", "count": sum(r["count"] for r in data), "amount": sum(r["amount"] for r in data),
+                 "paid": sum(r["paid"] for r in data)}
         return {
             "title": "Auction Summary",
-            "subtitle": "Auction status summary for the selected period.",
-            "columns": [T("status", "Status"), N("count", "No. of Auctions"), M("amount", "Highest Bid Total (₹)")],
+            "subtitle": "Auction status summary for the selected period. Sold is the winning amount of completed auctions only (a scheduled lot's base price is not a sale); Paid is the money actually collected.",
+            "columns": [T("status", "Status"), N("count", "No. of Auctions"), M("amount", "Sold (₹)"),
+                        M("paid", "Paid (₹)")],
             "rows": data, "total": total
         }
     if report == "Auction Register":
         rows = _range(Auction, start, end, db)
+        paid = _auction_paid(db, rows)
         data = [{
             "code": a.code or "-",
             "item": a.item or "-",
             "date": (a.auction_date or (ist_date_of(a.created_at) if a.created_at else None)),
             "bidders": a.bids or 0,
-            "amount": float(a.current_amount or 0),
+            "amount": _auction_sold(a),
+            "paid": paid.get(a.id, 0.0),
             "bidder": a.winner or "-",
             "mobile": a.winner_mobile or "-",
             "status": a.status or "-"
@@ -704,14 +766,15 @@ def generate(report, start, end, db):
             d["date"] = d["date"].strftime("%d %b %Y") if d["date"] else "-"
         total = {
             "code": "Total", "item": "", "date": "", "bidders": sum(r["bidders"] for r in data),
-            "amount": sum(r["amount"] for r in data), "bidder": "", "mobile": "", "status": ""
+            "amount": sum(r["amount"] for r in data), "paid": sum(r["paid"] for r in data),
+            "bidder": "", "mobile": "", "status": ""
         }
         return {
             "title": "Auction Register",
-            "subtitle": "Item-wise auction ledger with winner details.",
+            "subtitle": "Item-wise auction ledger with winner details. Winning Bid counts completed auctions only; Paid is the money actually collected.",
             "columns": [
                 T("code", "Auction ID"), T("item", "Item"), T("date", "Auction Date"),
-                N("bidders", "Bidders"), M("amount", "Winning Bid (₹)"), T("bidder", "Winner"),
+                N("bidders", "Bidders"), M("amount", "Winning Bid (₹)"), M("paid", "Paid (₹)"), T("bidder", "Winner"),
                 T("mobile", "Mobile"), T("status", "Status")
             ],
             "rows": data, "total": total
@@ -720,27 +783,29 @@ def generate(report, start, end, db):
         rows = _range(WasteSale, start, end, db)
         data = [{
             "receipt": s.code or "-",
-            "date": ((s.paid_at or s.created_at).date()).strftime("%d %b %Y") if (s.paid_at or s.created_at) else "-",
+            "date": money.paid_day(s.paid_at, s.created_at).strftime("%d %b %Y") if (s.paid_at or s.created_at) else "-",
             "vendor": s.vendor_name or "-",
             "material": s.material or "-",
             "qty": float(s.weight_kg or 0),
+            "unit": s.unit or "Kilogram (kg)",          # quantities of different units are never added up (4-21)
             "rate": float(s.rate or 0),
             "amount": float(s.amount or 0),
             "mode": mode_label(s.mode),
-            "status": s.status or "-",
+            "status": _sale_status(s),
         } for s in rows]
         total = {
             "receipt": "Total", "date": "", "vendor": "", "material": "",
-            "qty": sum(r["qty"] for r in data), "rate": "",
+            "qty": sum(r["qty"] for r in data) if len({r["unit"] for r in data}) == 1 else "",
+            "unit": data[0]["unit"] if len({r["unit"] for r in data}) == 1 else "", "rate": "",
             "amount": sum(r["amount"] for r in data), "mode": "", "status": ""
         }
         return {
             "title": "Other Sales Register",
-            "subtitle": "Other material sales ledger with vendor details.",
+            "subtitle": "Other material sales ledger with vendor details. A rejected sale is still counted until the Administrator voids it — the vendor paid.",
             "columns": [
                 T("receipt", "Receipt#"), T("date", "Date"), T("vendor", "Vendor"),
-                T("material", "Material"), N("qty", "Qty (kg)"), M("rate", "Rate (₹)"),
-                M("amount", "Amount (₹)"), T("mode", "Mode"), T("status", "Status")
+                T("material", "Material"), N("qty", "Quantity"), T("unit", "Unit"), M("rate", "Rate (₹)"),
+                M("amount", "Amount (₹)"), T("mode", "Mode"), T("status", "Verification")
             ],
             "rows": data, "total": total
         }
@@ -749,62 +814,40 @@ def generate(report, start, end, db):
         # Group by material type
         rows = _range(WasteSale, start, end, db)
         agg = OrderedDict()
-        for s in rows:
-            key = s.material or "Unknown"
-            a = agg.setdefault(key, {"material": key, "count": 0, "qty": 0.0, "amount": 0.0})
+        for s in rows:                     # by material AND unit — kg and pieces are never added up (QA 2026-12-13, 4-21)
+            key = (s.material or "Unknown", s.unit or "Kilogram (kg)")
+            a = agg.setdefault(key, {"material": key[0], "unit": key[1], "count": 0, "qty": 0.0, "amount": 0.0})
             a["count"] += 1
             a["qty"] += float(s.weight_kg or 0)
             a["amount"] += float(s.amount or 0)
         data = list(agg.values())
         total = {
             "material": "Total", "count": sum(r["count"] for r in data),
-            "qty": sum(r["qty"] for r in data), "amount": sum(r["amount"] for r in data)
+            "qty": sum(r["qty"] for r in data) if len({r["unit"] for r in data}) == 1 else "",
+            "unit": data[0]["unit"] if len({r["unit"] for r in data}) == 1 else "",
+            "amount": sum(r["amount"] for r in data)
         }
         return {
             "title": "Other Sales Summary",
             "subtitle": "Material-wise other sales summary.",
             "columns": [
                 T("material", "Material"), N("count", "Transactions"),
-                N("qty", "Total Qty (kg)"), M("amount", "Amount (₹)")
+                N("qty", "Total Quantity"), T("unit", "Unit"), M("amount", "Amount (₹)")
             ],
             "rows": data, "total": total
         }
 
     if report == "Daily Cash Collection":
-        # Transaction-level across heads that carry a real payment mode. Cash vs Online
-        # buckets only (no invented modes); UTR shown only where the source row has one.
-        # Hundi is included as cash (no per-txn UTR). Auction money is counted when paid, by its
-        # payment mode and UTR (2026-11-15).
+        # Every money record in the period across all heads — the one rule Daily Closing uses
+        # (app/money.py): Cash vs Online, UTR where the row has one. Hundi: verified counts, their cash
+        # part only (valuables are not cash). Goods donations are not money.
         tx = []
-
-        def add(dobj, ref, head, party, mode, utr, amt, is_cash):
-            tx.append({"_d": dobj, "date": dobj.strftime("%d %b %Y") if dobj else "-", "ref": ref or "-",
-                       "head": head, "party": party or "-", "mode": mode_label(mode) if mode else "-", "utr": utr or "-",
-                       "cash": (amt if is_cash else 0.0), "online": (0.0 if is_cash else amt),
-                       "amount": amt})
-        for b in db.query(Booking).filter(*_paid_booking_filter(start, end)).all():
-            m = b.payment_method or "Cash"
-            add(ist_date_of(b.created_at) if b.created_at else None, b.receipt_no or b.ticket_no or b.booking_code,
-                "Pooja Booking", b.devotee_name, m, b.payment_ref, float(b.amount or 0), m == "Cash")
-        for d in db.query(Donation).filter(ist_day(Donation.created_at).between(start, end), Donation.voided.isnot(True)).all():
-            dt = d.donated_on or (ist_date_of(d.created_at) if d.created_at else None)
-            add(dt, d.receipt_no, "Donation", d.donor_name, d.mode, d.txn_ref, float(d.amount or 0), d.mode == "Cash")
-        for a in db.query(Annadanam).filter(
-                Annadanam.voided.isnot(True), ist_paid_day(Annadanam.paid_at, Annadanam.created_at).between(start, end)).all():
-            dt = (a.paid_at or a.created_at)
-            add(dt.date() if dt else None, a.code, "Annadanam", a.donor, a.mode, a.txn_ref, float(a.amount or 0), a.mode == "Cash")
-        for s in db.query(WasteSale).filter(
-                ist_paid_day(WasteSale.paid_at, WasteSale.created_at).between(start, end), WasteSale.status != "Void").all():
-            dt = (s.paid_at or s.created_at)
-            add(dt.date() if dt else None, s.code, "Other Sale", s.vendor_name, s.mode, s.txn_ref, float(s.amount or 0), s.mode == "Cash")
-        for s in _open_sales(db, start, end):
-            add((ist_date_of(s.sold_at) if s.sold_at else None), s.receipt_no, "Open Sale (Stores)", s.buyer_name, s.payment_mode, s.payment_ref,
-                float(s.amount or 0), s.payment_mode == "Cash")
-        for r in auction_receipts(db, start, end):
-            add(r["day"], r["code"], "Auction", r["buyer"], r["mode"], r["ref"], float(r["amount"]), r["mode"] == "Cash")
-        # Hundi: verified counts, their cash part only (valuables are not cash) — 2026-11-15
-        for h in db.query(HundiCollection).filter(HundiCollection.collected_on.between(start, end), HundiCollection.verification_status == "Verified").all():
-            add(h.collected_on, h.code, "Hundi Collection", "Hundi (Anonymous)", "Cash", None, float(hundi_cash(h)), True)
+        for r in money.records(db, start, end):
+            amt = float(r.amount)
+            tx.append({"_d": r.day, "date": r.day.strftime("%d %b %Y") if r.day else "-", "ref": r.code or "-",
+                       "head": _HEAD_LABEL[r.head], "party": r.party or "-", "mode": mode_label(r.mode),
+                       "utr": r.ref or "-",
+                       "cash": amt if r.cash else 0.0, "online": 0.0 if r.cash else amt, "amount": amt})
         tx.sort(key=lambda r: r["_d"] or date.min, reverse=True)
         for r in tx:
             r.pop("_d", None)
@@ -812,7 +855,7 @@ def generate(report, start, end, db):
                  "cash": sum(r["cash"] for r in tx), "online": sum(r["online"] for r in tx),
                  "amount": sum(r["amount"] for r in tx)}
         return {"title": "Daily Cash Collection",
-                "subtitle": "Counter collections (Cash and Online with UTR) across all heads for the selected period.",
+                "subtitle": "Counter collections (Cash and Online with UTR) across all heads for the selected period. Hundi: cash part only.",
                 "columns": [T("date", "Date"), T("ref", "Receipt / Ref No."), T("head", "Head"), T("party", "Party"),
                             T("mode", "Payment Mode"), T("utr", "UTR / Txn Ref"), M("cash", "Cash (₹)"),
                             M("online", "Online (₹)"), M("amount", "Total (₹)")],
@@ -863,75 +906,41 @@ def generate(report, start, end, db):
         }
 
     if report == "Receipt Register":
+        # Receipts for money collected (the Daily Closing rule, app/money.py): paid bookings only — an
+        # unpaid booking that carries a receipt number is not a receipt (QA 2026-12-13, 7-14); no goods
+        # donations; auction payments by their receipt. Hundi has no receipt (it is in the hundi reports).
         rows = []
-        for b in db.query(Booking).filter(ist_day(Booking.created_at).between(start, end),
-                                          Booking.receipt_no.isnot(None)).all():
-            rows.append({"_d": b.created_at, "receipt": b.receipt_no,
-                         "date": b.created_at.strftime("%d %b %Y") if b.created_at else "-", "type": "Pooja",
-                         "party": b.devotee_name, "amount": float(b.amount or 0), "mode": b.payment_method or "Cash"})
-        for d in db.query(Donation).filter(ist_day(Donation.created_at).between(start, end), Donation.voided.isnot(True)).all():
-            dt = d.donated_on or (ist_date_of(d.created_at) if d.created_at else None)
-            rows.append({"_d": d.created_at, "receipt": d.receipt_no, "date": dt.strftime("%d %b %Y") if dt else "-",
-                         "type": "Donation", "party": d.donor_name, "amount": float(d.amount or 0), "mode": d.mode})
-        for a in db.query(Annadanam).filter(
-                Annadanam.voided.isnot(True), ist_paid_day(Annadanam.paid_at, Annadanam.created_at).between(start, end)).all():
-            dt = (a.paid_at or a.created_at)
-            rows.append({"_d": dt, "receipt": a.code, "date": dt.strftime("%d %b %Y") if dt else "-",
-                         "type": "Annadanam", "party": a.donor, "amount": float(a.amount or 0), "mode": a.mode})
-        for s in db.query(WasteSale).filter(
-                ist_paid_day(WasteSale.paid_at, WasteSale.created_at).between(start, end), WasteSale.status != "Void").all():
-            dt = (s.paid_at or s.created_at)
-            rows.append({"_d": dt, "receipt": s.code, "date": dt.strftime("%d %b %Y") if dt else "-",
-                         "type": "Other Sale", "party": s.vendor_name, "amount": float(s.amount or 0), "mode": s.mode})
-        for s in _open_sales(db, start, end):
-            dt = (ist_date_of(s.sold_at) if s.sold_at else None)
-            rows.append({"_d": s.sold_at, "receipt": s.receipt_no, "date": dt.strftime("%d %b %Y") if dt else "-",
-                         "type": "Open Sale (Stores)", "party": s.buyer_name, "amount": float(s.amount or 0), "mode": s.payment_mode})
-        rows.sort(key=lambda r: r["_d"] or datetime.min, reverse=True)
+        for r in money.records(db, start, end, [h for h in money.HEADS if h != "hundi"]):
+            if r.head == "pooja" and not r.obj.receipt_no:
+                continue
+            rows.append({"_d": r.day, "receipt": r.code or "-", "date": r.day.strftime("%d %b %Y") if r.day else "-",
+                         "type": _RECEIPT_TYPE[r.head], "party": r.party or "-", "amount": float(r.amount),
+                         "mode": mode_label(r.mode)})
+        rows.sort(key=lambda r: r["_d"] or date.min, reverse=True)
         for r in rows:
             r.pop("_d", None)
         total = {"receipt": "Total", "date": "", "type": "", "party": "",
                  "amount": sum(r["amount"] for r in rows), "mode": ""}
         return {"title": "Receipt Register",
-                "subtitle": "All receipts issued across pooja, donation, annadanam and other sales.",
+                "subtitle": "Receipts for money collected: paid pooja bookings, donations, annadanam, auctions, other sales and Open Sale. Goods donations and hundi are not listed.",
                 "columns": [T("receipt", "Receipt No."), T("date", "Date"), T("type", "Type"), T("party", "Party"),
                             M("amount", "Amount (₹)"), T("mode", "Payment Mode")],
                 "rows": rows, "total": total}
 
     if report == "Monthly Trends":
-        # Month-wise collection trend across all heads
+        # Month-wise collection trend across all heads — the same money as Consolidated Summary
         months, y, m = [], start.year, start.month
         while (y, m) <= (end.year, end.month):
             months.append(f"{y:04d}-{m:02d}")
             m = 1 if m == 12 else m + 1
             y = y + 1 if m == 1 else y
-        buckets = OrderedDict((mk, {"pooja": 0.0, "donation": 0.0, "hundi": 0.0,
-                                    "auction": 0.0, "annadanam": 0.0, "waste": 0.0, "open_sale": 0.0}) for mk in months)
-
-        def bump(dobj, key, amt):
-            mk = dobj.strftime("%Y-%m") if dobj else None
+        keys = list(money.HEADS)
+        buckets = OrderedDict((mk, {k: 0.0 for k in keys}) for mk in months)
+        for r in money.records(db, start, end):
+            mk = r.day.strftime("%Y-%m") if r.day else None
             if mk in buckets:
-                buckets[mk][key] += amt
-        for b in db.query(Booking).filter(*_paid_booking_filter(start, end)).all():
-            bump(ist_date_of(b.created_at) if b.created_at else None, "pooja", float(b.amount or 0))
-        for d in db.query(Donation).filter(ist_day(Donation.created_at).between(start, end), Donation.voided.isnot(True)).all():
-            bump(d.donated_on or (ist_date_of(d.created_at) if d.created_at else None), "donation", float(d.amount or 0))
-        for h in db.query(HundiCollection).filter(HundiCollection.collected_on.between(start, end), HundiCollection.verification_status == "Verified").all():
-            bump(h.collected_on, "hundi", float(h.counted_amount or 0))
-        for r in auction_receipts(db, start, end):         # money paid, on the day it was paid
-            bump(r["day"], "auction", float(r["amount"]))
-        for a in db.query(Annadanam).filter(
-                Annadanam.voided.isnot(True), ist_paid_day(Annadanam.paid_at, Annadanam.created_at).between(start, end)).all():
-            dt = (a.paid_at or a.created_at)
-            bump(dt.date() if dt else None, "annadanam", float(a.amount or 0))
-        for s in db.query(WasteSale).filter(
-                ist_paid_day(WasteSale.paid_at, WasteSale.created_at).between(start, end), WasteSale.status != "Void").all():
-            dt = (s.paid_at or s.created_at)
-            bump(dt.date() if dt else None, "waste", float(s.amount or 0))
-        for s in _open_sales(db, start, end):
-            bump((ist_date_of(s.sold_at) if s.sold_at else None), "open_sale", float(s.amount or 0))
-        rows, tot = [], {"pooja": 0.0, "donation": 0.0, "hundi": 0.0, "auction": 0.0,
-                         "annadanam": 0.0, "waste": 0.0, "open_sale": 0.0, "total": 0.0}
+                buckets[mk][r.head] += float(r.amount)
+        rows, tot = [], {**{k: 0.0 for k in keys}, "total": 0.0}
         for mk, v in buckets.items():
             row_total = sum(v.values())
             label = datetime.strptime(mk + "-01", "%Y-%m-%d").strftime("%b %Y")
@@ -942,7 +951,7 @@ def generate(report, start, end, db):
         total = {"month": "Total", **tot}
         return {
             "title": "Monthly Trends",
-            "subtitle": "Month-wise collection trend across all heads.",
+            "subtitle": "Month-wise collection trend across all heads. Hundi: cash part only (valuables go to the vault).",
             "columns": [
                 T("month", "Month"), M("pooja", "Pooja (₹)"), M("donation", "Donations (₹)"),
                 M("hundi", "Hundi (₹)"), M("auction", "Auction (₹)"), M("annadanam", "Annadanam (₹)"),
@@ -952,111 +961,30 @@ def generate(report, start, end, db):
         }
 
     if report == "Consolidated Summary":
-        # Summary of all collections across heads for the period
-        pooja_amt = sum(float(b.amount or 0) for b in db.query(Booking).filter(
-            *_paid_booking_filter(start, end)).all())
-        pooja_count = db.query(Booking).filter(*_paid_booking_filter(start, end)).count()
-
-        donation_amt = sum(float(d.amount or 0) for d in db.query(Donation).filter(
-            ist_day(Donation.created_at).between(start, end), Donation.voided.isnot(True)).all())
-        donation_count = db.query(Donation).filter(
-            ist_day(Donation.created_at).between(start, end), Donation.voided.isnot(True)).count()
-
-        hundi_amt = sum(float(h.counted_amount or 0) for h in db.query(HundiCollection).filter(
-            HundiCollection.collected_on.between(start, end), HundiCollection.verification_status == "Verified").all())
-        hundi_count = db.query(HundiCollection).filter(
-            HundiCollection.collected_on.between(start, end), HundiCollection.verification_status == "Verified").count()
-
-        _rcpts = auction_receipts(db, start, end)            # money paid in the period (2026-11-15)
-        auction_amt = sum(float(r["amount"]) for r in _rcpts)
-        auction_count = len(_rcpts)
-
-        annadanam_amt = sum(float(a.amount or 0) for a in db.query(Annadanam).filter(
-            Annadanam.voided.isnot(True), ist_paid_day(Annadanam.paid_at, Annadanam.created_at).between(start, end)).all())
-        annadanam_count = db.query(Annadanam).filter(
-            Annadanam.voided.isnot(True), ist_paid_day(Annadanam.paid_at, Annadanam.created_at).between(start, end)).count()
-
-        waste_amt = sum(float(s.amount or 0) for s in db.query(WasteSale).filter(
-            ist_paid_day(WasteSale.paid_at, WasteSale.created_at).between(start, end),
-            WasteSale.status != "Void").all())
-        waste_count = db.query(WasteSale).filter(
-            ist_paid_day(WasteSale.paid_at, WasteSale.created_at).between(start, end),
-            WasteSale.status != "Void").count()
-        osales = _open_sales(db, start, end)
-
-        data = [
-            {"head": "Pooja Bookings", "count": pooja_count, "amount": pooja_amt},
-            {"head": "Donations", "count": donation_count, "amount": donation_amt},
-            {"head": "Hundi Collections", "count": hundi_count, "amount": hundi_amt},
-            {"head": "Auctions", "count": auction_count, "amount": auction_amt},
-            {"head": "Annadanam", "count": annadanam_count, "amount": annadanam_amt},
-            {"head": "Other Sales", "count": waste_count, "amount": waste_amt},
-            {"head": "Open Sale (Stores)", "count": len(osales), "amount": sum(float(s.amount or 0) for s in osales)},
-        ]
-        total = {
-            "head": "Grand Total",
-            "count": sum(r["count"] for r in data),
-            "amount": sum(r["amount"] for r in data)
-        }
+        # Money collected across heads for the period — the Daily Closing rule (app/money.py)
+        sm = money.summary(db, start, end)
+        data = [{"head": _CONSOLIDATED_LABEL[k], "count": v["count"], "amount": v["amount"]}
+                for k, v in sm["heads"].items()]
+        total = {"head": "Grand Total", "count": sm["total"]["count"], "amount": sm["total"]["amount"]}
+        val = sm["hundi_valuables"]
+        if val["count"]:
+            # shown on its own line, never added to the Grand Total (QA 2026-12-13, 7-1)
+            data.append({"head": "Hundi valuables (est.) — not in the total", "count": val["count"], "amount": val["amount"]})
         return {
             "title": "Consolidated Summary",
-            "subtitle": "Overall collection summary across all heads.",
+            "subtitle": "Overall collection summary across all heads: money actually collected. Hundi counts its cash part only; goods donations are not money.",
             "columns": [T("head", "Head"), N("count", "Transactions"), M("amount", "Amount (₹)")],
             "rows": data, "total": total
         }
 
     if report == "Payment Mode Analysis":
-        # Analyze payment modes across all heads
-        modes = {"Cash": 0.0, "Card": 0.0, "Bank Transfer": 0.0, "Cheque": 0.0, "Online": 0.0}
-        mode_counts = {"Cash": 0, "Card": 0, "Bank Transfer": 0, "Cheque": 0, "Online": 0}
-
-        for b in db.query(Booking).filter(*_paid_booking_filter(start, end)).all():
-            m = b.payment_method or "Cash"
-            if m not in modes:
-                m = "Online" if m != "Cash" else "Cash"
-            modes[m] = modes.get(m, 0) + float(b.amount or 0)
-            mode_counts[m] = mode_counts.get(m, 0) + 1
-
-        for d in db.query(Donation).filter(ist_day(Donation.created_at).between(start, end),
-                                           Donation.voided.isnot(True)).all():
-            m = d.mode or "Cash"
-            if m not in modes:
-                m = "Online" if m != "Cash" else "Cash"
-            modes[m] = modes.get(m, 0) + float(d.amount or 0)
-            mode_counts[m] = mode_counts.get(m, 0) + 1
-
-        for a in db.query(Annadanam).filter(
-                Annadanam.voided.isnot(True), ist_paid_day(Annadanam.paid_at, Annadanam.created_at).between(start, end)).all():
-            m = a.mode or "Cash"
-            if m not in modes:
-                m = "Online" if m != "Cash" else "Cash"
-            modes[m] = modes.get(m, 0) + float(a.amount or 0)
-            mode_counts[m] = mode_counts.get(m, 0) + 1
-
-        for s in db.query(WasteSale).filter(
-                ist_paid_day(WasteSale.paid_at, WasteSale.created_at).between(start, end),
-                WasteSale.status != "Void").all():
-            m = s.mode or "Cash"
-            if m not in modes:
-                m = "Online" if m != "Cash" else "Cash"
-            modes[m] = modes.get(m, 0) + float(s.amount or 0)
-            mode_counts[m] = mode_counts.get(m, 0) + 1
-
-        for s in _open_sales(db, start, end):
-            m = "Cash" if s.payment_mode == "Cash" else "Online"
-            modes[m] += float(s.amount or 0)
-            mode_counts[m] += 1
-
-        # Hundi as cash: verified counts, their cash part only
-        for h in db.query(HundiCollection).filter(HundiCollection.collected_on.between(start, end), HundiCollection.verification_status == "Verified").all():
-            modes["Cash"] += float(hundi_cash(h))
-            mode_counts["Cash"] += 1
-        # Auction money paid in the period, by its payment mode
-        for r in auction_receipts(db, start, end):
-            m = "Cash" if r["mode"] == "Cash" else "Online"
-            modes[m] += float(r["amount"])
-            mode_counts[m] += 1
-
+        # Every money record across all heads (hundi cash as Cash), by payment mode
+        modes = {m: 0.0 for m in money.MODES}
+        mode_counts = {m: 0 for m in money.MODES}
+        for r in money.records(db, start, end):
+            g = r.group
+            modes[g] += float(r.amount)
+            mode_counts[g] += 1
         total_amt = sum(modes.values())
         data = []
         for m in ["Cash", "Card", "Bank Transfer", "Cheque", "Online"]:
@@ -1076,7 +1004,7 @@ def generate(report, start, end, db):
         }
         return {
             "title": "Payment Mode Analysis",
-            "subtitle": "Collection breakdown by payment mode.",
+            "subtitle": "Collection breakdown by payment mode. Hundi cash is counted as Cash.",
             "columns": [
                 T("mode", "Payment Mode"), N("count", "Transactions"),
                 M("amount", "Amount (₹)"), T("percent", "% Share")
@@ -1105,9 +1033,12 @@ def generate_report(report: str, request: Request, start: date | None = None, en
     if days > MAX_DATE_RANGE_DAYS:
         raise HTTPException(422,
                             f"Date range too large ({days} days). Maximum is {MAX_DATE_RANGE_DAYS} days. "
-                            "Please narrow your date range or use Monthly Trends for longer periods.")
+                            "Please choose a shorter period.")   # Monthly Trends has the same limit (QA 2026-12-13, 7-17)
 
     from ..stock_reports import ALL_REPORTS, generate as stock_generate
+    if report in ALL_REPORTS:   # the Stores Reports group: same rule as Stores → Stock Reports (QA 2026-12-13, 6-8)
+        from .stock_report import refuse_excluded
+        refuse_excluded(user)
     out = stock_generate(db, report, start, end) if report in ALL_REPORTS else generate(report, start, end, db)
     out["range"] = {"start": str(start), "end": str(end)}
     out["limits"] = {"max_rows": MAX_REPORT_ROWS, "max_days": MAX_DATE_RANGE_DAYS}

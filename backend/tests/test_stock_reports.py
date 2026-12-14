@@ -112,8 +112,15 @@ class StockReports(unittest.TestCase):
         labels = lambda rep: [c["label"] for c in self.gen(rep)["columns"]]     # noqa: E731
         self.assertIn("Value in hand (₹)", labels("Stock Summary"))
         cons = labels("Consumable Summary")
-        self.assertIn("Received: Opening stock", cons)
+        # QA 2026-12-13 (6-7): stock found in a count is in this column too, so it says so
+        self.assertIn("Received: Opening / found in count", cons)
         self.assertEqual(cons.count("Opening"), 1)
+        # QA 2026-12-13 (6-17): the sum and Closing / Status come first, the source split after — no sideways
+        # scroll for the key columns at 1366
+        self.assertEqual(cons[:8], ["Item", "Unit", "Opening", "Received", "Used", "Expired / Written off", "Closing", "Status"])
+        for r in self.gen("Consumable Summary")["rows"]:
+            self.assertAlmostEqual(r["received"], r["received_donated"] + r["received_purchased"] + r["received_other"], places=3)
+            self.assertAlmostEqual(r["closing"], r["opening"] + r["received"] - r["used"] - r["written_off"], places=3)
 
     def test_use_register_batch_in_plain_words(self):
         self.db.query(ConsumableUse).filter(ConsumableUse.code == "U1").one().batch_note = "Taken from MSE-1 4 (best before 2026-12-30), R1 1"
@@ -217,14 +224,29 @@ class StockReports(unittest.TestCase):
         self.assertEqual(out["range"], {"start": str(D), "end": str(END)})
 
     def test_who_may_open_them(self):
-        for fn in (rep.stock_reports_catalog, rep.stock_reports_generate):
-            guard = fn.__defaults__[[i for i, d in enumerate(fn.__defaults__) if hasattr(d, "dependency") and isinstance(d.dependency, RequireModule)][0]].dependency
-            self.assertEqual(guard.modules, ("Stores",))
-            self.assertFalse(guard.write)
+        # Stores module, read only — and never Counter Staff, whose screen hides Stock Reports
+        # (QA 2026-12-13, 6-8 / 7-12; this test used to let any Stores holder in)
+        self.assertEqual(rep.read.modules, ("Stores",))
+        self.assertFalse(rep.read.write)
+        for fn in (rep.stock_reports_catalog, rep.stock_reports_generate, rep.stock_report, rep.stock_report_detail):
+            guard = next(d.dependency for d in fn.__defaults__ if getattr(d, "dependency", None) is rep.report_read)
+            for who in (SimpleNamespace(role="Poojari", modules="Bookings"),
+                        SimpleNamespace(role="Counter Staff", modules="Devotees,Counter,Stores")):
+                with self.assertRaises(HTTPException) as cm:
+                    guard(who)
+                self.assertEqual(cm.exception.status_code, 403, who.role)
+            for role in ("Store Manager", "Committee", "Accountant"):
+                self.assertIs(guard(SimpleNamespace(role=role, modules="Stores")).role, role)
+            self.assertEqual(guard(SimpleNamespace(role="Administrator", modules="")).role, "Administrator")
+
+    def test_counter_staff_refused_on_the_reports_screen_group_too(self):
+        req = SimpleNamespace(headers={}, client=SimpleNamespace(host="127.0.0.1"))
+        with mock.patch("app.routers.reports.enforce_rate_limit"):
             with self.assertRaises(HTTPException) as cm:
-                guard(SimpleNamespace(role="Poojari", modules="Bookings"))
+                rr.generate_report("Stock Summary", req, D, END, self.db, SimpleNamespace(username="c", role="Counter Staff"))
             self.assertEqual(cm.exception.status_code, 403)
-            self.assertIs(guard(SimpleNamespace(role="Store Manager", modules="Stores")).role, "Store Manager")
+            out = rr.generate_report("Stock Summary", req, D, END, self.db, SimpleNamespace(username="a", role="Accountant"))
+        self.assertEqual(out["title"], "Stock Summary")
 
     def test_they_are_also_a_group_on_the_reports_screen(self):
         group = next(c for c in rr.CATALOG if c["key"] == "stores")

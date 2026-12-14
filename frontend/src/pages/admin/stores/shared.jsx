@@ -10,9 +10,8 @@ import { Select, NumberField, DateField } from '../../../components/common/Field
 import { toast } from '../../../components/common/Dialog.jsx'
 import ResetButton from '../../../components/common/ResetButton.jsx'
 import TabBar from '../../../components/common/TabBar.jsx'
-import { T, tr, personName, getLang, useLang, gramUnit, staffName } from '../../../i18n/LanguageContext.jsx'
+import { T, tr, trLocal, personName, getLang, useLang, gramUnit, staffName } from '../../../i18n/LanguageContext.jsx'
 export { staffName }
-import { teScript } from '../../../lib/teScript.js'
 
 // Awaiting Placement: tagged (ID + sticker) but not yet put on a shelf — Place makes it In Store
 export const AWAITING = 'Awaiting Placement'
@@ -36,6 +35,29 @@ export const itemPath = (tag) => `/admin/stores/item/${encodeURIComponent(tag)}`
 
 export const sourceRef = (r, ref = r?.source_ref) =>
   (r?.donation_code && r.donation_code !== ref ? `${r.donation_code} · ${ref || '—'}` : ref || '—')
+
+// A piece's donor — old pieces bought / counted by the temple were tagged with "Manual — <source>" as their
+// donor; that is no donor (QA 2026-12-13, 5-13)
+export const realDonor = (i) => (i?.donor_name && !/^Manual — /.test(i.donor_name) ? i.donor_name : null)
+
+// The Source word of a piece, as the register's Source filter says it: Donated / Purchased / Opening stock
+// (CLAUDE.md item 8) — Hundi for hundi valuables. manualSource: the purchased-item entry's own source text.
+export function sourceWord(i, manualSource) {
+  const k = i?.came_from?.kind
+  if (k) return k === 'Bought' ? 'Purchased' : k === 'Donated' ? 'Donated' : k === 'Hundi' ? 'Hundi' : 'Opening stock'
+  if (i?.source_type === 'Donation') return 'Donated'
+  if (i?.source_type === 'Hundi') return 'Hundi'
+  const src = manualSource || i?.source || (i?.donor_name || '').replace(/^Manual — /, '')
+  return src === 'Temple purchase' ? 'Purchased' : 'Opening stock'
+}
+
+// "Purchased · QA5 Shop · Bill QA5-B1" / "Opening stock · MSE-0025" — the Source line of a manual piece
+export function manualSourceText(i, manualSource) {
+  const c = i?.came_from || {}
+  const word = sourceWord(i, manualSource)
+  if (word === 'Purchased') return [tr('Purchased'), c.who || i?.shop_name, (c.bill || i?.bill_no) && `${tr('Bill')} ${c.bill || i.bill_no}`].filter(Boolean).join(' · ')
+  return [tr(word), c.ref || i?.source_ref].filter(Boolean).join(' · ')
+}
 
 // Consumables received by source. The balance stays one per item; this only says where the
 // stock came from: "Donated 200 · Purchased 55 (₹3,000) · Opening & other 30" (zero parts left out).
@@ -85,6 +107,37 @@ const errText = (ex, fallback) => tr(getErrorMessage(ex, fallback)).replace(/^Va
 
 
 const place = (s) => tr(s || '—')
+// Text the staff typed: its Telugu only when it is a known phrase, else exactly as typed (QA 2026-12-13, 5-18)
+const asTyped = (s) => trLocal(s) || s
+// Who a piece came from: a donor's name, or (a purchased / opening-stock piece) the Source word — old pieces say
+// "Manual — Temple purchase" (QA 2026-12-13, 5-13)
+const fromWho = (w) => (/^Manual — /.test(w) ? tr(w === 'Manual — Temple purchase' ? 'Purchased' : 'Opening stock')
+  : ['Purchased', 'Opening stock', '—'].includes(w) ? tr(w) : staffName(w))
+// "Taken from MSE-0018: 1.5 Kg, best before 15 Dec 2026; MSE-0019: 1 Kg" — the fixed words in Telugu,
+// codes and figures unchanged (QA 2026-12-13, 6-12)
+export function batchText(text) {
+  if (!text || getLang() !== 'te') return text
+  return String(text).replace(/^Taken from /, `${tr('Taken from')} `)
+    .replace(/(\d[\d.,]*) ([A-Za-z][A-Za-z ()]*?)(?=,|;|$)/g, (w, n, u) => `${n} ${tr(u)}`)
+    .replace(/, best before (\d{2}) ([A-Za-z]{3}) (\d{4})/g, (w, d, mon, y) => `, ${tr('best before')} ${d} ${tr(mon)} ${y}`)
+}
+
+// Why pieces left / came back into a bundle (the backend's own words; codes and names stay)
+function bundleWhy(s) {
+  let m
+  if (s === 'write-off asked') return tr('Write-off asked')
+  if (s === 'Open Sale') return tr('Open Sale')
+  if ((m = s.match(/^write-off rejected — (\S+)$/))) return `${tr('Write-off rejected')} — ${m[1]}`
+  if ((m = s.match(/^found — (\S+)$/))) return `${tr('Found')} — ${m[1]}`
+  if ((m = s.match(/^(?:auction|Open Sale) (\S+)$/))) return `${tr(s.startsWith('auction') ? 'Auction' : 'Open Sale')} ${m[1]}`
+  if ((m = s.match(/^unsold in (\S+)$/))) return `${tr('Unsold')} — ${m[1]}`
+  if ((m = s.match(/^(.+) did not pay in (\S+)$/))) return `${staffName(m[1])} — ${tr('Did not pay')} — ${m[2]}`
+  if ((m = s.match(/^not found at stock check (\S+)$/))) return `${tr('Not found at stock check')} — ${m[1]}`
+  // a return merged back: "ISS-0013 · Damaged on return · <note typed by staff>"
+  if ((m = s.match(/^(ISS-\d+) · (Good|Damaged on return)( · .*)?$/))) return `${m[1]} · ${tr(m[2])}${m[3] || ''}`
+  return null
+}
+
 /** Telugu for the sentences the backend writes into an item's history and the
  *  consumables ledger ("price ₹20 set by the committee; stays at Store Room").
  *  Free text staff typed (a write-off reason) is shown as written. */
@@ -92,6 +145,8 @@ export function storeDetail(text) {
   if (!text || getLang() !== 'te') return text
   const s = String(text)
   let m
+  const why = bundleWhy(s)
+  if (why) return why
   // A bundle (2026-11-27): "Bundle of 8 — From RCPT-12 (Ravi K) — placed in Shelf A"
   if ((m = s.match(/^Bundle of (\d+) — (.+)$/))) return `${tr('Bundle of')} ${m[1]} — ${storeDetail(m[2])}`
   if ((m = s.match(/^(\d+) of (\d+) → (\S+) — (.+)$/))) return `${m[1]} / ${m[2]} → ${m[3]} — ${storeDetail(m[4])}`
@@ -101,11 +156,11 @@ export function storeDetail(text) {
   if ((m = s.match(/^issue (\S+)$/))) return `${tr('Issue')} ${m[1]}`
   if ((m = s.match(/^kept — (\S+)$/))) return `${tr('Kept by poojari')} — ${m[1]}`
   // Gold / silver value: tagged at another value, or a piece corrected later
-  if ((m = s.match(/^(₹\S+) instead of (₹\S+) \(receipt value\) — (.*)$/))) return `${m[1]} (${tr('receipt value')} ${m[2]}) — ${teScript(m[3])}`
+  if ((m = s.match(/^(₹\S+) instead of (₹\S+) \(receipt value\) — (.*)$/))) return `${m[1]} (${tr('receipt value')} ${m[2]}) — ${m[3]}`
   if (/^(Description|Size \/ colour|Weight|Purity|Value) .* → /.test(s)) {
     const cut = s.lastIndexOf(' — ')
     const parts = (cut > 0 ? s.slice(0, cut) : s).split(' · ').map((x) => x.replace(/^(Description|Size \/ colour|Weight|Purity|Value) /, (w, k) => `${tr(k)} `))
-    return parts.join(' · ') + (cut > 0 ? ` — ${teScript(s.slice(cut + 3))}` : '')
+    return parts.join(' · ') + (cut > 0 ? ` — ${s.slice(cut + 3)}` : '')   // the reason: as the staff typed it (5-18)
   }
   if ((m = s.match(/^(\S+) on (\d{4}-\d{2}-\d{2}) — base (.+)$/))) return `${m[1]} · ${fmtDate(m[2])} · ${tr('Base price')} ${m[3]}`
   if ((m = s.match(/^to (.+) for (\S+) in (\S+) \(approved\)$/))) return `${tr('Buyer')}: ${staffName(m[1])} · ${m[2]} · ${m[3]} (${tr('Approved')})`
@@ -114,25 +169,32 @@ export function storeDetail(text) {
   if ((m = s.match(/^price (\S+) set by the committee; stays at (.+)$/))) return `${tr('Price')} ${m[1]} — ${tr('fixed by the committee')}; ${tr('Location')}: ${place(m[2])}`
   if ((m = s.match(/^(\S+) → (\S+) \(committee\)$/))) return `${m[1]} → ${m[2]} (${tr('Committee')})`
   if ((m = s.match(/^taken off Open Sale by the committee; at (.+)$/))) return `${tr('Taken off Open Sale by the committee')}; ${tr('Location')}: ${place(m[1])}`
-  if ((m = s.match(/^From (\S+) \((.+)\) — placed in (.+)$/))) return `${m[1]} (${staffName(m[2])}) — ${tr('Placed in')}: ${place(m[3])}`
+  if ((m = s.match(/^From (\S+) \((.+)\) — placed in (.+)$/))) return `${m[1]} (${fromWho(m[2])}) — ${tr('Placed in')}: ${place(m[3])}`
   // Tagged without a location, then placed: "From RCPT-12 (Ravi K)" · "in Rack 2 · top shelf"
-  if ((m = s.match(/^From (\S+) \((.+)\)$/))) return `${m[1]} (${staffName(m[2])})`
+  if ((m = s.match(/^From (\S+) \((.+)\)$/))) return `${m[1]} (${fromWho(m[2])})`
   if ((m = s.match(/^in ([^·]+?)( · .*)?$/)) && !/^in \S+-\d/.test(s)) return `${tr('Placed in')}: ${place(m[1])}${m[2] || ''}`
   // Issue & Return, Missing Items
   if ((m = s.match(/^to (.+) for (.+?)( · [\d.]+ g)? — (ISS-\d+), return by (\d{4}-\d{2}-\d{2})$/)))
     return `${staffName(m[1])} — ${tr(m[2])}${m[3] ? ` ·${m[3].slice(2)} ${gramUnit()}` : ''} · ${m[4]} · ${tr('Return by')} ${fmtDate(m[5])}`
   if ((m = s.match(/^(ISS-\d+) · (Good|Damaged on return)( · .*)? — back to (.+)$/)))
     return `${m[1]} · ${tr(m[2])}${m[3] || ''} — ${tr('Back to store')}: ${place(m[4])}`
-  if ((m = s.match(/^Lost — (.+) \(approved by (.+)\)$/))) return `${tr('Lost')} — ${tr(m[1])} (${tr('Approved by')} ${staffName(m[2])})`
+  if ((m = s.match(/^(Lost|Damaged) — (.+) \(approved by (.+)\)$/))) return `${tr(m[1])} — ${asTyped(m[2])} (${tr('Approved by')} ${staffName(m[3])})`
+  if ((m = s.match(/^Damaged — (.+)$/))) return `${tr('Damaged')} — ${asTyped(m[1])}`
+  if ((m = s.match(/^Used for (.+)$/))) return `${tr('Used for')}: ${asTyped(m[1])}`
+  if (s === 'Every piece of this bundle has gone out') return tr(s)
+  // Kept by the poojari: "ISS-0013 · <issued to> · <note>"
+  if ((m = s.match(/^(ISS-\d+) · ([^·]+?)( · .*)?$/)) && !/^(Good|Damaged on return)$/.test(m[2])) return `${m[1]} · ${staffName(m[2])}${m[3] || ''}`
   if ((m = s.match(/^Found at (.+) \((\S+)\)$/))) return `${tr('Found at')}: ${place(m[1])} (${m[2]})`
   if ((m = s.match(/^MISSING at (.+) \((\S+)\) — to be followed up$/))) return `${tr('Missing at')}: ${place(m[1])} (${m[2]}) — ${tr('to be followed up')}`
   if ((m = s.match(/^(.+) — (\S+); back to (.+)$/))) return `${tr(m[1])} — ${m[2]}; ${tr('Back to store')}: ${place(m[3])}`
   // Consumables ledger: "<purpose> — issued to <name> · <notes>" and "<source> — <reason> (verified by <name>)"
   if ((m = s.match(/^(.+) — (.+) \(verified by (.+)\)$/))) return `${tr(m[1])} — ${m[2]} (${tr('Verified by')} ${staffName(m[3])})`
-  if ((m = s.match(/^(.+?)(?: — issued to (.+?))?( · .*)?$/)) && (m[2] || tr(m[1]) !== m[1])) return `${tr(m[1])}${m[2] ? ` — ${tr('Issued to')}: ${staffName(m[2])}` : ''}${m[3] || ''}`
+  if ((m = s.match(/^(.+?)(?: — issued to (.+?))?( · .*)?$/)) && (m[2] || trLocal(m[1]) || / · Taken from /.test(s))) return `${asTyped(m[1])}${m[2] ? ` — ${tr('Issued to')}: ${staffName(m[2])}` : ''}${(m[3] || '').replace(/ · (Taken from .*?)(?= · cancelled by |$)/, (w, b) => ` · ${batchText(b)}`)}`
   // Moved: "<from> → <to>"
   if ((m = s.match(/^(.+) → (.+)$/))) return `${place(m[1])} → ${place(m[2])}`
-  return teScript(s)
+  // Anything else is text the staff typed (a write-off / rejection reason): shown as typed, never spelt
+  // out in Telugu letters (QA 2026-12-13, 5-18) — a known phrase still gets its Telugu
+  return asTyped(s)
 }
 const qty =(n) => (n == null ? '' : Number(n).toLocaleString('en-IN', { maximumFractionDigits: 3 }))
 
@@ -188,7 +250,7 @@ export const piecesText = (l) => (l?.pieces > 1 ? ` · ${l.pieces} ${tr('pieces'
 export const itemsText = (l) => (l?.pieces > 1 ? ` · ${l.pieces} ${tr('items')}` : '')
 
 // ── Sticker sheet (written by hand for now; prints on A4) ───────────────────
-export function StickerSheet({ items, title, onClose }) {
+export function StickerSheet({ items, title, onClose, manualSource }) {
   const { lang } = useLang()
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
@@ -209,7 +271,8 @@ export function StickerSheet({ items, title, onClose }) {
                   {i.tagged_pieces > 1 && <div className="font-bold text-maroon-700">{tr('Bundle')} · {i.tagged_pieces} {tr('pieces')}</div>}
                   <div className="font-semibold text-gray-800">{tr(i.description || i.item_name)}</div>
                   {(i.details || i.weight_g) && <div className="text-gray-600">{[tr(i.details), i.weight_g ? `${qty(i.weight_g)} ${gramUnit()}` : ''].filter(Boolean).join(' · ')}</div>}
-                  <div className="text-gray-700"><T>Donor</T>: <b>{personName({ name: i.donor_name }, lang)}</b></div>
+                  {realDonor(i) ? <div className="text-gray-700"><T>Donor</T>: <b>{personName({ name: realDonor(i) }, lang)}</b></div>
+                    : i.source_type === 'Manual' && <div className="text-gray-700"><T>Source</T>: <b>{tr(sourceWord(i, manualSource))}</b></div>}
                   {i.donation_code && <div className="text-gray-700"><T>Donation</T>: <b className="font-mono">{i.donation_code}</b> ({tr('Receipt')} {i.source_ref})</div>}
                   <div className="text-gray-500">{i.donation_code ? fmtDate(i.received_on) : `${i.source_ref} · ${fmtDate(i.received_on)}`}</div>
                   <div className="text-gray-500">{i.location ? tr(i.location) : i.status === AWAITING ? tr('Awaiting placement') : '—'}</div>
@@ -400,7 +463,7 @@ export function TagItemsDrawer({ source, onClose, onDone }) {
     } finally { busy.current = false; setSaving(false) }
   }
 
-  if (stickers) return <StickerSheet items={stickers} title={src ? sourceRef(src) : ''} onClose={onClose} />
+  if (stickers) return <StickerSheet items={stickers} title={src ? sourceRef(src) : ''} onClose={onClose} manualSource={src?.source} />
 
   // Closing without tagging everything: say where the pieces wait, so nothing is forgotten
   const close = () => {
@@ -426,7 +489,7 @@ export function TagItemsDrawer({ source, onClose, onDone }) {
         {src && (
           <div className="px-6 py-5 space-y-5 flex-1">
             <div className="flex flex-wrap items-center justify-between gap-2 bg-gray-50 rounded-lg px-4 py-3 text-[0.8125rem]">
-              <div><b>{personName({ name: src.donor_name }, lang)}</b>{src.donor_mobile ? ` · ${src.donor_mobile}` : ''} · {tr(src.item_name)}
+              <div><b>{src.source_type === 'Manual' && !realDonor(src) ? manualSourceText(src) : personName({ name: realDonor(src) }, lang)}</b>{src.donor_mobile ? ` · ${src.donor_mobile}` : ''} · {tr(src.item_name)}
                 {src.quantity != null && <> · <b>{qty(src.quantity)} {tr(src.unit || '')}</b></>} · <span className="font-mono">{sourceRef(src)}</span>
                 {src.rate_per_g == null && src.piece_value != null && <div className="text-[0.6875rem] text-gray-500 mt-0.5">{tr('Value per piece')} = {inr(src.piece_value)} ({tr('value stated by the devotee')} {inr(src.est_value)} ÷ {qty(src.quantity)})</div>}</div>
               <Pill tone={p.complete ? 'green' : 'amber'}>{p.complete ? tr('All tagged') : `${tr('Tagged')} ${progressText(p)}`}</Pill>
@@ -462,12 +525,12 @@ export function TagItemsDrawer({ source, onClose, onDone }) {
             )}
 
             {!p.complete && rows.length > 0 && !isHundi && !bundleMode && (
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 items-end border border-gold-200 bg-cream/50 rounded-lg p-3">
+              <div className="grid grid-cols-2 sm:grid-cols-[2fr_1fr_1fr_1.2fr_auto] gap-2 items-end border border-gold-200 bg-cream/50 rounded-lg p-3">
                 <div className="col-span-2 sm:col-span-1"><label className="label"><T>Description for all</T></label><input className="input" maxLength={200} value={bulk.description} onChange={(e) => setBulk({ ...bulk, description: e.target.value })} placeholder={tr('e.g. Pancha, silk border')} /></div>
                 <div><label className="label"><T>Size / colour</T></label><input className="input" maxLength={120} value={bulk.details} onChange={(e) => setBulk({ ...bulk, details: e.target.value })} /></div>
-                <div><label className="label"><T>Value ₹</T></label><NumberField min="0" step="1" value={bulk.est_value} onChange={(e) => setBulk({ ...bulk, est_value: e.target.value })} placeholder={src.default_value != null ? String(src.default_value) : ''} /></div>
+                <div><label className="label"><T>Value ₹</T></label><NumberField min="0" step="1" value={bulk.est_value} onChange={(e) => setBulk({ ...bulk, est_value: e.target.value })} placeholder={(src.piece_value ?? src.default_value) != null ? String(src.piece_value ?? src.default_value) : ''} /></div>
                 <div><label className="label"><T>Location</T></label><Select className="input" value={bulk.location_id} onChange={(e) => setBulk({ ...bulk, location_id: e.target.value })}><option value="">{tr('Select')}</option>{activeLocations.map((l) => <option key={l.id} value={l.id}>{tr(l.name)}</option>)}</Select></div>
-                <button type="button" onClick={applyAll} className="btn-outline justify-center !py-2"><T>Apply to all rows</T></button>
+                <button type="button" onClick={applyAll} className="btn-outline justify-center !py-2 whitespace-nowrap"><T>Apply to all rows</T></button>
               </div>
             )}
 

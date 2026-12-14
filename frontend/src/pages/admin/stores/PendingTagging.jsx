@@ -9,7 +9,7 @@ import { TableStates } from '../../../components/common/states.jsx'
 import { Select } from '../../../components/common/Field.jsx'
 import { promptDialog, toast } from '../../../components/common/Dialog.jsx'
 import { T, tr, personName, useLang, gramUnit } from '../../../i18n/LanguageContext.jsx'
-import { TagItemsDrawer, canWriteStores, canReceiveStock, canCloseShortage, progressText, staffName, sourceRef, useStoresMeta } from './shared.jsx'
+import { TagItemsDrawer, canWriteStores, canReceiveStock, canCloseShortage, progressText, staffName, sourceRef, useStoresMeta, sourceWord } from './shared.jsx'
 import ResetButton from '../../../components/common/ResetButton.jsx'
 import CommitteeMemberSelect, { ApproverNote, canApprove } from '../../../components/admin/CommitteeMemberSelect.jsx'
 import { todayIST } from '../../../lib/slots.js'
@@ -149,7 +149,7 @@ export default function PendingTagging() {
                   const rc = r.progress?.receive
                   return (
                     <tr key={`${r.source_type}-${r.source_id}`} data-focus-id={`${r.source_type}-${r.source_id}`} className="hover:bg-gray-50/60">
-                      <td className="px-4 py-3"><div className="font-mono text-[0.78rem] text-gray-700">{sourceRef(r)}</div><Pill tone={SOURCE_TONE[r.source_type]}>{tr(r.source_type === 'Manual' ? 'Purchased item' : r.source_type)}</Pill></td>
+                      <td className="px-4 py-3"><div className="font-mono text-[0.78rem] text-gray-700">{sourceRef(r)}</div><Pill tone={SOURCE_TONE[r.source_type]}>{tr(r.source_type === 'Manual' ? sourceWord(r) : r.source_type)}</Pill></td>
                       <td className="px-4 py-3 text-gray-800">{personName({ name: r.donor_name }, lang)}{r.donor_mobile && <div className="text-[0.6875rem] text-gray-400">{r.donor_mobile}</div>}</td>
                       <td className="px-4 py-3 font-semibold text-gray-800">{tr(r.item_name)}</td>
                       <td className="px-4 py-3 whitespace-nowrap">{r.quantity != null ? `${Number(r.quantity).toLocaleString('en-IN')} ${tr(r.unit || '')}` : '—'}

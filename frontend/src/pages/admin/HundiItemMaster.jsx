@@ -30,7 +30,7 @@ export default function HundiItemMaster() {
     fields: [
       { k: 'name', label: tr('Item Name (English)'), type: 'name', required: true },
       { k: 'name_te', label: tr('Item Name (Telugu)'), type: 'text', placeholder: 'వస్తువు పేరు' },
-      { k: 'item_type', label: tr('Item Type'), type: 'select', options: ['Cash', 'Coins', 'Foreign Currency', 'Gold', 'Silver', 'Jewellery', 'Valuables'] },
+      { k: 'item_type', label: tr('Item Type'), type: 'select', required: true, options: ['Cash', 'Coins', 'Foreign Currency', 'Gold', 'Silver', 'Jewellery', 'Valuables'] },
       { k: 'unit', label: tr('Unit / Measurement'), type: 'select', options: ['Amount', 'Count', 'Grams'] },
       { k: 'description', label: tr('Description'), type: 'textarea' },
       { k: 'active', label: tr('Status'), type: 'active' },

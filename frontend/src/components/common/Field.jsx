@@ -1199,6 +1199,7 @@ export function Combobox({
   required = false,
   className = '',
   title,
+  maxLength,
 }) {
   const { t } = useLang()
   const [open, setOpen] = useState(false)
@@ -1308,6 +1309,7 @@ export function Combobox({
             <input
               ref={inputRef}
               value={query}
+              maxLength={maxLength}
               onChange={handleInputChange}
               onKeyDown={onKey}
               onBlur={handleBlur}

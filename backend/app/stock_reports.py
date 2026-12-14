@@ -10,6 +10,7 @@ Every figure comes from the stock report's own replay (routers/stock_report.py),
 match what the store screens have always shown. Optional filters (Stock Reports screen only):
 item type and location (tagged pieces kept there on the To date). 7 reports since 2026-12-12.
 """
+from decimal import Decimal
 from datetime import date
 
 from fastapi import HTTPException
@@ -19,7 +20,7 @@ from .models import (Auction, AuctionPiece, AuctionSale, ConsumableUse, Donation
                      ManualStockEntry, OpenSale, StoreLocation)
 from .routers import stock_report as sr
 from .routers.consumables import (SRC_DONATED, SRC_OTHER, SRC_PURCHASED, batch_text, donation_arrivals, is_write_off,
-                                  manual_source, _start as consumables_start)
+                                  is_count_extra, manual_source, _start as consumables_start)
 
 M = lambda k, label: {"key": k, "label": label, "type": "money"}      # noqa: E731
 N = lambda k, label: {"key": k, "label": label, "type": "num"}        # noqa: E731
@@ -209,12 +210,18 @@ def _consumable_summary(db, start, end, cid, lid, src):
     rows = [{"item": r["name"], "unit": r["unit"] or "-", "opening": _q(r["opening"]),
              "received_donated": _q(r["received_donated"]), "received_purchased": _q(r["received_purchased"]),
              "received_other": _q(r["received_other"]), "used": _q(r["used"]), "written_off": _q(r["written_off"]),
+             "received": _q(Decimal(str(r["received_donated"] or 0)) + Decimal(str(r["received_purchased"] or 0))
+                            + Decimal(str(r["received_other"] or 0))),
              "closing": _q(r["closing"]), "status": "Low stock" if r["low"] else "OK"}
             for r in sr._quantity_rows(db, start, end, cid, src)]
+    # The sum first (opening + received − used − written off = closing, then Status) so the key columns are
+    # on screen at 1366; where the stock came from follows (QA 2026-12-13, 6-17: Closing and Status needed a
+    # sideways scroll)
     return {"subtitle": "Each consumable: opening + received − used − expired / written off = closing.",
-            "columns": [T("item", "Item"), T("unit", "Unit"), N("opening", "Opening"), N("received_donated", "Received: Donated"),
-                        N("received_purchased", "Received: Purchased"), N("received_other", "Received: Opening stock"),
-                        N("used", "Used"), N("written_off", "Expired / Written off"), N("closing", "Closing"), T("status", "Status")],
+            "columns": [T("item", "Item"), T("unit", "Unit"), N("opening", "Opening"), N("received", "Received"),
+                        N("used", "Used"), N("written_off", "Expired / Written off"), N("closing", "Closing"), T("status", "Status"),
+                        N("received_donated", "Received: Donated"), N("received_purchased", "Received: Purchased"),
+                        N("received_other", "Received: Opening / found in count")],
             "rows": rows, "total": None}      # units differ (kg, litres…) — no total row
 
 
@@ -270,7 +277,7 @@ def _consumables_received(db, start, end, cid, lid, src):
             continue
         c = by_id[m.category_id]
         rows.append({"_day": day, "date": _d(day), "item": c.name, "quantity": _q(m.quantity), "unit": c.unit or "-",
-                     "source": SRC_LABEL[s], "ref": m.code, "donor": m.shop_name or m.donor_name or "-",
+                     "source": "Found in count" if is_count_extra(m) else SRC_LABEL[s], "ref": m.code, "donor": m.shop_name or m.donor_name or "-",
                      "best_before": _d(m.expiry_date) if m.expiry_date else "-"})
     rows.sort(key=lambda r: (r["_day"], r["item"]))
     for r in rows:

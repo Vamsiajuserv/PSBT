@@ -83,8 +83,9 @@ export default function VerifyTicket() {
       {/* Entry */}
       <form onSubmit={verify} className="card p-5">
         <label className="label"><T>Ticket / Receipt Number</T></label>
-        <div className="flex gap-2 mt-1">
-          <div className="relative flex-1">
+        {/* phone: the ticket box on its own line, the buttons under it (2-18: it showed ~6 characters) */}
+        <div className="flex flex-col sm:flex-row gap-2 mt-1">
+          <div className="relative flex-1 min-w-0">
             <ScanLine size={17} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-600 pointer-events-none" />
             <input ref={inputRef} autoFocus value={ticket}
               onChange={(e) => setTicket(e.target.value)}
@@ -92,12 +93,14 @@ export default function VerifyTicket() {
               autoCapitalize="characters" autoCorrect="off" spellCheck={false}
               className="input !pl-10 font-mono uppercase placeholder:normal-case" />
           </div>
-          <button type="submit" disabled={busy} className="btn-maroon disabled:opacity-60">
+          <div className="flex gap-2">
+          <button type="submit" disabled={busy} className="btn-maroon disabled:opacity-60 flex-1 sm:flex-none justify-center">
             {busy ? <Loader2 size={16} className="animate-spin" /> : <Search size={16} />}{' '}<T>Verify</T>
           </button>
           {(result || error) && (
-            <button type="button" onClick={reset} className="btn-outline" title={tr('Clear')}><RotateCcw size={16} /></button>
+            <button type="button" onClick={reset} className="btn-outline" title={tr('Clear')} aria-label={tr('Clear')}><RotateCcw size={16} /></button>
           )}
+          </div>
         </div>
       </form>
 

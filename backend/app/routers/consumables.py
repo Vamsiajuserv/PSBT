@@ -23,7 +23,7 @@ from ..database import get_db
 from ..helpers import ist_today, next_code_seq
 from ..models import (ConsumableMove, ConsumableUse, Donation, DonationCategory, ManualStockEntry, Setting,
                       StoreLocation, StoreReceipt, StoresDayClosing, User)
-from ..security import RequireModule, RequireRole, log_action, client_ip, require_admin, STORES_OFFICER
+from ..security import ADMIN_ROLES, RequireModule, RequireRole, log_action, client_ip, require_admin, STORES_OFFICER
 from .stores import BACKDATE_DAYS, ReasonIn, _qty, _who, consumables_cutoff, consumable_needs_receiving
 from ..committee import member_out as _member_out   # the member chosen to approve (2026-12-10)
 
@@ -37,8 +37,8 @@ START_KEY = "consumables_start_date"
 
 class UseIn(BaseModel):
     category_id: int
-    quantity: Decimal = Field(..., gt=0, le=1000000)
-    purpose: str = Field(..., max_length=80)
+    quantity: Decimal = Field(..., gt=0, le=1000000, decimal_places=3)   # never rounded (QA 2026-12-13, 6-4)
+    purpose: str = Field(..., max_length=2000)      # 80 checked below with a plain message (QA 2026-12-13, 6-10)
     issued_to: str | None = Field(default=None, max_length=120)
     used_on: date
     notes: str | None = Field(default=None, max_length=500)
@@ -50,6 +50,8 @@ class UseIn(BaseModel):
         v = (v or "").strip()
         if not v:
             raise ValueError("Say what it was used for.")
+        if len(v) > 80:
+            raise ValueError("Used for: at most 80 characters.")
         return v
 
 
@@ -83,6 +85,12 @@ SRC_DONATED, SRC_PURCHASED, SRC_OTHER = "Donated", "Purchased", "Opening & other
 
 def manual_source(m: ManualStockEntry) -> str:
     return SRC_PURCHASED if m.source == PURCHASE_SOURCE else SRC_OTHER
+
+
+def is_count_extra(m: ManualStockEntry) -> bool:
+    """Stock found by a count (more than the book): saved as a manual entry, source "Other", whose reason
+    starts "Stock count:". It counts with Opening & other, but is labelled "Found in count" (QA 2026-12-13, 6-7)."""
+    return (m.reason or "").startswith("Stock count:")
 
 
 def is_write_off(purpose: str | None) -> bool:
@@ -210,11 +218,13 @@ def balances(db: Session = Depends(get_db), user=Depends(read), date_from: date 
         b["pending_manual"] = pending.get(c.id, 0)
         b["purchased_amount"] = spent.get(c.id, 0.0)
         b["track_expiry"] = bool(c.track_expiry)
-        dated = sorted((x for x in every[c.id] if x["left"] > 0 and x["expiry"]), key=lambda x: x["expiry"])
+        # a lot split by moves is one lot here: its left is added up over the locations (QA 2026-12-13, 6-6)
+        dated = sorted((x for x in lots(every[c.id]) if x["left"] > 0 and x["expiry"]), key=lambda x: x["expiry"])
         b["next_expiry"] = _batch_dict(dated[0], c, today) if dated else None
         b["expired_left"] = float(sum((x["left"] for x in dated if x["expiry"] < today), Decimal("0")))
         items.append(b)
-    out = {"start_date": str(start), "items": items}
+    # the start date is fixed once any use is recorded (set_start refuses it): the screen hides "Change" (QA 6-13)
+    out = {"start_date": str(start), "items": items, "start_fixed": db.query(ConsumableUse.id).first() is not None}
     if date_from:
         from .stock_report import _quantity_rows
         rows = {r["category_id"]: r for r in _quantity_rows(db, date_from, date_to)}
@@ -267,6 +277,7 @@ def _ledger_entries(db: Session, cat: DonationCategory, start: date, names: dict
         rows.append({"date": _ist_day(m.verified_at), "at": m.verified_at, "kind": "Manual entry",
                      "ref": m.code, "detail": f"{m.source} — {m.reason} (verified by {m.verified_by})", "source": manual_source(m),
                      "in": Decimal(str(m.quantity)), "out": None, "status": "Active", "by": m.created_by,
+                     "found_in_count": is_count_extra(m),
                      "expiry_date": str(m.expiry_date) if m.expiry_date else None, "location": at_(m.location_id)})
     for u in db.query(ConsumableUse).filter(ConsumableUse.category_id == cid).all():
         detail = u.purpose + (f" — issued to {u.issued_to}" if u.issued_to else "") + (f" · {u.notes}" if u.notes else "")
@@ -469,6 +480,21 @@ def where_kept(rows: list[dict], names: dict) -> list[dict]:
                   key=lambda x: (x["location"] is None, (x["location"] or "").lower()))
 
 
+def lots(rows: list[dict]) -> list[dict]:
+    """The batches as lots: a move puts a copy of the lot at its new location, so one receipt can be
+    several rows; here each receipt is one row with `left` added up over every location (QA 2026-12-13, 6-6).
+    The rows are copies — the caller's batches are not changed."""
+    out: dict = {}
+    for b in rows:
+        k = (b["kind"], b["id"])
+        if k in out:
+            out[k]["left"] += b["left"]
+            out[k]["qty"] = max(out[k]["qty"], b["qty"])
+        else:
+            out[k] = {**b, "moved": False}
+    return list(out.values())
+
+
 def left_at(rows: list[dict], location_id: int | None) -> Decimal:
     return sum((b["left"] for b in rows if b["location_id"] == location_id and b["left"] > 0), Decimal("0"))
 
@@ -507,7 +533,7 @@ def expiry_counts(db: Session) -> dict:
     cats = _quantity_categories(db)
     every = all_batches(db, cats, start)
     for c in cats:
-        for b in every[c.id]:
+        for b in lots(every[c.id]):        # a lot split by moves counts once (QA 2026-12-13, 6-6)
             if b["left"] <= 0 or not b["expiry"]:
                 continue
             days = (b["expiry"] - today).days
@@ -685,7 +711,7 @@ EXPIRED_PURPOSE = "Expired — written off"
 
 
 class WriteOffIn(BaseModel):
-    quantity: Decimal = Field(..., gt=0, le=1000000)
+    quantity: Decimal = Field(..., gt=0, le=1000000, decimal_places=3)
     reason: str = Field(..., max_length=300)
 
     @field_validator("reason")
@@ -703,6 +729,7 @@ def write_off_expired(cid: int, body: WriteOffIn, request: Request, db: Session 
     It is entered as a use "Expired — written off", so it shows in the ledger and reports."""
     cat = _quantity_category(db, cid, lock=True)
     today, start = ist_today(), _start(db)
+    _check_closed(db, today)               # the write-off is dated today
     expired = sum((b["left"] for b in batches(db, cat, start) if b["expiry"] and b["expiry"] < today and b["left"] > 0),
                   Decimal("0"))
     if expired <= 0:
@@ -722,10 +749,25 @@ def _check_use_day(db: Session, used_on: date) -> None:
     signed off in Stores Day Closing (locked, like cash Daily Closing — the Administrator reopens it)."""
     if (ist_today() - used_on).days > BACKDATE_DAYS:
         raise HTTPException(422, f"The date of use can be at most {BACKDATE_DAYS} days back.")
-    closed = db.query(StoresDayClosing).filter(StoresDayClosing.closing_date == used_on,
-                                               StoresDayClosing.status == "Closed").first()
-    if closed:
+    if stores_day_closed(db, used_on):
         raise HTTPException(409, f"{used_on:%d %b %Y} is closed in Stores Day Closing — reopen it to record a use on that day.")
+
+
+def stores_day_closed(db: Session, day: date | None) -> bool:
+    """True when `day` is signed off in Stores Day Closing (status Closed; a reopened day is open)."""
+    if day is None:
+        return False
+    return db.query(StoresDayClosing.id).filter(StoresDayClosing.closing_date == day,
+                                                StoresDayClosing.status == "Closed").first() is not None
+
+
+def _check_closed(db: Session, day: date | None) -> None:
+    """Every consumable write that changes a day's stock figures — a write-off, a count shortage, its
+    approval, a cancelled use, a move — is refused on a day signed off in Stores Day Closing, dated by the
+    entry's own day, like Record use (QA 2026-12-13, 6-3). The Administrator reopens the day first."""
+    if stores_day_closed(db, day):
+        raise HTTPException(409, f"{day:%d %b %Y} is closed in Stores Day Closing — the Administrator must reopen it "
+                                 "before its consumable stock can change.")
 
 
 @router.post("/use", status_code=201)
@@ -743,7 +785,7 @@ def record_use(body: UseIn, request: Request, db: Session = Depends(get_db), use
 
 class MoveIn(BaseModel):
     category_id: int
-    quantity: Decimal = Field(..., gt=0, le=1000000)
+    quantity: Decimal = Field(..., gt=0, le=1000000, decimal_places=3)
     from_location_id: int | None = None        # None = stock not yet in a location ("—")
     to_location_id: int
     note: str | None = Field(default=None, max_length=300)
@@ -753,6 +795,7 @@ class MoveIn(BaseModel):
 def move_stock(body: MoveIn, request: Request, db: Session = Depends(get_db), user=Depends(write)):
     """Move some of a consumable to another location (Oil Room → Kitchen). The balance is unchanged; the
     best-before dates go with it. Store Manager + Administrator."""
+    _check_closed(db, ist_today())         # the move is dated today
     cat = _quantity_category(db, body.category_id, lock=True)
     to = db.get(StoreLocation, body.to_location_id)
     if not to or not to.active:
@@ -764,7 +807,7 @@ def move_stock(body: MoveIn, request: Request, db: Session = Depends(get_db), us
         raise HTTPException(404, "Location not found")
     start = _start(db)
     have = left_at(batches(db, cat, start), body.from_location_id)
-    where = names.get(body.from_location_id) or "—"
+    where = names.get(body.from_location_id) or "Location not set"     # the screen's words (QA 2026-12-13, 6-12)
     if body.quantity > have:
         raise HTTPException(422, f"Only {_qty(have)} {cat.unit or ''} of {cat.name} is at {where}.".replace("  ", " "))
     seq = next_code_seq(db, "consumable_move", db.query(func.max(ConsumableMove.id)).scalar() or 0)
@@ -802,16 +845,31 @@ def use_slip(uid: int, db: Session = Depends(get_db), user=Depends(read)):
 
 @router.post("/use/{uid}/cancel")
 def cancel_use(uid: int, body: ReasonIn, request: Request, db: Session = Depends(get_db), user=Depends(manage)):
-    """Administrator or Store Manager reverses a wrong use entry (it stays in the ledger, marked cancelled)."""
-    u = db.get(ConsumableUse, uid)
+    """Administrator or Store Manager reverses a wrong use entry (it stays in the ledger, marked cancelled).
+
+    QA 2026-12-13 (6-1, 6-2): only an ACTIVE use can be cancelled — a shortage still waiting for the
+    committee is decided by the committee, and a rejected one keeps the committee's reason and name. A
+    write-off (expired stock written off, or a count shortage the committee approved) takes stock out as
+    a loss: the Store Manager who counted / wrote it off cannot bring it back alone — only the
+    Administrator may cancel it (with the reason, kept in the ledger and audit trail), as the
+    Administrator may act on the committee's behalf (CLAUDE.md item 4)."""
+    u = db.query(ConsumableUse).filter(ConsumableUse.id == uid).with_for_update().first()
     if not u:
         raise HTTPException(404, "Use entry not found")
     if u.status == "Cancelled":
         raise HTTPException(409, "This entry is already cancelled.")
+    if u.status != "Active":
+        raise HTTPException(409, "Only an active use can be cancelled — a count shortage waiting for (or rejected by) "
+                                 "the committee is decided by the committee.")
+    if is_write_off(u.purpose) and user.role not in ADMIN_ROLES:
+        raise HTTPException(403, "A write-off can be cancelled only by the Administrator.")
+    _check_closed(db, u.used_on)           # an active use counts on its own day: that day must be open
     u.status, u.cancel_reason, u.cancelled_by = "Cancelled", body.reason, _who(user)
     db.commit()
     log_action(db, username=user.username, action="UPDATE", entity="ConsumableUse",
                detail=f"Cancelled {u.code}: {body.reason[:80]}", ip=client_ip(request))
+    if u.purpose == COUNT_SHORT:           # nothing about this shortage is left to decide (alerts settled)
+        _count_alert(db, "settled", u, db.get(DonationCategory, u.category_id), user)
     return {"id": u.id, "status": u.status}
 
 
@@ -825,7 +883,7 @@ committee = RequireRole("Committee")
 
 
 class CountIn(BaseModel):
-    counted: Decimal = Field(..., ge=0, le=1000000)
+    counted: Decimal = Field(..., ge=0, le=1000000, decimal_places=3)
     note: str | None = Field(default=None, max_length=300)
     # A difference (shortage, or an extra to verify) waits for this ONE committee member (2026-12-10)
     committee_member_id: int | None = None
@@ -850,6 +908,8 @@ def count_stock(cid: int, body: CountIn, request: Request, db: Session = Depends
         log_action(db, username=user.username, action="UPDATE", entity="ConsumableCount",
                    detail=f"{cat.name}: {said} — matches", ip=client_ip(request))
         return {"result": "Matches", "book": float(book), "counted": float(body.counted)}
+    if diff < 0:                           # a shortage is a use dated today (an extra waits for verification)
+        _check_closed(db, ist_today())
     from ..committee import pick_member
     member = pick_member(db, body.committee_member_id,
                          "The count does not match the book — choose the committee member who will approve it.")
@@ -877,9 +937,11 @@ def count_stock(cid: int, body: CountIn, request: Request, db: Session = Depends
 def count_pending(db: Session = Depends(get_db), user=Depends(read)):
     rows = (db.query(ConsumableUse).filter(ConsumableUse.status == PENDING).order_by(ConsumableUse.id).all())
     cats = {c.id: c for c in db.query(DonationCategory).filter(DonationCategory.id.in_([u.category_id for u in rows] or [0])).all()}
+    people = _people(db) if rows else {}         # the person who counted, by name (QA 2026-12-13, 6-14)
     return {"items": [{"id": u.id, "code": u.code, "category_id": u.category_id, "item": cats[u.category_id].name if u.category_id in cats else None,
                        "unit": cats[u.category_id].unit if u.category_id in cats else None, "quantity": float(u.quantity),
-                       "notes": u.notes, "created_by": u.created_by, "used_on": str(u.used_on),
+                       "notes": u.notes, "created_by": u.created_by, "created_by_name": people.get(u.created_by, u.created_by),
+                       "used_on": str(u.used_on),
                        **_member_out(db, u.committee_member_id)} for u in rows],
             "total": len(rows)}
 
@@ -913,9 +975,17 @@ def approve_shortage(uid: int, request: Request, db: Session = Depends(get_db), 
     left = Decimal(str(_balance(db, cat, _start(db))["remaining"]))
     if Decimal(str(u.quantity)) > left:
         raise HTTPException(409, f"Only {_qty(left)} {cat.unit or ''} of {cat.name} is left now — ask for a new count.")
+    # The shortage counts on the day it was counted. If the Store Manager has closed that day since, it
+    # counts on the approval day instead (never changes a signed-off day); today closed too → refused (6-3).
+    moved_from = None
+    if stores_day_closed(db, u.used_on):
+        _check_closed(db, ist_today())
+        moved_from, u.used_on = u.used_on, ist_today()
     u.status = "Active"
     who = f"{_who(user)} on behalf of {on_behalf}" if on_behalf else _who(user)
     u.notes = f"{u.notes or ''} · approved by {who}".strip(" ·")
+    if moved_from:
+        u.notes = f"{u.notes} · counted on {moved_from:%d %b %Y} (closed), entered on the approval day"[:1000]
     db.commit()
     log_action(db, username=user.username, action="UPDATE", entity="ConsumableUse",
                detail=f"Approved {u.code} (count shortage)" + (f" on behalf of {on_behalf}" if on_behalf else ""),

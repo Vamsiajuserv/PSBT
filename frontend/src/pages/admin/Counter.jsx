@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { inr as inrShared } from '../../components/admin/ui.jsx'
 import { useNavigate, useOutletContext } from 'react-router-dom'
 import {
   Printer, Plus, Receipt as ReceiptIcon, Search, User, X, IndianRupee, Loader2, AlertTriangle, Clock,
@@ -29,7 +30,7 @@ const CATS = ['All', 'Daily', 'Monthly', 'Long-Term', 'Occasion', 'Festival', 'V
 
 
 // ── Utility Functions ──
-const inr = (n) => '₹ ' + Number(n || 0).toLocaleString('en-IN')
+const inr = (n) => '₹ ' + inrShared(n).slice(1)   // the shared rule: paise shown as 2 decimals, Indian grouping (QA 2026-12-13)
 const todayISO = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) // Returns YYYY-MM-DD in IST
 const stampNow = () => stamp(new Date().toLocaleString('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }))
 const fmtDate = (d) => {
@@ -799,8 +800,8 @@ export default function Counter() {
                 <T>Devotee Details</T>
               </h3>
 
-              {/* Mobile + Name */}
-              <div className="grid grid-cols-2 gap-3">
+              {/* Mobile + Name — one under the other on a phone (2-18: the mobile box showed "900") */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="relative">
                   <label className="text-xs font-medium text-gray-600 mb-1 block"><T>Mobile</T> *</label>
                   <div className="flex">
@@ -953,7 +954,7 @@ export default function Counter() {
                   <button type="button" onClick={() => setOverPick(null)} className="text-amber-700 hover:text-red-600" aria-label={tr('Close')}><X size={14} /></button>
                 </div>
               )}
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-2">
                 {filtered.map((s) => {
                   const isSelected = selected.some(sel => sel.key === s.key)
                   const blocked = isSelected && blockedKeys.has(s.key)
@@ -971,7 +972,7 @@ export default function Counter() {
                         {isSelected && <Check size={10} className="text-white" />}
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className={`text-sm font-medium leading-tight truncate ${blocked ? 'text-red-700' : 'text-gray-800'}`}>{blocked && <AlertTriangle size={12} className="inline -mt-0.5 mr-1" />}{lang === 'te' && s.name_te ? s.name_te : s.pooja_name}</div>
+                        <div className={`text-sm font-medium leading-tight line-clamp-2 break-words ${blocked ? 'text-red-700' : 'text-gray-800'}`}>{blocked && <AlertTriangle size={12} className="inline -mt-0.5 mr-1" />}{lang === 'te' && s.name_te ? s.name_te : s.pooja_name}</div>
                         {held && <div className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-red-50 border border-red-300 text-red-700 text-[10px] font-semibold px-1.5 py-px"><span className="w-1.5 h-1.5 rounded-full bg-red-500" />{held}</div>}
                         <div className="flex items-center gap-1 mt-0.5">
                           <span className="text-[10px] text-gray-500">{tr(s.plan_name)}</span>

@@ -10,6 +10,7 @@ from ..database import get_db
 from ..models import DonationCategory
 from ..security import RequireModule, require_admin, log_action, client_ip
 from ..helpers import gen_code, next_code_seq
+from ..helpers import clean_text   # one input rule (QA 2026-12-13, group C)
 
 router = APIRouter(prefix="/api/donation-categories", tags=["donation-master"])
 read = RequireModule("Donations")   # category master edits are Administrator-only (require_admin)
@@ -37,12 +38,46 @@ def _stock_use(db: Session, c: DonationCategory) -> dict:
     }
 
 
+# ── The category form's checks on the server (QA 2026-12-13, 3-6): 422 / 409, never a 500 ──
+CATEGORY_TYPES = ("Cash", "Material", "Sponsorship")
+
+
+def _cat_name(db: Session, value, skip_id: int | None = None) -> str:
+    """Required, trimmed, at most 120 letters, and not the name of another category in any letter case:
+    donations are recorded under the name, so two categories with one name would mix their donations."""
+    name = clean_text(value, "Category name", max_len=120)
+    q = db.query(DonationCategory.id).filter(func.lower(DonationCategory.name) == name.lower())
+    if skip_id is not None:
+        q = q.filter(DonationCategory.id != skip_id)
+    if q.first():
+        raise HTTPException(409, "A donation category with this name already exists.")
+    return name
+
+
+def _cat_type(value) -> str:
+    if value not in CATEGORY_TYPES:
+        raise HTTPException(422, "Choose the type: Cash, Material or Sponsorship.")
+    return value
+
+
+def _cat_unit(value) -> str | None:
+    # a donation keeps the category's unit, and its own column holds 20 letters
+    return clean_text(value, "Unit", max_len=20, required=False)
+
+
 def _assert_category_change(db: Session, c: DonationCategory, body: dict) -> None:
     """Donations are recorded under the category's name (reports group by it; 80G goes by
     "Medical") — so a category with donations is not renamed: switch it off and create a new
     one (2026-11-15). Material stock is also counted by tracking and unit — those cannot
     change once stock exists."""
     from ..models import Donation
+    # A category with donations keeps its type: a Cash one turned Sponsorship would list "Cash Donation"
+    # rows and refuse new cash donations (QA 2026-12-13, 3-6)
+    if body.get("type") is not None and body["type"] != c.type:
+        used = db.query(func.count(Donation.id)).filter(Donation.fund == c.name).scalar() or 0
+        if used:
+            raise HTTPException(409, f"{used} donation(s) are recorded under '{c.name}' — its type cannot change. "
+                                     "Create a new category instead.")
     new_name = (body.get("name") or c.name).strip()
     if new_name != c.name and c.type != "Material":
         used = db.query(func.count(Donation.id)).filter(Donation.fund == c.name).scalar() or 0
@@ -138,15 +173,15 @@ def list_categories(q: str = "", type: str = "", status: str = "",
 
 @router.post("")
 def create_category(body: dict, request: Request, db: Session = Depends(get_db), user=Depends(require_admin)):
-    # Validate required name field
-    name = (body.get("name") or "").strip()
-    if not name:
-        raise HTTPException(400, "Category name is required")
+    # Validate everything before anything is written (QA 2026-12-13, 3-6); the code is always generated
+    name = _cat_name(db, body.get("name"))
+    typ = _cat_type(body.get("type", "Cash"))
+    unit = _cat_unit(body.get("unit"))
     # Use atomic counter to avoid duplicate code issues after deletions
     max_id = db.query(func.max(DonationCategory.id)).scalar() or 0
     seq = next_code_seq(db, "donation_category", max_id)
-    c = DonationCategory(code=body.get("code") or gen_code("CAT-", seq, 4), name=name,
-                         type=body.get("type", "Cash"), unit=body.get("unit"),
+    c = DonationCategory(code=gen_code("CAT-", seq, 4), name=name,
+                         type=typ, unit=unit,
                          quantity_required=bool(body.get("quantity_required")),
                          description=body.get("description"), active=body.get("active", True))
     _apply_tracking(c, {"tracking": "Quantity", **body} if c.type == "Material" else body)
@@ -160,6 +195,13 @@ def update_category(cid: int, body: dict, request: Request, db: Session = Depend
     c = db.get(DonationCategory, cid)
     if not c:
         raise HTTPException(404, "Category not found")
+    # Each field sent is checked like on create (QA 2026-12-13, 3-6: a blank rename was saved)
+    if "name" in body:
+        body["name"] = _cat_name(db, body["name"], skip_id=c.id)
+    if body.get("type") is not None:
+        _cat_type(body["type"])
+    if "unit" in body:
+        body["unit"] = _cat_unit(body["unit"])
     _assert_category_change(db, c, body)
     if body.get("auctionable") is False and c.auctionable is not False:
         from ..models import StockItem

@@ -194,7 +194,13 @@ export function ReportsView({ api, title, subtitle, middle, help, filters = [], 
   function setToday() { const t = today(); setStart(t); setEnd(t) }
   useEffect(() => { if (report) generate(report, start, end) }, [report, f1, f2, f3, f4]) // eslint-disable-line
 
-  function pickReport(name, cat) { setCategory(cat); setReport(name); setSorts([]) }
+  function pickReport(name, cat) {
+    setCategory(cat); setReport(name); setSorts([])
+    // phone / narrow screen: the result is below the whole list — bring it into view (QA 2026-12-13, 7-27)
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      setTimeout(() => document.getElementById('print-area')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60)
+    }
+  }
   function reset() { setStart(firstOfMonth()); setEnd(today()); setRq(''); setSorts([]); fSet.forEach((f) => f('')); if (cats[0]) { setCategory(cats[0].key); setReport(cats[0].reports[0]) } }
 
   const [exporting, setExporting] = useState(false)
@@ -202,15 +208,16 @@ export function ReportsView({ api, title, subtitle, middle, help, filters = [], 
   // took it; the Audit Trail records it (client, 2026-11-26)
   async function withHeading(format) {
     const g = gen || {}
-    const heading = await guardExport({ screen: tr(g.report || report || 'Report'), format,
-      start: g.start ? (result?.range?.start ?? g.start) : '', end: g.end ? (result?.range?.end ?? g.end) : '', count: result?.rows?.length || 0, user })
+    const heading = await guardExport({ screen: g.report || report || 'Report', format,   // English name: the Audit Trail accepts known screens only (7-19); the pop-up translates it
+      // blank From / To: the server used its default period (1st of the month → today) — say that, not "all dates" (QA 2026-12-13, 7-9)
+      start: result?.range?.start || g.start || '', end: result?.range?.end || g.end || '', count: result?.rows?.length || 0, user })
     if (heading == null) return null
     const columns = includeMobile(user) ? result.columns : (result.columns || []).filter((c) => c.key !== 'mobile')
     const fText = shownFilters.filter((f) => f.value).map((f) => f.options.find((o) => String(o.value) === f.value)?.label).filter(Boolean).join(' · ')
     return { ...result, columns, subtitle: [result.subtitle, fText, heading].filter(Boolean).join(' · ') }
   }
   async function exportExcel() {
-    if (!result || exporting) return
+    if (!result?.rows?.length || exporting) return
     const doc = await withHeading('Excel')
     if (!doc) return
     setExporting(true)
@@ -303,14 +310,14 @@ export function ReportsView({ api, title, subtitle, middle, help, filters = [], 
 
         <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden" id="print-area">
           <div className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100">
-            <div>
+            <div className="min-w-0">
               <h3 className="font-serif text-lg font-bold text-maroon-800">{result?.title ? tr(result.title) : tr('Select a report')}</h3>
               {result?.subtitle && <p className="text-[0.8125rem] text-gray-500 mt-0.5">{tr(result.subtitle)}</p>}
             </div>
-            <div className="flex items-center gap-2 no-print">
+            <div className="flex flex-wrap items-center gap-2 no-print shrink-0">
               {result?.columns?.some((c) => c.key === 'mobile') && <PrintMobileToggle />}
-              <button onClick={exportPdf} disabled={!result?.rows?.length} className="btn-outline !py-2 text-red-600 border-red-200 disabled:opacity-60"><FileText size={15} />{' '}<T>Export PDF</T></button>
-              <button onClick={exportExcel} disabled={exporting} className="btn-outline !py-2 text-emerald-700 border-emerald-200 disabled:opacity-60"><FileSpreadsheet size={15} /> {exporting ? tr('Exporting…') : tr('Export Excel')}</button>
+              <button onClick={exportPdf} disabled={!result?.rows?.length} className="btn-outline !py-2 whitespace-nowrap text-red-600 border-red-200 disabled:opacity-60"><FileText size={15} />{' '}<T>Export PDF</T></button>
+              <button onClick={exportExcel} disabled={!result?.rows?.length || exporting} className="btn-outline !py-2 whitespace-nowrap text-emerald-700 border-emerald-200 disabled:opacity-60"><FileSpreadsheet size={15} /> {exporting ? tr('Exporting…') : tr('Export Excel')}</button>
             </div>
           </div>
           {/* Click outside to close dropdown */}
@@ -368,12 +375,13 @@ export function ReportsView({ api, title, subtitle, middle, help, filters = [], 
                 )}
                 {!loading && !loadErr && result?.columns?.length > 0 && sortedRows.map((row, i) => (
                   <tr key={i} className="hover:bg-gray-50/60">
-                    {result.columns.map((c) => <td key={c.key} className={`px-5 py-3 ${NOWRAP.has(c.key) ? 'whitespace-nowrap ' : WIDE.has(c.key) ? 'min-w-[15rem] ' : ''}${c.type !== 'text' ? 'text-right tabular-nums text-gray-700' : 'text-gray-700'} ${c.key === result.columns[0].key ? 'font-medium text-gray-800' : ''}${noPrint(c)}`}>{cell(c, row)}</td>)}
+                    {result.columns.map((c) => <td key={c.key} className={`px-5 py-3 ${NOWRAP.has(c.key) || c.type === 'money' ? 'whitespace-nowrap ' : WIDE.has(c.key) ? 'min-w-[15rem] ' : ''}${c.type !== 'text' ? 'text-right tabular-nums text-gray-700' : 'text-gray-700'} ${c.key === result.columns[0].key ? 'font-medium text-gray-800' : ''}${noPrint(c)}`}>{cell(c, row)}</td>)}
                   </tr>
                 ))}
-                {!loading && !loadErr && result?.columns?.length > 0 && result?.total && (
+                {/* no Total row over an empty report (QA 2026-12-13, 7-20) */}
+                {!loading && !loadErr && result?.columns?.length > 0 && result?.total && sortedRows.length > 0 && (
                   <tr className="bg-amber-50/60 font-bold text-gray-800">
-                    {result.columns.map((c) => <td key={c.key} className={`px-5 py-3 ${c.type !== 'text' ? 'text-right tabular-nums' : ''}${noPrint(c)}`}>{cell(c, result.total, true)}</td>)}
+                    {result.columns.map((c) => <td key={c.key} className={`px-5 py-3 ${c.type !== 'text' ? 'text-right tabular-nums whitespace-nowrap' : ''}${noPrint(c)}`}>{cell(c, result.total, true)}</td>)}
                   </tr>
                 )}
                 {!loading && !loadErr && result && sortedRows.length === 0 && <tr><td colSpan={result.columns?.length || 1} className="px-5 py-12 text-center text-gray-600"><T>No records for the selected period.</T></td></tr>}
@@ -381,7 +389,7 @@ export function ReportsView({ api, title, subtitle, middle, help, filters = [], 
               </tbody>
             </table>
           </div>
-          {result?.rows && <div className="px-5 py-3.5 border-t border-gray-100 text-[0.8125rem] text-gray-500">{tr('Showing')} 1 {tr('to')} {sortedRows.length} {tr('of')} {sortedRows.length} {tr('records')}</div>}
+          {result?.rows && sortedRows.length > 0 && <div className="px-5 py-3.5 border-t border-gray-100 text-[0.8125rem] text-gray-500">{tr('Showing')} 1 {tr('to')} {sortedRows.length} {tr('of')} {sortedRows.length} {tr('records')}</div>}
         </div>
       </div>
     </div>

@@ -10,6 +10,7 @@ from ..database import get_db
 from ..models import (Booking, Donation, HundiCollection, Auction, Annadanam,
                       WasteSale, Devotee)
 from ..security import RequireModule
+from .. import money
 
 router = APIRouter(prefix="/api/analytics", tags=["analytics"])
 read = RequireModule("Reports")  # Anyone with Reports access can view analytics
@@ -73,9 +74,10 @@ def _comparison_periods(today: date, period: str):
 
 
 def _live_filters(model):
-    """Exclude voided/cancelled records for accurate stats."""
+    """The money rule every screen shares (app/money.py, QA 2026-12-13 group D) as SQL filters for the
+    breakdown / top lists. Date filters are added by the caller."""
     if model is Donation:
-        return (Donation.voided.isnot(True),)
+        return (money.donation_live(),)
     if model is Annadanam:
         return (Annadanam.voided.isnot(True),)
     if model is HundiCollection:   # money counted only once the committee verified it
@@ -83,69 +85,76 @@ def _live_filters(model):
     if model is Auction:   # money counted once paid (2026-11-15)
         return (Auction.status != "Void", Auction.payment_status == "Paid")
     if model is WasteSale:
-        return (WasteSale.status == "Paid",)
-    if model is Booking:
-        return (Booking.payment_status == "Paid", Booking.status != "Cancelled")
+        return (money.waste_live(),)
+    if model is Booking:   # paid, even if cancelled later — as Daily Closing (QA 2026-12-13, 7-4)
+        return (Booking.payment_status == "Paid",)
     return ()
 
 
-@router.get("/trends")
-def get_trends(
-    metric: Literal["all", "pooja", "donation", "hundi", "auction", "annadanam", "waste"] = "all",
-    granularity: Literal["daily", "weekly", "monthly"] = "daily",
-    start: str = "", end: str = "",
-    db: Session = Depends(get_db), user=Depends(read)
-):
-    """Get time-series trends for revenue metrics.
+# Every money head shown on Analytics (Open Sale too — QA 2026-12-13, 7-5)
+METRICS = ("pooja", "donation", "hundi", "auction", "annadanam", "waste", "open_sale")
+MetricName = Literal["all", "pooja", "donation", "hundi", "auction", "annadanam", "waste", "open_sale"]
 
-    Returns data points with counts and amounts for charting.
-    """
+
+def _range(start: str, end: str):
     s = _parse_date(start) or (ist_today() - timedelta(days=30))
     e = _parse_date(end) or ist_today()
     if s > e:
         s, e = e, s
+    return s, e
 
-    def get_data_points(model, amount_col, date_col=None):
-        """Generate aggregated data points for a model."""
-        date_col = date_col or model.created_at
-        filters = (ist_day(date_col) >= s, ist_day(date_col) <= e, *_live_filters(model))
 
-        # Grouped by IST day in SQL (works on Postgres and SQLite); weeks and months
-        # are then bucketed here from those IST dates — never from UTC created_at.
-        rows = (db.query(
-            ist_day(date_col).label('period'),
-            func.count(model.id).label('count'),
-            func.coalesce(func.sum(amount_col), 0).label('amount')
-        ).filter(*filters)
-         .group_by(ist_day(date_col))
-         .order_by(ist_day(date_col))
-         .all())
-        daily = [(_as_date(r.period), int(r.count), float(r.amount)) for r in rows]
+def _daily(recs, head: str) -> list[tuple[date, int, float]]:
+    """(IST day, count, amount) rows of one head, in day order."""
+    acc: dict[date, list] = {}
+    for r in recs:
+        if r.head == head and r.day:
+            b = acc.setdefault(r.day, [0, 0.0])
+            b[0] += 1
+            b[1] += float(r.amount)
+    return [(d, c, a) for d, (c, a) in sorted(acc.items())]
+
+
+def _stats(recs) -> dict:
+    """{head: {count, amount}} for every metric."""
+    out = {k: {"count": 0, "amount": 0.0} for k in METRICS}
+    for r in recs:
+        out[r.head]["count"] += 1
+        out[r.head]["amount"] += float(r.amount)
+    return out
+
+
+def _previous_range(s: date, e: date) -> tuple[date, date]:
+    """The range of the same length just before [s, e] (1–30 Nov → 2–31 Oct)."""
+    span = (e - s).days + 1
+    return s - timedelta(days=span), s - timedelta(days=1)
+
+
+@router.get("/trends")
+def get_trends(
+    metric: MetricName = "all",
+    granularity: Literal["daily", "weekly", "monthly"] = "daily",
+    start: str = "", end: str = "",
+    db: Session = Depends(get_db), user=Depends(read)
+):
+    """Time-series of money collected per head (app/money.py), by IST day; weeks and months are
+    bucketed from those IST days."""
+    s, e = _range(start, end)
+    heads = METRICS if metric == "all" else (metric,)
+    recs = money.records(db, s, e, heads)
+
+    def points(head):
+        daily = _daily(recs, head)
         if granularity == "daily":
             return [{"date": str(d), "count": c, "amount": a} for d, c, a in daily]
         return _bucket(daily, granularity)
 
     result = {"range": {"start": str(s), "end": str(e)}, "granularity": granularity, "metric": metric}
-
     if metric == "all":
-        result["pooja"] = get_data_points(Booking, Booking.amount)
-        result["donation"] = get_data_points(Donation, Donation.amount)
-        result["hundi"] = get_data_points(HundiCollection, HundiCollection.counted_amount)
-        result["auction"] = get_data_points(Auction, Auction.current_amount)
-        result["annadanam"] = get_data_points(Annadanam, Annadanam.amount)
-        result["waste"] = get_data_points(WasteSale, WasteSale.amount)
+        for k in METRICS:
+            result[k] = points(k)
     else:
-        model_map = {
-            "pooja": (Booking, Booking.amount),
-            "donation": (Donation, Donation.amount),
-            "hundi": (HundiCollection, HundiCollection.counted_amount),
-            "auction": (Auction, Auction.current_amount),
-            "annadanam": (Annadanam, Annadanam.amount),
-            "waste": (WasteSale, WasteSale.amount),
-        }
-        model, amount_col = model_map[metric]
-        result["data"] = get_data_points(model, amount_col)
-
+        result["data"] = points(metric)
     return result
 
 
@@ -156,105 +165,72 @@ def get_breakdown(
     start: str = "", end: str = "",
     db: Session = Depends(get_db), user=Depends(read)
 ):
-    """Get breakdown of a metric by a specific dimension."""
-    s = _parse_date(start) or (ist_today() - timedelta(days=30))
-    e = _parse_date(end) or ist_today()
-    if s > e:
-        s, e = e, s
-
+    """Breakdown of a money head by a dimension — the same money as everywhere else."""
+    s, e = _range(start, end)
     result = {"range": {"start": str(s), "end": str(e)}, "metric": metric, "dimension": dimension, "items": []}
 
-    if metric == "donation":
-        filters = (ist_day(Donation.created_at) >= s, ist_day(Donation.created_at) <= e, *_live_filters(Donation))
+    def items(pairs, default):
+        agg: dict = {}
+        for label, amt in pairs:
+            b = agg.setdefault(label or default, [0, 0.0])
+            b[0] += 1
+            b[1] += amt
+        rows = sorted(agg.items(), key=lambda x: -x[1][1])
+        total = sum(a for _, (_, a) in rows) or 1
+        return [{"label": k, "count": c, "amount": a, "pct": round(a / total * 100, 1)} for k, (c, a) in rows]
+
+    if metric == "donation" and dimension in ("category", "fund", "type", "mode"):
+        recs = money.records(db, s, e, ["donation"])
         if dimension in ("category", "fund"):
-            rows = (db.query(Donation.fund, func.count(Donation.id), func.coalesce(func.sum(Donation.amount), 0))
-                    .filter(*filters).group_by(Donation.fund)
-                    .order_by(func.sum(Donation.amount).desc()).all())
-            total = sum(float(a) for _, _, a in rows) or 1
-            result["items"] = [{"label": f or "Uncategorized", "count": int(c), "amount": float(a), "pct": round(float(a) / total * 100, 1)} for f, c, a in rows]
+            result["items"] = items(((r.obj.fund, float(r.amount)) for r in recs), "Uncategorized")
         elif dimension == "type":
-            rows = (db.query(Donation.donation_type, func.count(Donation.id), func.coalesce(func.sum(Donation.amount), 0))
-                    .filter(*filters).group_by(Donation.donation_type)
-                    .order_by(func.sum(Donation.amount).desc()).all())
-            total = sum(float(a) for _, _, a in rows) or 1
-            result["items"] = [{"label": t or "Cash", "count": int(c), "amount": float(a), "pct": round(float(a) / total * 100, 1)} for t, c, a in rows]
-        elif dimension == "mode":
-            rows = (db.query(Donation.mode, func.count(Donation.id), func.coalesce(func.sum(Donation.amount), 0))
-                    .filter(*filters).group_by(Donation.mode)
-                    .order_by(func.sum(Donation.amount).desc()).all())
-            total = sum(float(a) for _, _, a in rows) or 1
-            result["items"] = [{"label": m or "Cash", "count": int(c), "amount": float(a), "pct": round(float(a) / total * 100, 1)} for m, c, a in rows]
+            result["items"] = items(((r.obj.donation_type, float(r.amount)) for r in recs), "Cash")
+        else:
+            result["items"] = items(((money.mode_group(r.mode), float(r.amount)) for r in recs), "Cash")
+    elif metric == "pooja" and dimension in ("category", "plan", "pooja"):
+        recs = money.records(db, s, e, ["pooja"])
+        attr, default = {"category": ("category", "General"), "plan": ("plan_name", "One-Time"),
+                         "pooja": ("seva_name", "")}[dimension]
+        result["items"] = items(((getattr(r.obj, attr), float(r.amount)) for r in recs), default)
+        if dimension == "pooja":
+            result["items"] = result["items"][:15]
+    elif metric == "hundi" and dimension == "status":
+        # every count but the voided ones, by collection date — its CASH part (valuables are not money)
+        rows = (db.query(HundiCollection).filter(HundiCollection.collected_on.between(s, e),
+                                                 HundiCollection.verification_status != "Voided").all())
+        result["items"] = items(((h.verification_status, float(money.hundi_split(h)[0])) for h in rows), "Pending")
+    elif metric == "waste" and dimension == "material":
+        recs = money.records(db, s, e, ["waste"])
+        agg: dict = {}
+        for r in recs:
+            b = agg.setdefault(r.obj.material, [0, 0.0, 0.0])
+            b[0] += 1; b[1] += float(r.amount); b[2] += float(r.obj.weight_kg or 0)
+        total = sum(v[1] for v in agg.values()) or 1
+        result["items"] = [{"label": m, "count": c, "amount": a, "weight": w, "pct": round(a / total * 100, 1)}
+                           for m, (c, a, w) in sorted(agg.items(), key=lambda x: -x[1][1])]
 
-    elif metric == "pooja":
-        filters = (ist_day(Booking.created_at) >= s, ist_day(Booking.created_at) <= e, *_live_filters(Booking))
-        if dimension == "category":
-            rows = (db.query(Booking.category, func.count(Booking.id), func.coalesce(func.sum(Booking.amount), 0))
-                    .filter(*filters).group_by(Booking.category)
-                    .order_by(func.sum(Booking.amount).desc()).all())
-            total = sum(float(a) for _, _, a in rows) or 1
-            result["items"] = [{"label": c or "General", "count": int(cnt), "amount": float(a), "pct": round(float(a) / total * 100, 1)} for c, cnt, a in rows]
-        elif dimension == "plan":
-            rows = (db.query(Booking.plan_name, func.count(Booking.id), func.coalesce(func.sum(Booking.amount), 0))
-                    .filter(*filters).group_by(Booking.plan_name)
-                    .order_by(func.sum(Booking.amount).desc()).all())
-            total = sum(float(a) for _, _, a in rows) or 1
-            result["items"] = [{"label": p or "One-Time", "count": int(c), "amount": float(a), "pct": round(float(a) / total * 100, 1)} for p, c, a in rows]
-        elif dimension == "pooja":
-            rows = (db.query(Booking.seva_name, func.count(Booking.id), func.coalesce(func.sum(Booking.amount), 0))
-                    .filter(*filters).group_by(Booking.seva_name)
-                    .order_by(func.sum(Booking.amount).desc()).limit(15).all())
-            total = sum(float(a) for _, _, a in rows) or 1
-            result["items"] = [{"label": n, "count": int(c), "amount": float(a), "pct": round(float(a) / total * 100, 1)} for n, c, a in rows]
-
-    elif metric == "hundi":
-        filters = (ist_day(HundiCollection.created_at) >= s, ist_day(HundiCollection.created_at) <= e,
-                   HundiCollection.verification_status != "Voided")
-        if dimension == "status":
-            rows = (db.query(HundiCollection.verification_status, func.count(HundiCollection.id), func.coalesce(func.sum(HundiCollection.counted_amount), 0))
-                    .filter(*filters).group_by(HundiCollection.verification_status)
-                    .order_by(func.sum(HundiCollection.counted_amount).desc()).all())
-            total = sum(float(a) for _, _, a in rows) or 1
-            result["items"] = [{"label": st or "Pending", "count": int(c), "amount": float(a), "pct": round(float(a) / total * 100, 1)} for st, c, a in rows]
-
-    elif metric == "waste":
-        filters = (ist_day(WasteSale.created_at) >= s, ist_day(WasteSale.created_at) <= e, *_live_filters(WasteSale))
-        if dimension == "material":
-            rows = (db.query(WasteSale.material, func.count(WasteSale.id), func.coalesce(func.sum(WasteSale.amount), 0), func.coalesce(func.sum(WasteSale.weight_kg), 0))
-                    .filter(*filters).group_by(WasteSale.material)
-                    .order_by(func.sum(WasteSale.amount).desc()).all())
-            total = sum(float(a) for _, _, a, _ in rows) or 1
-            result["items"] = [{"label": m, "count": int(c), "amount": float(a), "weight": float(w), "pct": round(float(a) / total * 100, 1)} for m, c, a, w in rows]
-
-    # Calculate totals
     result["total_count"] = sum(i.get("count", 0) for i in result["items"])
     result["total_amount"] = sum(i.get("amount", 0) for i in result["items"])
-
     return result
+
+
+def _growth(current, previous):
+    """% change; None when the previous period had nothing (the screen shows "—" / "New")."""
+    return money.growth_pct(current, previous)
 
 
 @router.get("/comparison")
 def get_comparison(
-    metric: Literal["all", "pooja", "donation", "hundi", "auction", "annadanam", "waste"] = "all",
+    metric: MetricName = "all",
     period: Literal["day", "week", "month", "year"] = "month",
     db: Session = Depends(get_db), user=Depends(read)
 ):
-    """Compare current period with previous period."""
+    """Compare the current period so far with the same days of the previous one."""
     today = ist_today()
-
     current_start, current_end, prev_start, prev_end = _comparison_periods(today, period)
-
-    def get_period_stats(model, amount_col, start_dt, end_dt):
-        filters = (ist_day(model.created_at) >= start_dt, ist_day(model.created_at) <= end_dt, *_live_filters(model))
-        row = db.query(
-            func.count(model.id).label('count'),
-            func.coalesce(func.sum(amount_col), 0).label('amount')
-        ).filter(*filters).first()
-        return {"count": int(row.count or 0), "amount": float(row.amount or 0)}
-
-    def calc_growth(current, previous):
-        if previous == 0:
-            return 100.0 if current > 0 else 0.0
-        return round((current - previous) / previous * 100, 2)
+    heads = METRICS if metric == "all" else (metric,)
+    curr_all = _stats(money.records(db, current_start, current_end, heads))
+    prev_all = _stats(money.records(db, prev_start, prev_end, heads))
 
     result = {
         "period": period,
@@ -262,46 +238,17 @@ def get_comparison(
         "previous": {"start": str(prev_start), "end": str(prev_end)},
         "metrics": {}
     }
-
-    metrics_config = {
-        "pooja": (Booking, Booking.amount),
-        "donation": (Donation, Donation.amount),
-        "hundi": (HundiCollection, HundiCollection.counted_amount),
-        "auction": (Auction, Auction.current_amount),
-        "annadanam": (Annadanam, Annadanam.amount),
-        "waste": (WasteSale, WasteSale.amount),
-    }
-
+    for key in heads:
+        curr, prev = curr_all[key], prev_all[key]
+        result["metrics"][key] = {
+            "current": curr, "previous": prev,
+            "growth_count": _growth(curr["count"], prev["count"]),
+            "growth_amount": _growth(curr["amount"], prev["amount"]),
+        }
     if metric == "all":
-        total_current = 0
-        total_previous = 0
-        for key, (model, amount_col) in metrics_config.items():
-            curr = get_period_stats(model, amount_col, current_start, current_end)
-            prev = get_period_stats(model, amount_col, prev_start, prev_end)
-            result["metrics"][key] = {
-                "current": curr,
-                "previous": prev,
-                "growth_count": calc_growth(curr["count"], prev["count"]),
-                "growth_amount": calc_growth(curr["amount"], prev["amount"]),
-            }
-            total_current += curr["amount"]
-            total_previous += prev["amount"]
-        result["total"] = {
-            "current_amount": total_current,
-            "previous_amount": total_previous,
-            "growth": calc_growth(total_current, total_previous)
-        }
-    else:
-        model, amount_col = metrics_config[metric]
-        curr = get_period_stats(model, amount_col, current_start, current_end)
-        prev = get_period_stats(model, amount_col, prev_start, prev_end)
-        result["metrics"][metric] = {
-            "current": curr,
-            "previous": prev,
-            "growth_count": calc_growth(curr["count"], prev["count"]),
-            "growth_amount": calc_growth(curr["amount"], prev["amount"]),
-        }
-
+        tc = sum(curr_all[k]["amount"] for k in METRICS)
+        tp = sum(prev_all[k]["amount"] for k in METRICS)
+        result["total"] = {"current_amount": tc, "previous_amount": tp, "growth": _growth(tc, tp)}
     return result
 
 
@@ -312,44 +259,35 @@ def get_top_performers(
     start: str = "", end: str = "",
     db: Session = Depends(get_db), user=Depends(read)
 ):
-    """Get top performers by revenue."""
-    s = _parse_date(start) or (ist_today() - timedelta(days=30))
-    e = _parse_date(end) or ist_today()
-    if s > e:
-        s, e = e, s
-
+    """Top performers by money collected in the period."""
+    s, e = _range(start, end)
     result = {"range": {"start": str(s), "end": str(e)}, "type": type, "items": []}
 
+    def top(pairs):
+        agg: dict = {}
+        for key, amt, extra in pairs:
+            b = agg.setdefault(key, [0, 0.0, 0.0])
+            b[0] += 1; b[1] += amt; b[2] += extra
+        return sorted(agg.items(), key=lambda x: -x[1][1])[:limit]
+
     if type == "poojas":
-        filters = (ist_day(Booking.created_at) >= s, ist_day(Booking.created_at) <= e, *_live_filters(Booking))
-        rows = (db.query(Booking.seva_name, func.count(Booking.id), func.coalesce(func.sum(Booking.amount), 0))
-                .filter(*filters).group_by(Booking.seva_name)
-                .order_by(func.sum(Booking.amount).desc()).limit(limit).all())
-        result["items"] = [{"rank": i+1, "name": n, "count": int(c), "amount": float(a)} for i, (n, c, a) in enumerate(rows)]
-
+        rows = top((r.obj.seva_name, float(r.amount), 0) for r in money.records(db, s, e, ["pooja"]))
+        result["items"] = [{"rank": i + 1, "name": n, "count": c, "amount": a} for i, (n, (c, a, _)) in enumerate(rows)]
     elif type == "donations":
-        filters = (ist_day(Donation.created_at) >= s, ist_day(Donation.created_at) <= e, *_live_filters(Donation))
-        rows = (db.query(Donation.fund, func.count(Donation.id), func.coalesce(func.sum(Donation.amount), 0))
-                .filter(*filters).group_by(Donation.fund)
-                .order_by(func.sum(Donation.amount).desc()).limit(limit).all())
-        result["items"] = [{"rank": i+1, "name": f or "General", "count": int(c), "amount": float(a)} for i, (f, c, a) in enumerate(rows)]
-
+        rows = top((r.obj.fund or "General", float(r.amount), 0) for r in money.records(db, s, e, ["donation"]))
+        result["items"] = [{"rank": i + 1, "name": f, "count": c, "amount": a} for i, (f, (c, a, _)) in enumerate(rows)]
     elif type == "devotees":
         # Top devotees by pooja booking spend in the period
         rows = (db.query(Devotee.name, Devotee.code, func.coalesce(func.sum(Booking.amount), 0))
                 .join(Booking, Booking.devotee_id == Devotee.id)
-                .filter(ist_day(Booking.created_at) >= s, ist_day(Booking.created_at) <= e, *_live_filters(Booking))
+                .filter(*money.booking_filter(s, e))
                 .group_by(Devotee.id, Devotee.name, Devotee.code)
                 .order_by(func.sum(Booking.amount).desc()).limit(limit).all())
-        result["items"] = [{"rank": i+1, "name": n, "code": c, "amount": float(a)} for i, (n, c, a) in enumerate(rows)]
-
+        result["items"] = [{"rank": i + 1, "name": n, "code": c, "amount": float(a)} for i, (n, c, a) in enumerate(rows)]
     elif type == "materials":
-        filters = (ist_day(WasteSale.created_at) >= s, ist_day(WasteSale.created_at) <= e, *_live_filters(WasteSale))
-        rows = (db.query(WasteSale.material, func.count(WasteSale.id), func.coalesce(func.sum(WasteSale.amount), 0), func.coalesce(func.sum(WasteSale.weight_kg), 0))
-                .filter(*filters).group_by(WasteSale.material)
-                .order_by(func.sum(WasteSale.amount).desc()).limit(limit).all())
-        result["items"] = [{"rank": i+1, "name": m, "count": int(c), "amount": float(a), "weight": float(w)} for i, (m, c, a, w) in enumerate(rows)]
-
+        rows = top((r.obj.material, float(r.amount), float(r.obj.weight_kg or 0)) for r in money.records(db, s, e, ["waste"]))
+        result["items"] = [{"rank": i + 1, "name": m, "count": c, "amount": a, "weight": w}
+                           for i, (m, (c, a, w)) in enumerate(rows)]
     return result
 
 
@@ -359,56 +297,42 @@ def get_payment_modes(
     start: str = "", end: str = "",
     db: Session = Depends(get_db), user=Depends(read)
 ):
-    """Analyze payment mode distribution (Cash vs UPI) over time."""
-    s = _parse_date(start) or (ist_today() - timedelta(days=30))
-    e = _parse_date(end) or ist_today()
-    if s > e:
-        s, e = e, s
-
-    # Combine all payment sources
-    # Bookings have payment_method, Donations have mode
-    result = {"range": {"start": str(s), "end": str(e)}, "granularity": granularity}
-
-    # Get overall split
-    booking_cash = float(db.query(func.coalesce(func.sum(Booking.amount), 0))
-                         .filter(ist_day(Booking.created_at) >= s, ist_day(Booking.created_at) <= e,
-                                 Booking.payment_method == "Cash", *_live_filters(Booking)).scalar() or 0)
-    booking_upi = float(db.query(func.coalesce(func.sum(Booking.amount), 0))
-                        .filter(ist_day(Booking.created_at) >= s, ist_day(Booking.created_at) <= e,
-                                Booking.payment_method.in_(["UPI", "UPI/QR Code", "Online"]), *_live_filters(Booking)).scalar() or 0)
-
-    donation_cash = float(db.query(func.coalesce(func.sum(Donation.amount), 0))
-                          .filter(ist_day(Donation.created_at) >= s, ist_day(Donation.created_at) <= e,
-                                  Donation.mode == "Cash", *_live_filters(Donation)).scalar() or 0)
-    donation_upi = float(db.query(func.coalesce(func.sum(Donation.amount), 0))
-                         .filter(ist_day(Donation.created_at) >= s, ist_day(Donation.created_at) <= e,
-                                 Donation.mode.in_(["UPI", "UPI/QR Code"]), *_live_filters(Donation)).scalar() or 0)
-
-    total_cash = booking_cash + donation_cash
-    total_upi = booking_upi + donation_upi
-    total = total_cash + total_upi or 1
-
+    """Money collected by payment mode — EVERY head (hundi cash counts as Cash) and every mode
+    (Cash, Online/UPI, Card, Cheque, Bank Transfer), so the total equals the money total
+    (QA 2026-12-13, 7-13). `cash` / `upi` keep the two-way split (upi = everything not cash)."""
+    s, e = _range(start, end)
+    recs = money.records(db, s, e)
+    modes = {m: {"count": 0, "amount": 0.0} for m in money.MODES}
+    for r in recs:
+        modes[r.group]["count"] += 1
+        modes[r.group]["amount"] += float(r.amount)
+    total = sum(m["amount"] for m in modes.values())
+    cash = modes["Cash"]["amount"]
+    upi = total - cash
+    pct = lambda v: round(v / total * 100, 1) if total else 0.0
+    result = {"range": {"start": str(s), "end": str(e)}, "granularity": granularity, "includes_hundi": True}
     result["summary"] = {
-        "cash": {"amount": total_cash, "pct": round(total_cash / total * 100, 1)},
-        "upi": {"amount": total_upi, "pct": round(total_upi / total * 100, 1)},
-        "total": total_cash + total_upi
+        "cash": {"amount": cash, "pct": pct(cash)},
+        "upi": {"amount": upi, "pct": pct(upi)},
+        "total": total,
+        "modes": [{"mode": m, "count": v["count"], "amount": v["amount"], "pct": pct(v["amount"])}
+                  for m, v in modes.items() if v["count"] or v["amount"]],
     }
-
-    # Time series for payment modes (bookings only for simplicity)
+    days: dict = {}
+    for r in recs:
+        if not r.day:
+            continue
+        b = days.setdefault(r.day, {"cash": 0.0, "upi": 0.0})
+        b["cash" if r.cash else "upi"] += float(r.amount)
     if granularity == "daily":
-        rows = (db.query(
-            ist_day(Booking.created_at).label('period'),
-            func.coalesce(func.sum(case((Booking.payment_method == "Cash", Booking.amount), else_=0)), 0).label('cash'),
-            func.coalesce(func.sum(case((Booking.payment_method.in_(["UPI", "UPI/QR Code", "Online"]), Booking.amount), else_=0)), 0).label('upi')
-        ).filter(ist_day(Booking.created_at) >= s, ist_day(Booking.created_at) <= e, *_live_filters(Booking))
-         .group_by(ist_day(Booking.created_at))
-         .order_by(ist_day(Booking.created_at))
-         .all())
-        result["trend"] = [{"date": str(r.period), "cash": float(r.cash), "upi": float(r.upi)} for r in rows]
+        result["trend"] = [{"date": str(d), **v} for d, v in sorted(days.items())]
     else:
-        # For weekly/monthly, use simpler aggregation
-        result["trend"] = []
-
+        out: dict = {}
+        for d, v in sorted(days.items()):
+            k = _period_label(d, granularity)
+            b = out.setdefault(k, {"date": k, "cash": 0.0, "upi": 0.0})
+            b["cash"] += v["cash"]; b["upi"] += v["upi"]
+        result["trend"] = [out[k] for k in sorted(out)]
     return result
 
 
@@ -417,51 +341,30 @@ def get_hundi_funnel(
     start: str = "", end: str = "",
     db: Session = Depends(get_db), user=Depends(read)
 ):
-    """Get hundi collection pipeline: Collected → Verified → Deposited."""
-    s = _parse_date(start) or (ist_today() - timedelta(days=30))
-    e = _parse_date(end) or ist_today()
-    if s > e:
-        s, e = e, s
+    """Hundi pipeline: Collected → Verified → Deposited, by COLLECTION date (as Daily Closing and the
+    hundi register), in CASH — the valuables go to the vault and are given on their own."""
+    s, e = _range(start, end)
+    rows = (db.query(HundiCollection).filter(HundiCollection.collected_on.between(s, e),
+                                             HundiCollection.verification_status != "Voided").all())
 
-    filters = (ist_day(HundiCollection.created_at) >= s, ist_day(HundiCollection.created_at) <= e,
-               HundiCollection.verification_status != "Voided")
+    def agg(pred):
+        sel = [h for h in rows if pred(h)]
+        return {"count": len(sel), "amount": float(sum(money.hundi_split(h)[0] for h in sel))}
 
-    # Total collected
-    total = db.query(func.count(HundiCollection.id), func.coalesce(func.sum(HundiCollection.counted_amount), 0)).filter(*filters).first()
-
-    # Verified (including deposited)
-    verified = db.query(func.count(HundiCollection.id), func.coalesce(func.sum(HundiCollection.counted_amount), 0)).filter(
-        *filters, HundiCollection.verification_status == "Verified"
-    ).first()
-
-    # Deposited
-    deposited = db.query(func.count(HundiCollection.id), func.coalesce(func.sum(HundiCollection.counted_amount), 0)).filter(
-        *filters, HundiCollection.deposit_status == "Deposited"
-    ).first()
-
-    # Pending at each stage
-    pending_verification = db.query(func.count(HundiCollection.id), func.coalesce(func.sum(HundiCollection.counted_amount), 0)).filter(
-        *filters, HundiCollection.verification_status == "Pending Verification"
-    ).first()
-
-    pending_deposit = db.query(func.count(HundiCollection.id), func.coalesce(func.sum(HundiCollection.counted_amount), 0)).filter(
-        *filters, HundiCollection.verification_status == "Verified", HundiCollection.deposit_status != "Deposited"
-    ).first()
-
+    collected = agg(lambda h: True)
+    verified = agg(lambda h: h.verification_status == "Verified")
+    deposited = agg(lambda h: h.deposit_status == "Deposited")
     return {
         "range": {"start": str(s), "end": str(e)},
-        "funnel": {
-            "collected": {"count": int(total[0] or 0), "amount": float(total[1] or 0)},
-            "verified": {"count": int(verified[0] or 0), "amount": float(verified[1] or 0)},
-            "deposited": {"count": int(deposited[0] or 0), "amount": float(deposited[1] or 0)},
-        },
+        "funnel": {"collected": collected, "verified": verified, "deposited": deposited},
         "pending": {
-            "verification": {"count": int(pending_verification[0] or 0), "amount": float(pending_verification[1] or 0)},
-            "deposit": {"count": int(pending_deposit[0] or 0), "amount": float(pending_deposit[1] or 0)},
+            "verification": agg(lambda h: h.verification_status == "Pending Verification"),
+            "deposit": agg(lambda h: h.verification_status == "Verified" and h.deposit_status != "Deposited"),
         },
+        "valuables": money.hundi_valuables(db, s, e),   # ₹ estimate, not money
         "conversion": {
-            "collected_to_verified": round(int(verified[0] or 0) / max(int(total[0] or 0), 1) * 100, 1),
-            "verified_to_deposited": round(int(deposited[0] or 0) / max(int(verified[0] or 0), 1) * 100, 1),
+            "collected_to_verified": round(verified["count"] / max(collected["count"], 1) * 100, 1),
+            "verified_to_deposited": round(deposited["count"] / max(verified["count"], 1) * 100, 1),
         }
     }
 
@@ -471,50 +374,31 @@ def get_analytics_summary(
     start: str = "", end: str = "",
     db: Session = Depends(get_db), user=Depends(read)
 ):
-    """Get a comprehensive summary of all metrics for the period."""
-    s = _parse_date(start) or (ist_today() - timedelta(days=30))
-    e = _parse_date(end) or ist_today()
-    if s > e:
-        s, e = e, s
+    """Money collected per head for the period (app/money.py — the same figures as Daily Closing and
+    Consolidated Summary), each compared with the previous range of the same length (QA 2026-12-13,
+    7-11: the tile's amount and its % now cover the same selected range)."""
+    s, e = _range(start, end)
+    ps, pe = _previous_range(s, e)
+    cur = _stats(money.records(db, s, e))
+    prev = _stats(money.records(db, ps, pe))
+    total_revenue = sum(cur[k]["amount"] for k in METRICS)
+    total_transactions = sum(cur[k]["count"] for k in METRICS)
+    prev_total = sum(prev[k]["amount"] for k in METRICS)
+    metrics = {k: {**cur[k], "previous_amount": prev[k]["amount"], "previous_count": prev[k]["count"],
+                   "growth_amount": _growth(cur[k]["amount"], prev[k]["amount"])} for k in METRICS}
 
-    def get_stats(model, amount_col):
-        filters = (ist_day(model.created_at) >= s, ist_day(model.created_at) <= e, *_live_filters(model))
-        row = db.query(func.count(model.id), func.coalesce(func.sum(amount_col), 0)).filter(*filters).first()
-        return {"count": int(row[0] or 0), "amount": float(row[1] or 0)}
-
-    pooja = get_stats(Booking, Booking.amount)
-    donation = get_stats(Donation, Donation.amount)
-    hundi = get_stats(HundiCollection, HundiCollection.counted_amount)
-    auction = get_stats(Auction, Auction.current_amount)
-    annadanam = get_stats(Annadanam, Annadanam.amount)
-    waste = get_stats(WasteSale, WasteSale.amount)
-
-    total_revenue = pooja["amount"] + donation["amount"] + hundi["amount"] + auction["amount"] + annadanam["amount"] + waste["amount"]
-    total_transactions = pooja["count"] + donation["count"] + hundi["count"] + auction["count"] + annadanam["count"] + waste["count"]
-
-    # Devotee stats
     new_devotees = db.query(func.count(Devotee.id)).filter(ist_day(Devotee.created_at) >= s, ist_day(Devotee.created_at) <= e).scalar() or 0
 
     return {
         "range": {"start": str(s), "end": str(e)},
+        "previous": {"start": str(ps), "end": str(pe)},
         "total_revenue": total_revenue,
         "total_transactions": total_transactions,
         "avg_transaction": round(total_revenue / max(total_transactions, 1), 2),
+        "previous_revenue": prev_total,
+        "growth": _growth(total_revenue, prev_total),
         "new_devotees": int(new_devotees),
-        "metrics": {
-            "pooja": pooja,
-            "donation": donation,
-            "hundi": hundi,
-            "auction": auction,
-            "annadanam": annadanam,
-            "waste": waste,
-        },
-        "revenue_share": {
-            "pooja": round(pooja["amount"] / max(total_revenue, 1) * 100, 1),
-            "donation": round(donation["amount"] / max(total_revenue, 1) * 100, 1),
-            "hundi": round(hundi["amount"] / max(total_revenue, 1) * 100, 1),
-            "auction": round(auction["amount"] / max(total_revenue, 1) * 100, 1),
-            "annadanam": round(annadanam["amount"] / max(total_revenue, 1) * 100, 1),
-            "waste": round(waste["amount"] / max(total_revenue, 1) * 100, 1),
-        }
+        "metrics": metrics,
+        "hundi_valuables": money.hundi_valuables(db, s, e),   # ₹ estimate — not in total_revenue
+        "revenue_share": {k: round(cur[k]["amount"] / max(total_revenue, 1) * 100, 1) for k in METRICS},
     }
