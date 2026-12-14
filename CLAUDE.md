@@ -37,8 +37,9 @@ Do NOT implement any of them until the user explicitly confirms. When they reply
      Festival Pricing tab removed with it (festival fees live in Pooja Master).
    - Written into `docs/PSBT-FLOWS-AND-RULES` (.html + .pdf, 2026-12-11): sections 1 (six fixed roles, access
      from the role, who approves), 3.8 (festival fees), 5 (hundi members) and 13 (users and masters).
-     That doc still has OLDER stale parts not touched here: Print and Send, Poojari "mark performed",
-     Festival Master, two-member hundi wording in 12 — fix when asked.
+     The older stale parts were fixed 2026-12-15: 3.4–3.6 / 3.9 (print only, the clock closes a time; performed
+     recorded automatically; Verify Ticket only checks), 3.8 festival seasons in Pooja Master, role cards + matrix,
+     12 Live Alerts rewritten from `staff_alerts.py` (one chosen member, Open Sale, Medical goods → Stores).
    - **Officers (2026-12-12, user decision, changed the same day): a ROLE with NO login.** Officer is the 7th fixed
      role (`security.OFFICER`, no modules, shown in Role & Access for clarity — its switches are locked). The Admin adds an
      officer in User Management like any user, role "Officer": no email / password / 2FA, mobile optional; login and every
