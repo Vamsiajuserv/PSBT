@@ -6,6 +6,7 @@ Administrator may override. Run from backend/:
 """
 import unittest
 from datetime import date, timedelta
+from app.helpers import ist_today   # the app counts days in IST; date.today() is UTC on CI (00:00–05:30 IST broke the deploy, 14 Dec)
 from types import SimpleNamespace
 
 from fastapi import HTTPException
@@ -47,7 +48,7 @@ class TwoMemberApproval(unittest.TestCase):
         self.db.close()
 
     def create(self, ids, items=None):
-        body = HundiCreate(collected_on=date.today(), committee_member_ids=ids, officer_id=OFFICER_ID,
+        body = HundiCreate(collected_on=ist_today(), committee_member_ids=ids, officer_id=OFFICER_ID,
                            items=items or [{"hundi_item_id": 1, "item_name": "Notes", "item_type": "Cash", "value": 1000},
                                            {"hundi_item_id": 2, "item_name": "Gold chain", "item_type": "Gold", "value": 5000}])
         return r.create_hundi(body, self.req, self.db, self.counter)
@@ -100,13 +101,13 @@ class TwoMemberApproval(unittest.TestCase):
         self.assertIn("reference", self.status(422, lambda: dep(bank_name="SBI Shirdi")))
         self.assertIn("reference", self.status(422, lambda: dep(bank_name="SBI Shirdi", bank_ref=" 1 ")))
         self.assertIn("future", self.status(422, lambda: dep(bank_name="SBI Shirdi", bank_ref="CH-1001",
-                                                              deposited_on=date.today() + timedelta(days=1))))
+                                                              deposited_on=ist_today() + timedelta(days=1))))
         self.assertIn("before the collection", self.status(422, lambda: dep(bank_name="SBI Shirdi", bank_ref="CH-1001",
-                                                                             deposited_on=date.today() - timedelta(days=1))))
+                                                                             deposited_on=ist_today() - timedelta(days=1))))
         self.db.refresh(h)
         self.assertEqual(h.deposit_status, "Pending Deposit")                              # nothing was saved
         h = dep(bank_name=" SBI Shirdi ", bank_ref=" CH-1001 ")
-        self.assertEqual((h.deposit_status, h.bank_name, h.bank_ref, h.deposited_on), ("Deposited", "SBI Shirdi", "CH-1001", date.today()))
+        self.assertEqual((h.deposit_status, h.bank_name, h.bank_ref, h.deposited_on), ("Deposited", "SBI Shirdi", "CH-1001", ist_today()))
         self.assertIn("already deposited", self.status(409, lambda: dep(bank_name="SBI", bank_ref="CH-2")))
 
     def test_deposit_goes_to_the_temple_account_from_settings(self):

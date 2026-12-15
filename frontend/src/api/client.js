@@ -264,8 +264,6 @@ export const BookingsAPI = {
   lookup: (ticket) => api.get('/bookings/lookup' + qs({ ticket })),
   checkDuplicate: (params) => api.get('/bookings/check-duplicate' + qs(params)),
   activePlans: (params) => api.get('/bookings/active-plans' + qs(params)),
-  complete: (id) => api.post(`/bookings/${id}/complete`),
-  undoPerformed: (id) => api.post(`/bookings/${id}/undo-performed`),
   reschedule: (id, body) => api.post(`/bookings/${id}/reschedule`, body),
   cancel: (id, body = {}) => api.post(`/bookings/${id}/cancel`, body),
   remove: (id) => api.del(`/bookings/${id}`),
@@ -463,8 +461,6 @@ export const PoojarisAPI = {
   schedule: (day) => api.get('/poojaris/schedule' + qs({ day })),
   queue: (params = {}) => api.get('/poojaris/queue' + qs(params)),
   hourly: (params = {}) => api.get('/poojaris/hourly' + qs(params)),
-  // Print & Send a half-hour list to the poojari (Counter Staff / Admin); Undo is Admin only
-  completeDue: (body = {}) => api.post('/poojaris/queue/complete-due', body),
   assign: (booking_id, poojari_id) => api.post('/poojaris/assign', { booking_id, poojari_id }),
   setPerformer: (booking_id, performed_on, poojari_id) => api.post('/poojaris/performer', { booking_id, performed_on, poojari_id }),
   assignBulk: (booking_ids, poojari_id) => api.post('/poojaris/assign-bulk', { booking_ids, poojari_id }),

@@ -8,7 +8,7 @@ from ..database import get_db
 from ..models import Setting
 from ..schemas import SettingsUpdateIn, setting_too_long
 from ..security import RequireModule, require_admin, log_action, client_ip, ADMIN_ROLES, get_current_user
-from ..helpers import parse_time_slot, ist_now
+from ..helpers import parse_time_slot, ist_now, BACKUP_KEY_CHECK
 from ..almanac import Location, TTD_TIRUMALA
 from ..panchangam import TEMPLE_PUNJAGUTTA
 
@@ -334,6 +334,7 @@ def operational_config(db: Session = Depends(get_db), user=Depends(get_current_u
 def get_settings(db: Session = Depends(get_db), user=Depends(read)):
     stored = {s.skey: s.svalue for s in db.query(Setting).all()}
     data = {**DEFAULTS, **stored}
+    data.pop(BACKUP_KEY_CHECK, None)      # the server's own backup-key record: not a setting anyone edits
     if user.role not in ADMIN_ROLES:
         for k in SENSITIVE_KEYS:
             data.pop(k, None)
@@ -359,7 +360,7 @@ def update_settings(body: SettingsUpdateIn, request: Request,
     def _text(v):
         return None if v is None else str(v)
     body_dict = {k: v for k, v in body_dict.items()
-                 if k not in ("updated_by", "updated_at") and _text(v) != _text(current.get(k))}
+                 if k not in ("updated_by", "updated_at", BACKUP_KEY_CHECK) and _text(v) != _text(current.get(k))}
     for k, v in body_dict.items():
         err = setting_too_long(k, v)
         if err:
@@ -379,5 +380,5 @@ def update_settings(body: SettingsUpdateIn, request: Request,
     db.commit()
     log_action(db, username=user.username, action="UPDATE", entity="Settings",
                detail="Temple settings updated", ip=client_ip(request))
-    stored = {s.skey: s.svalue for s in db.query(Setting).all()}
+    stored = {s.skey: s.svalue for s in db.query(Setting).all() if s.skey != BACKUP_KEY_CHECK}
     return {**DEFAULTS, **stored}

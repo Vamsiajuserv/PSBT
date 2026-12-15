@@ -16,7 +16,7 @@ import { Receipt } from '../../components/common/Receipt.jsx'
 import { te } from '../../lib/telugu.js'
 import { DonationsAPI, DonationCategoriesAPI, DevoteesAPI, SettingsAPI, getErrorMessage } from '../../api/client.js'
 import { useAuth, useHasModule } from '../../auth/AuthContext.jsx'
-import { Select, DateField, Checkbox, NumberField, CountryCodeSelect, getCountryDigits } from '../../components/common/Field.jsx'
+import { Select, DateField, Checkbox, NumberField, hasFraction, CountryCodeSelect, getCountryDigits } from '../../components/common/Field.jsx'
 import { T, tr, clock12, stamp, personName, useLang, teTerm } from '../../i18n/LanguageContext.jsx'
 import { sanitizePhone, sanitizeName, validatePhone, validatePAN } from '../../lib/validation.js'
 import { useFilterParams } from '../../hooks/useUrlState.js'
@@ -117,7 +117,9 @@ export default function Donations() {
   }
   const fail = (field, msg) => showErrs({ [field]: msg })
   const errRing = (f) => (errOf(f) ? 'border-red-400 ring-1 ring-red-300' : '')
-  const ErrText = ({ f }) => (errOf(f) ? <div className="text-[0.71875rem] text-red-600 mt-1">{errOf(f)}</div> : null)
+  // A "whole numbers only" message is already shown by the NumberField itself while the decimal is there
+  const WHOLE_MSGS = [tr('Whole rupees only — remove the paise.'), tr('Whole numbers only — remove the decimal part.')]
+  const ErrText = ({ f }) => (errOf(f) && !WHOLE_MSGS.includes(errOf(f)) ? <div className="text-[0.71875rem] text-red-600 mt-1">{errOf(f)}</div> : null)
   const [mobileError, setMobileError] = useState('')  // Mobile validation error
 
   // filters - persisted in URL for state preservation across navigation
@@ -319,10 +321,16 @@ export default function Donations() {
       errs.date = tr('Administrator: up to {n} days back (Settings › Donations & Payments).').replace('{n}', cfg.backdays)
     }
     if (!(m.fund || '').trim()) errs.fund = tr('Please select a Donation Category.')
+    // Whole rupees / whole pieces: a typed decimal is refused, never silently changed (VAL-3.14)
+    const wholeQty = m.donation_type === 'Material' && !metal && (fundCat?.tracking === 'Tagged' || /^(nos|pieces?|packet|count|number)$/i.test((fundCat?.unit || '').trim()))
+    if (hasFraction(m.est_value)) errs.est_value = tr('Whole rupees only — remove the paise.')
     if (m.donation_type === 'Material') {
       if (Number(m.quantity || 0) <= 0) errs.quantity = tr('Quantity must be greater than zero for material donations.')
+      else if (wholeQty && hasFraction(m.quantity)) errs.quantity = tr('Whole numbers only — remove the decimal part.')
       // Best-before: today or later (client, 2026-12-10)
       if (askExpiry && m.expiry_date && m.expiry_date < todayISO()) errs.expiry = tr('The best-before date cannot be before today.')
+    } else if (hasFraction(m.amount)) {
+      errs.amount = tr('Whole rupees only — remove the paise.')
     } else if (Number(m.amount || 0) <= 0) {
       errs.amount = tr('Amount must be greater than zero.')
     }
@@ -657,7 +665,7 @@ export default function Donations() {
                   <div className="grid grid-cols-2 gap-3">
                     <div data-err-field="quantity"><label className="label">{tr('Weight *')} ({tr('grams')})</label><NumberField required step="0.01" min="0.01" max="999999" value={drawer.quantity} onChange={(e) => { setDrawer({ ...drawer, quantity: e.target.value }); clearErr('quantity') }} /><ErrText f="quantity" /></div>
                     <div><label className="label">{tr('Amount (₹)')} <span className="font-normal text-gray-400">{tr('(Optional)')}</span></label>
-                      <NumberField min="0" max="99999999" step="1" allowDecimal={false} prefix="₹" value={drawer.est_value} onChange={(e) => setDrawer({ ...drawer, est_value: e.target.value })} /></div>
+                      <div data-err-field="est_value"><NumberField min="0" max="99999999" step="1" allowDecimal={false} wholeMessage={tr('Whole rupees only — remove the paise.')} prefix="₹" value={drawer.est_value} onChange={(e) => { setDrawer({ ...drawer, est_value: e.target.value }); clearErr('est_value') }} /></div></div>
                   </div>
                   <div><label className="label"><T>What is it</T></label>
                     <input autoComplete="off" className="input" maxLength={120} placeholder={tr('e.g. chain, ring, coin, lamp')} value={drawer.item_desc} onChange={(e) => setDrawer({ ...drawer, item_desc: e.target.value })} /></div>
@@ -678,7 +686,7 @@ export default function Donations() {
                   <div className="col-span-2"><label className="label"><T>What is it</T></label>
                     <input autoComplete="off" className="input" maxLength={120} placeholder={tr('e.g. silk pancha, red · steel plate')} value={drawer.item_desc} onChange={(e) => setDrawer({ ...drawer, item_desc: e.target.value })} /></div>
                   <div className="col-span-2"><label className="label">{tr('Value ₹ (optional)')}</label>
-                    <NumberField min="0" max="99999999" step="1" allowDecimal={false} prefix="₹" value={drawer.est_value} onChange={(e) => setDrawer({ ...drawer, est_value: e.target.value })} />
+                    <div data-err-field="est_value"><NumberField min="0" max="99999999" step="1" allowDecimal={false} wholeMessage={tr('Whole rupees only — remove the paise.')} prefix="₹" value={drawer.est_value} onChange={(e) => { setDrawer({ ...drawer, est_value: e.target.value }); clearErr('est_value') }} /></div>
                     <div className="text-[0.6875rem] text-gray-500 mt-1">{tr('As stated by the donor — not cash.')}</div></div>
                   {askExpiry && (
                     <div className="col-span-2"><label className="label">{tr('Expiry date (optional)')}</label>
@@ -686,7 +694,7 @@ export default function Donations() {
                       <div className="text-[0.6875rem] text-gray-500 mt-1">{tr('From the packet. The Store Manager can add it later if not known.')}</div></div>)}
                 </div>
               ) : (
-                <div data-err-field="amount"><label className="label"><T>Amount (₹) *</T></label><NumberField required min="1" max="99999999" step="1" allowDecimal={false} prefix="₹" value={drawer.amount} onChange={(e) => { setDrawer({ ...drawer, amount: e.target.value }); clearErr('amount') }} /><ErrText f="amount" /></div>
+                <div data-err-field="amount"><label className="label"><T>Amount (₹) *</T></label><NumberField required min="1" max="99999999" step="1" allowDecimal={false} wholeMessage={tr('Whole rupees only — remove the paise.')} prefix="₹" value={drawer.amount} onChange={(e) => { setDrawer({ ...drawer, amount: e.target.value }); clearErr('amount') }} /><ErrText f="amount" /></div>
               )}
 
               {drawer.donation_type !== 'Material' && (

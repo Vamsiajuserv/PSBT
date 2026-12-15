@@ -4,7 +4,7 @@ import re
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException, Request
-from sqlalchemy import case, func
+from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session, selectinload
 
 from ..database import get_db
@@ -55,6 +55,18 @@ def _resolve_members(db: Session, ids: list[int], names: list[str]) -> list[Comm
         return []
     found = {m.name: m for m in db.query(CommitteeMember).filter(CommitteeMember.name.in_(wanted))}
     return [found[n] for n in dict.fromkeys(wanted) if n in found]
+
+
+def _locked_hundi(db: Session, hid: int) -> HundiCollection:
+    """The count, row-locked and freshly read: every state change (approve, reject, resubmit, deposit,
+    custody, void) takes this lock, so two of them sent together run one after the other and the second
+    sees what the first did — a count approved at the same moment it is voided can no longer end up both
+    (validation audit 2026-12-15, VAL-3.03)."""
+    h = (db.query(HundiCollection).filter(HundiCollection.id == hid).with_for_update()
+         .populate_existing().first())
+    if not h:
+        raise HTTPException(404, "Hundi collection not found")
+    return h
 
 
 def _assigned_ids(db: Session, h: HundiCollection) -> list[int]:
@@ -549,9 +561,7 @@ def resubmit_hundi(hid: int, body: HundiResubmitIn, request: Request, db: Sessio
     """Counter Staff (or an Administrator) corrects a REJECTED count (item lines / amounts)
     and sends it back for approval. The assigned members stay the same; their earlier approvals are
     cleared, so two of them must approve the corrected count afresh."""
-    h = db.get(HundiCollection, hid)
-    if not h:
-        raise HTTPException(404, "Hundi collection not found")
+    h = _locked_hundi(db, hid)
     if h.verification_status != "Rejected":
         raise HTTPException(409, "Only a rejected collection can be corrected and resubmitted.")
     # The count belongs to its collection day — a closed day's totals must not change.
@@ -629,9 +639,7 @@ def deposit_hundi(hid: int, body: HundiDepositIn, request: Request, db: Session 
 
     API-004: Uses typed HundiDepositIn schema for input validation.
     """
-    h = db.get(HundiCollection, hid)
-    if not h:
-        raise HTTPException(404, "Hundi collection not found")
+    h = _locked_hundi(db, hid)
     if h.verification_status != "Verified":
         raise HTTPException(409, "The collection must be verified by the committee before it can be deposited.")
     if h.deposit_status == "Deposited":
@@ -681,9 +689,7 @@ def store_hundi_valuables(hid: int, body: HundiStoreIn, request: Request, db: Se
 
     API-005: Uses typed HundiStoreIn schema for input validation.
     """
-    h = db.get(HundiCollection, hid)
-    if not h:
-        raise HTTPException(404, "Hundi collection not found")
+    h = _locked_hundi(db, hid)
     if h.verification_status != "Verified":
         raise HTTPException(409, "The collection must be verified by the committee before valuables can be stored.")
     if h.valuables_status == "In Store":
@@ -731,9 +737,7 @@ def void_hundi(hid: int, body: DonationVoidIn, request: Request, db: Session = D
                user=Depends(require_admin)):
     """Administrator voids a count entered by mistake (a duplicate, the wrong day) — only before it
     is verified, never on a closed day. The record stays, marked Voided with the reason (2026-11-15)."""
-    h = db.get(HundiCollection, hid)
-    if not h:
-        raise HTTPException(404, "Hundi collection not found")
+    h = _locked_hundi(db, hid)
     if h.verification_status == VOIDED:
         raise HTTPException(409, "This count was voided.")
     if h.verification_status == "Verified":
@@ -948,7 +952,9 @@ def _awaiting(query, user):
     its member (2026-12-10)."""
     query = query.filter(Auction.status.in_(RESULT_STATES), Auction.verification_status == "Pending")
     if getattr(user, "role", None) == "Committee":
-        query = query.filter(Auction.committee_member_id == (getattr(user, "committee_member_id", None) or 0))
+        query = query.filter(Auction.committee_member_id == (getattr(user, "committee_member_id", None) or 0),
+                             # never a result this login recorded itself — it may not approve it (AUD-4.03)
+                             or_(Auction.result_by.is_(None), Auction.result_by != user.username))
     return query
 
 
@@ -1043,7 +1049,8 @@ def auction_officer(db: Session, officer_id: int | None):
 
 
 def _member_name(au: Auction) -> str:
-    return au.committee_member.name if au.committee_member else "the Administrator"
+    # the member present recorded it: only the Administrator approves it (AUD-4.03, 2026-12-15)
+    return au.committee_member.name if au.committee_member and not au.result_by_member else "the Administrator"
 
 
 def assert_result_approved(au: Auction) -> None:
@@ -1053,7 +1060,7 @@ def assert_result_approved(au: Auction) -> None:
         return
     if au.verification_status == "Rejected":
         raise HTTPException(409, "The result was rejected — correct it and send it for approval again.")
-    if au.committee_member:
+    if au.committee_member and not au.result_by_member:
         raise HTTPException(409, f"The result is waiting for approval by {au.committee_member.name}.")
     raise HTTPException(409, "The result is waiting for the Administrator's approval.")
 
@@ -1571,7 +1578,8 @@ def void_annadanam(aid: int, body: DonationVoidIn, request: Request,
                    db: Session = Depends(get_db), user=Depends(require_admin)):
     """Administrator voids a wrong annadanam receipt (2026-11-15) — like donations: the record
     stays, marked voided with the reason, and drops out of collections; never on a closed day."""
-    a = db.get(Annadanam, aid)
+    # Locked: two voids sent together write one void and one audit entry (VAL-3.03)
+    a = (db.query(Annadanam).filter(Annadanam.id == aid).with_for_update().populate_existing().first())
     if not a:
         raise HTTPException(404, "Annadanam record not found")
     if a.voided:

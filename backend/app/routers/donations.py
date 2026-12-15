@@ -155,6 +155,16 @@ def _attach_stock(db: Session, rows: list[Donation], items: list[dict]) -> None:
             d["stock"] = {"tracking": cat.tracking, "category_id": cat.id, "pieces": pieces.get(r.id, 0)}
 
 
+def _whole_rupees(d):
+    """New donations are in whole rupees, as on the screen — the owner's rule (15 Dec 2026, Q-VAL-3.A).
+    250 and 250.00 pass; 250.50 is refused, never rounded. Only new donations: the 3 older rows with
+    paise (RCPT-1938/1939/1945) are kept as they are, and refunds still take 2 decimals so they can be
+    refunded in full."""
+    if d is not None and d != d.to_integral_value():
+        raise HTTPException(422, "Whole rupees only — remove the paise.")
+    return d
+
+
 def _value_metal(db: Session, data: dict) -> None:
     """Goods at the counter: the value the devotee states (optional, ₹ ≥ 0), printed as such on
     the receipt — gold / silver too since 2026-11-20 (client): grams stay mandatory, there is no
@@ -267,11 +277,11 @@ def create_donation(body: DonationCreate, request: Request,
         raise HTTPException(422, "Notes can be at most 250 letters.")
     # Money at most ₹99,999,999 with 2 decimals, a quantity with at most 2 (the columns' size) — refused,
     # never rounded or a 500 (QA 2026-12-13, 3-5 / 3-18). Zero / negative keep their own messages below.
-    data["amount"] = to_number(data.get("amount") or 0, "Donation amount", places=2, positive=False)
+    data["amount"] = _whole_rupees(to_number(data.get("amount") or 0, "Donation amount", places=2, positive=False))
     if data.get("quantity") is not None:
         data["quantity"] = to_number(data["quantity"], "Quantity", places=2, max_value=MAX_QTY, positive=False)
     if data.get("est_value") is not None:
-        data["est_value"] = to_number(data["est_value"], "Estimated value", places=2, allow_zero=True)
+        data["est_value"] = _whole_rupees(to_number(data["est_value"], "Estimated value", places=2, allow_zero=True))
     data["unit"] = clean_text(data.get("unit"), "Unit", max_len=20, required=False)
     _check_category(db, data)
     _check_date(db, data, user)
@@ -397,7 +407,9 @@ def delete_donation(did: int, body: DonationVoidIn, request: Request,
     """Soft-void: keep the money record (marked voided) instead of erasing it, so the
     receipt register and audit trail stay intact. The Administrator must give a reason
     (at least 5 characters); it is kept on the donation and in the audit trail."""
-    d = db.get(Donation, did)
+    # Locked like the refund (refunds._refundable): a void and a refund sent together run one after the
+    # other, so the second sees the first — the money can no longer be taken out twice (VAL-3.03)
+    d = (db.query(Donation).filter(Donation.id == did).with_for_update().populate_existing().first())
     if not d:
         raise HTTPException(404, "Donation not found")
     if d.voided:

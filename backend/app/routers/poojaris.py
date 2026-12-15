@@ -412,51 +412,6 @@ def hourly_slots(day: date | None = None, mine: bool = False, pooja_id: int | No
             "linked": bool(me_rec), "hours": out, "total": sum(x["total"] for x in out), "range": rng}
 
 
-@router.post("/queue/complete-due")
-def complete_due(body: dict | None = None, request: Request = None,
-                 db: Session = Depends(get_db), user=Depends(write)):
-    """Mark everything DUE today as performed in one action — festival days with
-    hundreds of bookings, and the daily nithya ritual recited for all Life Long
-    devotees at once. A Poojari's bulk action covers only the poojas assigned to them;
-    an administrator may cover the whole temple (or one poojari via poojari_id).
-    Same rules as a single completion (once per day, within validity, quota);
-    non-qualifying items are skipped with a reason and never abort the batch.
-    Devotee notifications are deliberately skipped in bulk."""
-    from .bookings import record_performance
-    body = body or {}
-    day = ist_today()
-    q = db.query(Booking).filter(
-        Booking.payment_status == "Paid",
-        Booking.status == "Confirmed",
-        or_(Booking.scheduled_date.is_(None), Booking.scheduled_date <= day),
-        or_(Booking.valid_until.is_(None), Booking.valid_until >= day),
-        or_(Booking.last_performed_on.is_(None), Booking.last_performed_on != day),
-    )
-    if user.role == "Poojari" or body.get("mine"):
-        if not user.poojari_id:
-            raise HTTPException(422, "Your login is not linked to a poojari record. Ask the administrator to link it in User Management.")
-        q = q.filter(Booking.poojari_id == user.poojari_id)
-    elif body.get("poojari_id"):
-        q = q.filter(Booking.poojari_id == int(body["poojari_id"]))
-    completed, skipped = 0, []
-    due = q.all()
-    off = off_tithi_ids(db, due, day)
-    for b in due:
-        if b.id in off:                              # Sai Vratam on a non-Pournami day
-            skipped.append({"id": b.id, "code": b.booking_code, "reason": "not its tithi day"})
-            continue
-        allowed = b.performances_allowed
-        if allowed is not None and (b.performances_done or 0) >= allowed:
-            skipped.append({"id": b.id, "code": b.booking_code, "reason": "quota exhausted"})
-            continue
-        record_performance(db, b, user, day)
-        completed += 1
-    db.commit()
-    log_action(db, username=user.username, action="UPDATE", entity="Booking",
-               detail=f"Bulk performed {completed} pooja(s) for {day}", ip=client_ip(request))
-    return {"completed": completed, "skipped": skipped}
-
-
 def _parse_time_slot(slot: str | None) -> time | None:
     """Parse a time slot string like '6:00 AM - 8:00 AM' to get the end time.
     Returns None if parsing fails or slot is None."""

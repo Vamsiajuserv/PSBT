@@ -296,7 +296,7 @@ export default function Hundi() {
       confirmLabel: tr('Record Deposit'),
       fields: [
         ...(acct.configured ? [] : [{ k: 'bank_name', label: tr('Bank name'), required: true, defaultValue: h.bank_name || '', placeholder: tr('e.g. SBI Punjagutta') }]),
-        { k: 'bank_ref', label: tr('Bank reference / challan no.'), required: true, placeholder: tr('e.g. challan or UTR number') },
+        { k: 'bank_ref', label: tr('Bank reference / challan no.'), required: true, maxLength: 60, placeholder: tr('e.g. challan or UTR number') },
         { k: 'deposited_on', label: tr('Deposit Date'), type: 'date', required: true, defaultValue: today(),
           min: h.collected_on ? String(h.collected_on).slice(0, 10) : undefined, max: today() },
       ],

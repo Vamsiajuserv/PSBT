@@ -133,20 +133,97 @@ Notes:
 ### Encryption keys (devotee PANs and backups)
 
 Add two more application settings, `PAN_ENCRYPTION_KEY` and `BACKUP_ENCRYPTION_KEY`. Without
-them, PANs and backup files are stored in plain text, and the API log stream shows a
-`SECURITY: … is not set` warning at every start.
+`PAN_ENCRYPTION_KEY`, PANs are stored in plain text. Without `BACKUP_ENCRYPTION_KEY`, **no backup
+can be made** (Backup & Restore refuses: a backup holds password hashes, 2FA secrets and PANs, so it
+is only ever stored encrypted — audit AUD-1.02, 2026-12-15). Either missing shows a
+`SECURITY: … is not set` warning in the API log at every start.
 
-1. Generate each key on your own machine (one line each; never paste them in chat, mail or Git):
-   `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`
-2. App Service → **Configuration** → add both settings → **Save** (the app restarts).
-3. Put the **same two values** in `backend/.env` on every dev machine: it uses the same database.
-4. Encrypt the PANs saved before the key existed, once, from `backend/` with the key in `.env`:
-   `python -m app.encrypt_pans` (dry run: shows the count) → `python -m app.encrypt_pans --apply`.
-5. Store both keys in a password manager. **A lost or changed `PAN_ENCRYPTION_KEY` makes every
-   encrypted PAN unreadable**, and an encrypted backup cannot be restored without its key.
+Once `BACKUP_ENCRYPTION_KEY` is set, the next start encrypts every older (plain) backup in place
+(`migrate.encrypt_old_backups`: same snapshot, nothing deleted; Backup & Restore then shows each one
+"Encrypted"). A downloaded backup file stays encrypted and only this server's key opens it — Restore
+takes it back. A plain file downloaded before this change can still be restored; delete such copies
+from PCs once an encrypted one exists.
+
+**Live, as found on 15 Dec 2026 (read-only check):** PANs saved on 9 and 14 Dec are stored in plain text, and the code
+running since 21 Sep encrypts every PAN it saves when `PAN_ENCRYPTION_KEY` is set. So that key is **not set**. Every
+stored backup is plain, but none was made after the encryption code arrived (last backup 21 Sep 13:33 IST, before the
+code), so the backups cannot show it. `BACKUP_ENCRYPTION_KEY` is **very probably not set either**. Confirm it in the
+Portal (step 1): only the setting **name** needs to be seen.
+
+**Setting `BACKUP_ENCRYPTION_KEY` (do this before the deploy that makes backups encrypted-only):**
+1. **Look first:** Azure Portal → App Service `aj-psbt-api` → **Settings → Environment variables → App settings**. If
+   `BACKUP_ENCRYPTION_KEY` is already in the list, **do not change it** and **do not click "Show value"** in front of anyone.
+   Go to step 5.
+2. **Make the key yourself, in Azure Cloud Shell** (Portal top bar → Cloud Shell → Bash; nothing is saved to your PC):
+   `python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
+   If Cloud Shell lacks the package, run `pip install --user cryptography` first. Copy the 44-character line.
+   **Never paste it in chat, e-mail, a ticket, Git, `backend/.env` or any file in the repo.**
+3. **Store it first:** put it in the temple's password manager (or a sealed paper copy in the office safe), labelled
+   "PSBT backup key — never change". Then clear the Cloud Shell screen (`clear`, then close Cloud Shell).
+4. **Add the setting:** App settings → **+ Add** → Name `BACKUP_ENCRYPTION_KEY`, Value = the key. Leave "Deployment slot
+   setting" **unticked**. **Apply** → **Apply** → **Confirm**. The app restarts, about 1 minute. Do it at a quiet time,
+   not during billing or the demo.
+   - The running code (before this deploy) works with the key: it makes new backups encrypted and still reads the old
+     plain ones (rehearsed).
+5. **Check, without seeing the key:**
+   - the API log stream after the restart has **no** `SECURITY: BACKUP_ENCRYPTION_KEY is not set` line;
+   - after the deploy, the read-only checks in `docs/qa-2026-12-15/LIVE-CHECKLIST.md` B3 show every backup encrypted and
+     one `backup_key_check` row.
+
+**Every instance uses the same, lasting key:**
+- An App Service application setting is shared by **every instance** of the app, including scale-out, and kept across
+  restarts and deploys.
+- The GitHub workflow deploys code with the publish profile only and **never writes app settings**
+  (`.github/workflows/deploy-app.yml`), so a push cannot remove or change the key.
+- No deployment slot is used. If a staging slot is ever added, it must get the **same** value.
+- A second instance that somehow had another key cannot spoil anything: it encrypts nothing and refuses backups (the
+  check token below). Two instances starting together encrypt each backup once: one advisory lock; rehearsed, 19 + 0.
+
+**Dev machines and this server:** do **not** copy live keys into `backend/.env`, and do **not** start the API with an
+`.env` that points at the live database (its start-up migrations would run on live). Test on a restored copy with a
+throwaway key (CLAUDE.md, "Manual / browser testing").
+
+**`PAN_ENCRYPTION_KEY` — a separate decision, not needed for the demo.** Once set, new PANs are saved encrypted, and
+the 85 plain PANs stay readable until `python -m app.encrypt_pans --apply` is run with the same key. That script has
+to run with the key, against live, so plan it with the TL; it is not part of this deploy. Same rules: made in Cloud
+Shell, stored first, never changed. **A lost or changed `PAN_ENCRYPTION_KEY` makes every encrypted PAN unreadable.**
 
 The PAN columns are widened automatically at startup (`migrate.COLUMN_WIDENINGS`), since an
 encrypted PAN (~104 characters) does not fit the original 10 / 20.
+
+**One backup key, for good (checked 15 Dec 2026).** The first start with the key records a check token
+in `settings` (`backup_key_check` — a token only that key opens, never the key itself; hidden from the Settings
+API). Every later start, and every new backup, compares the key against it (or, before the record exists,
+against the newest encrypted backup):
+- A **different** key (a dev machine with its own key on the shared database, a typo, a "new" key) encrypts
+  nothing, makes no backup (409 "…not the key the earlier backups were made with…") and logs
+  `[migrate] encrypt_old_backups: BACKUP_ENCRYPTION_KEY is NOT the key…`. Put the original key back; nothing is lost.
+- **No** key: no backup is made (409); an encrypted file cannot be opened (409); an old plain file still restores. The
+  backups **stored** in the app stay exactly as they are but cannot be downloaded (409 "…made before encryption was switched
+  on…") until the key is set; then the next start encrypts them and they download and restore again (rehearsed on a copy
+  of live, 15 Dec: 19 of 19 identical to the original).
+- **Rotating** the key is not supported: every backup and every downloaded file is tied to the key it was made
+  with. Keep one key for the life of the system.
+- **Lost** key: the encrypted backups (and downloaded files) cannot be read by anyone — remove them only after
+  fresh backups exist with a new key, and only with the TL's approval (the start-up check must then be reset:
+  delete the `backup_key_check` settings row). Azure's own database backups are not affected.
+
+### Recovery — which backup to use (restore drill, 15 Dec 2026)
+
+- **Disaster (database lost, corrupted, deleted rows):** use **Azure Database for PostgreSQL → Backup and restore**
+  (point-in-time restore to a new server), then point `PGHOST` at it. This is the real recovery copy; confirm its
+  retention before go-live.
+- **In-app Backup & Restore** is an id-preserving upsert into the **same** database. The drill showed:
+  - a **recent** backup restores correctly (24,820 rows in about 30 s locally; every changed row came back; rows added
+    later are kept, never deleted). On Azure, with the database across the network, expect it to take longer;
+  - a **September** backup is refused onto today's data (committee member rows were re-created on 11 Dec, so
+    a code is now on another id) — the whole restore rolls back, nothing changes;
+  - into a **new, empty** database it fails until three things are dealt with: the rows the app adds on its first
+    start (Pournami calendar, settings, roles) must be cleared, 18 live bookings point at deleted poojaris (live
+    has no foreign key there, a new database does), and bundle pieces can be inserted before their bundle.
+    With those handled, the restore was **identical** to the source in every backed-up table. Fixing this in code
+    is a follow-up (MASTER-TRACKER, R-1); until then do not rely on it for disaster recovery.
+- Restoring an encrypted file needs the **same** `BACKUP_ENCRYPTION_KEY`.
 
 ---
 

@@ -36,6 +36,7 @@ EVENTS = {
     "donation_received": "Donation received",
     "annadanam_received": "Annadanam sponsorship received",
     "test": "Test notification",
+    "contact_inquiry": "Website inquiry",
 }
 
 TEMPLATES = {

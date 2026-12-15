@@ -1,11 +1,12 @@
 """Tithi plans are due only on their tithi day (client report 2026-11-14): a Monthly Pournami
 plan (Sai Vratam) is ONE pooja on Pournami within its 30-day validity. On other days it must
-not appear on the half-hour lists (or their print), in the Pooja Queue or in "complete all
-due", and "Mark performed" is refused — so the devotee's single pooja is not used up early.
+not appear on the half-hour lists (or their print) or in the Pooja Queue, and the automatic
+"performed" record skips it — so the devotee's single pooja is not used up early. (The manual
+"Mark performed" / "complete all due" endpoints were removed on 2026-12-15, AUD-002.)
 Run from backend/:  python -m unittest discover -s tests -t .
 """
 import unittest
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from types import SimpleNamespace
 from unittest import mock
 
@@ -13,6 +14,7 @@ from fastapi import HTTPException
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from app import auto_perform as ap
 from app.models import Base, Booking, BookingPerformance, Pooja, PoojaPlan
 from app.routers import almanac as ra
 from app.routers import bookings as rb
@@ -84,27 +86,29 @@ class TithiPlansDueOnlyOnTheirDay(unittest.TestCase):
         self.assertEqual(self.queue_names(), ["Nithya Pooja", "Sai Vratam (Pournami)"])
         self.assertEqual(self.list_names(), ["Nithya Pooja", "Sai Vratam (Pournami)"])
 
-    def test_mark_performed_refused_on_an_ordinary_day(self):
-        with self.assertRaises(HTTPException) as cm:
-            rb.complete_booking(self.vratam.id, REQ, db=self.db, user=login("Poojari", "Bookings"))
-        self.assertEqual(cm.exception.status_code, 409)
-        self.assertIn("not a Pournami day", cm.exception.detail)
-        self.assertIn("The next Pournami is 24 Nov 2026", cm.exception.detail)
+    def performed(self, b):
+        return [p.performed_on for p in self.db.query(BookingPerformance).filter_by(booking_id=b.id)
+                .order_by(BookingPerformance.performed_on)]
+
+    def test_not_performed_on_an_ordinary_day(self):
+        self.assertEqual(ap.due_days(self.db, self.vratam, datetime.combine(DAY, time(22))), [])
+        ap.auto_perform(self.db, datetime.combine(DAY, time(22)))
         self.db.refresh(self.vratam)
         self.assertEqual((self.vratam.performances_done, self.vratam.status), (0, "Confirmed"))   # pooja kept
-        rb.complete_booking(self.nithya.id, REQ, db=self.db, user=login("Poojari", "Bookings"))   # others unaffected
+        self.assertEqual(self.performed(self.vratam), [])
+        self.assertEqual(self.performed(self.nithya)[-1], DAY)                                  # others unaffected
 
-    def test_mark_performed_on_pournami(self):
-        self.today = POURNAMI
-        out = rb.complete_booking(self.vratam.id, REQ, db=self.db, user=login("Poojari", "Bookings"))
-        self.assertEqual((out.performances_done, out.status), (1, "Completed"))
+    def test_performed_on_pournami(self):
+        ap.auto_perform(self.db, datetime.combine(POURNAMI, time(22)))
+        self.db.refresh(self.vratam)
+        self.assertEqual(self.performed(self.vratam), [POURNAMI])
+        self.assertEqual((self.vratam.performances_done, self.vratam.status), (1, "Completed"))
 
-    def test_complete_all_due_skips_it_on_an_ordinary_day(self):
-        with mock.patch.object(rp, "ist_today", return_value=DAY):
-            out = rp.complete_due({}, REQ, db=self.db, user=login("Administrator", ""))
-        self.assertEqual(out["completed"], 1)
-        self.assertEqual([(s["code"], s["reason"]) for s in out["skipped"]], [("BK-Sai", "not its tithi day")])
-        self.assertEqual(self.db.query(BookingPerformance).filter_by(booking_id=self.vratam.id).count(), 0)
+    def test_the_manual_endpoints_are_gone(self):
+        self.assertFalse(hasattr(rb, "complete_booking") or hasattr(rb, "undo_performed") or hasattr(rp, "complete_due"))
+        paths = {r.path for r in rb.router.routes} | {r.path for r in rp.router.routes}
+        for gone in ("/api/bookings/{bid}/complete", "/api/bookings/{bid}/undo-performed", "/api/poojaris/queue/complete-due"):
+            self.assertNotIn(gone, paths)
 
     def test_the_printed_list_leaves_it_off(self):
         out = rp.hourly_slots(day=DAY, mine=False, pooja_id=None, all_slots=False, db=self.db, user=login("Administrator", ""))

@@ -16,14 +16,15 @@ Do NOT implement any of them until the user explicitly confirms. When they reply
    **2026-11-20: Print & Send and its Undo removed** — lists are only printed; only the clock closes a time
    (5:30 PM bookable until 5:30 PM). `SlotDispatch` is kept but unused. See the plan's last section.
 4. **Staff alerts (live bell, SSE) — DONE 2026-11-13**: `docs/plans/STAFF-ALERTS-PLAN.md` (who gets what).
-   Donation events + Hundi count approvals + Auction result approval by the committee member present, or the Administrator on their behalf (2026-12-10; no approval before the auction) + Other Sales verification + Stores approvals (write-off, gold/silver change, count shortage — 2026-11-15) + manual entry verification, Open Sale → Counter Staff, store shortages (2026-12-08) so far. **2026-12-10: ONE chosen committee member approves** Other Sales and every Stores approval (only that member's login gets the alert and may decide; the Administrator on their behalf; never the recorder; old rows with no member → any Committee member) — `app/committee.py`, see the plan's last section; the user is reviewing the sidebar role by role for more events — build those only after they confirm.
+   Donation events + Hundi count approvals + Auction result approval by the committee member present, or the Administrator on their behalf (2026-12-10; no approval before the auction) + Other Sales verification + Stores approvals (write-off, gold/silver change, count shortage — 2026-11-15) + manual entry verification, Open Sale → Counter Staff, store shortages (2026-12-08), website Contact-page inquiry → Administrator (2026-12-15, audit AUD-1.12: live has no e-mail provider; 5 messages / hour per IP) so far. **2026-12-10: ONE chosen committee member approves** Other Sales and every Stores approval (only that member's login gets the alert and may decide; the Administrator on their behalf; never the recorder; old rows with no member → any Committee member) — `app/committee.py`, see the plan's last section; the user is reviewing the sidebar role by role for more events — build those only after they confirm.
 5. **Auto "performed" — DONE 2026-11-26** (client + TL confirmed). `app/auto_perform.py`, started from
    main.py's startup (every 5 min; `AUTO_PERFORM=off` disables it). Every paid booking is recorded as
    performed (performed_by "auto") once its window ends: on a half-hour list → that list's end (all-day
    Namakaranam billed at noon → 12:30 PM), else fixed time → end of its half-hour, a range → its end, no time → 9:00 PM; one per day, Pournami days only for Sai Vratam, Yearly fixed dates only, within quota;
    missed days caught up. No devotee notifications. The "Mark Performed" / "Mark all" / Undo buttons were
    removed from Poojari Queue, Bookings, Booking Details and Verify Ticket (QR scan only checks the ticket).
-   The old complete / undo / complete-due API endpoints still exist but no screen calls them.
+   The old complete / undo-performed / complete-due API endpoints were REMOVED 2026-12-15 (audit AUD-002: a Poojari or
+   Counter login could record a pooja before its time through the API); auto-perform is the only way.
 
 6. **Users / roles / committee — DONE 2026-12-11** (user decision):
    - **Six fixed roles** (`security.FIXED_ROLES`; seven since 2026-12-12 with Officer): no "Add role", no rename / switch-off; the Administrator's
@@ -116,6 +117,10 @@ Do NOT implement any of them until the user explicitly confirms. When they reply
    one instance runs it). Tests: test_users_twofa, test_goods_never_money, test_store_extras.Bought,
    test_stores_money_rules. QA K list is now empty.
    **Live check before go-live:** `SHOW timezone` on the live DB must be UTC (the copy runs Asia/Kolkata).
+   **Whole-rupee donations (2026-12-15, owner decision, validation Q-VAL-3.A):** a NEW donation's amount and estimated
+   value are whole rupees on the screen AND in the API (`donations._whole_rupees`, 422 "Whole rupees only — remove the
+   paise."; 250.00 is fine). The 3 older live rows with paise (RCPT-1938/1939/1945) are kept as they are; refunds keep 2
+   decimals so they can be refunded in full; Other Sales keep paise (weight × rate). Tests: `test_donation_whole_rupees`.
 
 ## Tests — keep them current (MANDATORY on every change)
 `backend/tests/` is the backend unit suite (stdlib `unittest`, in-memory SQLite, never the real DB).
@@ -131,8 +136,8 @@ Whenever you add a feature or change existing behaviour:
 4. Run `npm run build` (frontend) and `npm run check:telugu` when UI or backend message text changed.
 5. In the final message, report the test count and result.
 
-Routers with NO tests yet (add tests when you next touch them): sevas,
-prokerala, tithi, translate. (schedules got its first tests on 2026-12-10.) (auth, users, payments, masters, pooja_history, backup, analytics
+Routers with NO tests yet (add tests when you next touch them):
+prokerala, tithi, translate. (sevas got its first tests on 2026-12-15, `test_bad_input_x3.py`.) (schedules got its first tests on 2026-12-10.) (auth, users, payments, masters, pooja_history, backup, analytics
 and public got their first tests on 2026-12-09.)
 
 Manual / browser testing: never against the live DB (`backend/.env` → `psbt_db`, shared with the live site).

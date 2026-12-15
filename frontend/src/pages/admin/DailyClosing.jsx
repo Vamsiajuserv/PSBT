@@ -32,7 +32,7 @@ const countTotal = (counts) => DENOMS.reduce((t, d) => t + d.v * countOf(counts,
 const countPieces = (counts) => DENOMS.reduce((t, d) => t + countOf(counts, d.k), 0)
 const countEntered = (counts) => DENOMS.some((d) => (counts[d.k] ?? '') !== '')
 // Plain count or a dash — matches the un-padded count in the TOTAL row.
-const dashN = (n) => (n ? String(n) : '-')
+const dashN = (n) => (n == null ? '—' : n ? String(n) : '-')   // null = not saved (old closings)
 
 function KpiCard({ icon: Icon, title, value, sub, valueClass, subClass }) {
   return (
@@ -181,7 +181,7 @@ export default function DailyClosing() {
         <KpiCard icon={IndianRupee} title={tr("Total Collections (₹)")} value={hideAmount(inr(t.total))} sub={`${modules.length} ${tr('Modules')}`} valueClass="text-maroon-800" />
         <KpiCard icon={Wallet} title={tr("Cash Collections (₹)")} value={hideAmount(inr(t.cash))} sub={canSeeAmounts ? `${sum.cash_pct}% ${tr('of Total')}` : ''} />
         <KpiCard icon={CreditCard} title={tr("Online Collections (₹)")} value={hideAmount(inr(t.upi))} sub={canSeeAmounts ? `${sum.upi_pct}% ${tr('of Total')}` : ''} />
-        <KpiCard icon={ListChecks} title={tr("Total Transactions")} value={num(t.count)} sub={tr("All Payment Modes")} />
+        <KpiCard icon={ListChecks} title={tr("Total Transactions")} value={t.count == null ? '—' : num(t.count)} sub={tr("All Payment Modes")} />
         <KpiCard icon={ClipboardCheck} title={tr("Closing Status")}
           value={closed ? tr('Closed') : tr('Open')} valueClass={closed ? 'text-rose-600' : 'text-emerald-600'}
           sub={closed ? `${tr('By')} ${personName({ name: sum.closed_by }, lang)}` : tr('Not Closed For The Day')} />
@@ -240,6 +240,12 @@ export default function DailyClosing() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
+                  {sum.snapshot && sum.breakdown_saved && sum.heads_match_total === false && (
+                    <tr><td colSpan={6} className="px-4 py-3 text-[0.8125rem] text-amber-700 bg-amber-50/60"><T>The per-module figures saved for this day do not add up to its signed total — the TOTAL row is what was signed off.</T></td></tr>
+                  )}
+                  {sum.snapshot && !sum.breakdown_saved && (
+                    <tr><td colSpan={6} className="px-4 py-3 text-[0.8125rem] text-amber-700 bg-amber-50/60"><T>The per-module figures were not saved when this day was closed — only the signed totals below.</T></td></tr>
+                  )}
                   {modules.map((m, i) => (
                     <tr key={m.name} className="hover:bg-gray-50/50">
                       <td className="px-4 py-3 text-gray-400 tabular-nums">{i + 1}</td>
@@ -255,7 +261,7 @@ export default function DailyClosing() {
                     <td className="px-4 py-3.5 text-right tabular-nums">{hideAmount(inr(t.cash))}</td>
                     <td className="px-4 py-3.5 text-right tabular-nums">{hideAmount(inr(t.upi))}</td>
                     <td className="px-4 py-3.5 text-right tabular-nums">{hideAmount(inr(t.total))}</td>
-                    <td className="px-4 py-3.5 text-right tabular-nums">{num(t.count)}</td>
+                    <td className="px-4 py-3.5 text-right tabular-nums">{t.count == null ? '—' : num(t.count)}</td>
                   </tr>
                 </tbody>
               </table>
@@ -329,9 +335,9 @@ export default function DailyClosing() {
               <Row label={tr("(-) Refunds (₹)")} value={hideAmount(inr(sum.refunds))} />
               <Row label={tr("Net Collections (₹)")} value={hideAmount(inr(sum.net_collections))} valueClass="text-emerald-600 font-bold text-[0.9375rem]" />
               <div className="border-t border-gray-100 pt-3 space-y-3">
-                <Row label={tr("Total Transactions")} value={num(t.count)} />
-                <Row label={tr("Cash Transactions")} value={num(sum.cash_txns)} />
-                <Row label={tr("Online Transactions")} value={num(sum.upi_txns)} />
+                <Row label={tr("Total Transactions")} value={t.count == null ? '—' : num(t.count)} />
+                <Row label={tr("Cash Transactions")} value={sum.cash_txns == null ? '—' : num(sum.cash_txns)} />
+                <Row label={tr("Online Transactions")} value={sum.upi_txns == null ? '—' : num(sum.upi_txns)} />
               </div>
             </div>
           </div>

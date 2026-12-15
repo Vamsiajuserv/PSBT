@@ -175,6 +175,7 @@ def record_lot_result(aid: int, body: LotResultIn, request: Request, db: Session
     # approved outcome already moved the stock: undo it first.
     corrected = au.status in ("Completed", "Unsold")
     if au.verification_status == "Verified" and corrected:
+        assert_pieces_still_here(db, au)         # AUD-4.01: never sell a piece that has moved on
         undo_outcome(db, au, user)
     for p in au.pieces:
         p.result, p.sale_id, p.sold_amount = "Unsold", None, None
@@ -224,11 +225,53 @@ def split_by_base(amount, lines) -> list[Decimal]:
     return parts + [amount - sum(parts, Decimal("0"))]
 
 
+def _left_this_lot(db: Session, au: Auction, p, item: StockItem) -> str | None:
+    """Why a piece of an approved result is no longer this lot's to re-sell, or None (AUD-4.01, 2026-12-15).
+    After approval a sold piece stays Sold; an unsold one is back In Store (or merged into its bundle) and
+    may since have gone to Open Sale, another lot, a write-off, an issue slip, …"""
+    from .stores import MERGED
+    if item is None:
+        return "it is no longer in stock"
+    if item.last_auction_code != au.code:
+        return f"it is now in {item.last_auction_code}" if item.last_auction_code else "it has left this auction"
+    if p.result == "Sold":
+        return None if item.status == "Sold" else f"it is now {item.status}"
+    if item.status == "In Store":
+        return None
+    if item.status == MERGED:
+        root = db.query(StockItem).filter(StockItem.id == item.bundle_id).with_for_update().first() if item.bundle_id else None
+        if root is None:
+            return "its bundle is gone"
+        if root.status != "In Store":
+            return f"its bundle {root.tag_id} is now {root.status}"
+        if (root.pieces or 0) < (item.tagged_pieces or 1):
+            return f"its pieces are no longer all in bundle {root.tag_id}"
+        return None
+    if item.status == "Sold":
+        return "it was sold in Open Sale"
+    return f"it is now {item.status}"
+
+
+def assert_pieces_still_here(db: Session, au: Auction) -> None:
+    """Lock the lot's pieces and refuse a correction once any of them has moved on (409)."""
+    ids = [p.stock_item_id for p in au.pieces]
+    items = {i.id: i for i in db.query(StockItem).filter(StockItem.id.in_(ids)).with_for_update().populate_existing()}
+    for p in au.pieces:
+        why = _left_this_lot(db, au, p, items.get(p.stock_item_id))
+        if why:
+            raise HTTPException(409, f"{p.tag_id} has left this auction ({why}) — the result can no longer be corrected.")
+
+
 def apply_outcome(db: Session, au: Auction, user) -> str:
     """The result is approved (2026-12-10): sold pieces become Sold, unsold pieces go back to their store."""
     from .stores import merge_back, settle_bundle
     buyers = {s.id: s.buyer_name for s in au.sales}
     sold = unsold = 0
+    for p in au.pieces:                          # AUD-4.01: every piece must still be in this auction
+        item = db.query(StockItem).filter(StockItem.id == p.stock_item_id).with_for_update().first()
+        if item is None or item.status != "In Auction" or item.last_auction_code != au.code:
+            raise HTTPException(409, f"{p.tag_id} is no longer in this auction "
+                                     f"({item.status if item else 'not in stock'}) — the result cannot be approved.")
     for p in au.pieces:
         item = db.get(StockItem, p.stock_item_id)
         if p.result == "Sold":

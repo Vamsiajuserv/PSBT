@@ -85,6 +85,40 @@ class AuctionAlerts(unittest.TestCase):
         for other in ("c1", "c2", "counter1"):
             self.assertEqual(self.alerts(other), [], other)
 
+    # AUD-4.03 (2026-12-15, user decision): the member present may record the result, never approve it —
+    # their own login is not asked; the Administrator is, and told why.
+    def test_member_who_recorded_it_is_not_asked_the_administrator_is(self):
+        au = self.create()
+        r.record_result(au.id, AuctionResultIn(status="Completed", current_amount=6000, winner="Ravi",
+                                               winner_mobile="9000000101"), self.req, self.db, self.u["c1"])
+        self.assertEqual(self.alerts("c1"), [])
+        a = self.alerts("admin")
+        self.assertEqual([x["params"]["stage"] for x in a], ["result"])
+        self.assertTrue(a[0]["params"]["admin_approves"])
+        self.assertIn("the Administrator approves", a[0]["body"])
+        self.db.refresh(au)
+        self.assertTrue(r.AuctionOut.model_validate(au).result_by_member)
+        # their chip / "Waiting Approval" list does not count it; the Administrator's does
+        self.assertEqual(r.auction_stats(db=self.db, user=self.u["c1"])["result_pending"], 0)
+        self.assertEqual(r.auction_stats(db=self.db, user=self.u["admin"])["result_pending"], 1)
+        with self.assertRaises(r.HTTPException) as cm:                  # payment waits — for the Administrator
+            r.assert_result_approved(au)
+        self.assertEqual(cm.exception.detail, "The result is waiting for the Administrator's approval.")
+        # maker-checker kept: the recorder still cannot approve; the Administrator can
+        with self.assertRaises(r.HTTPException) as cm:
+            r.verify_auction(au.id, self.req, self.db, self.u["c1"])
+        self.assertEqual(cm.exception.status_code, 403)
+        self.db.rollback()
+        r.verify_auction(au.id, self.req, self.db, self.u["admin"])
+        self.assertEqual(self.db.get(Auction, au.id).verification_status, "Verified")
+
+    def test_counter_recorded_result_still_asks_the_member(self):
+        au = self.sell(self.create())
+        self.assertEqual(self.stages("c1"), ["result"])
+        self.assertNotIn("admin_approves", self.alerts("admin")[0]["params"])
+        self.assertFalse(r.AuctionOut.model_validate(self.db.get(Auction, au.id)).result_by_member)
+        self.assertEqual(r.auction_stats(db=self.db, user=self.u["c1"])["result_pending"], 1)
+
     def test_approval_settles_the_waiting_alert_and_tells_counter_and_admin(self):
         au = self.sell(self.create())
         r.verify_auction(au.id, self.req, self.db, self.u["c1"])

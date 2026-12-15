@@ -92,6 +92,29 @@ class Refunds(unittest.TestCase):
         bk.delete_booking(1, REQ, self.db, ADMIN)
         self.assertEqual(self.refunded(), [250.0, 750.0])
 
+    # AUD-2.01 (2026-12-15): two cancels / voids sent together recorded a refund each (₹30 booking → ₹120)
+    def test_cancel_and_void_lock_the_booking_first(self):
+        from tests.lock_spy import locked_tables
+        with locked_tables() as seen:
+            bk.cancel_booking(1, {"reason": "Devotee asked"}, REQ, self.db, ADMIN)
+        self.assertEqual(seen[0], "bookings")
+        with locked_tables() as seen:                       # the second one waits, then sees it Cancelled
+            self.assertIn("already cancelled", self.refused(409, lambda: bk.cancel_booking(1, {"reason": "Devotee asked"}, REQ, self.db, ADMIN)))
+        self.assertEqual(seen[0], "bookings")
+        with locked_tables() as seen:
+            bk.delete_booking(1, REQ, self.db, ADMIN)
+        self.assertEqual(seen[0], "bookings")
+        self.assertEqual(self.refunded(), [1000.0])         # one refund, never more than was paid
+
+    def test_void_twice_refunds_once(self):
+        bk.delete_booking(1, REQ, self.db, ADMIN)
+        bk.delete_booking(1, REQ, self.db, ADMIN)
+        self.assertEqual(self.refunded(), [1000.0])
+
+    def test_cancel_and_void_of_a_missing_booking_is_404(self):
+        self.refused(404, lambda: bk.cancel_booking(99, {"reason": "Devotee asked"}, REQ, self.db, ADMIN))
+        self.refused(404, lambda: bk.delete_booking(99, REQ, self.db, ADMIN))
+
     def test_cancel_refused_when_today_is_closed(self):
         self.close_today()
         self.refused(409, lambda: bk.cancel_booking(1, {"reason": "Devotee asked"}, REQ, self.db, ADMIN))

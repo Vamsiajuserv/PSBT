@@ -179,6 +179,7 @@ export default function Consumables() {
         issued_to: useFor.issued_to.trim() || null, used_on: useFor.used_on, notes: useFor.notes.trim() || null,
         // stock with no location yet (older stock) is taken from wherever it expires first
         location_id: useFor.from && useFor.from !== NONE ? Number(useFor.from) : null,
+        from_unplaced: useFor.from === NONE,      // "Location not set" (AUD-6.01): only stock with no location yet
       })
       toast(`${r.code}: ${tr('recorded')} · ${q3(r.remaining)} ${tr(r.unit || '')} ${tr('left')}`)
       setUseFor(null); setSlip(r.slip); load(); refreshLedger(); changed()
@@ -221,7 +222,7 @@ export default function Consumables() {
   async function countItem(i) {
     const res = await promptDialog({ title: `${tr('Count stock')} — ${tr(i.name)}`, confirmLabel: tr('Save count'),
       message: `${tr('In the book')}: ${q3(i.remaining)} ${tr(i.unit || '')}. ${tr('Enter what is actually there.')}`,
-      fields: [{ k: 'counted', label: `${tr('Counted')} (${tr(i.unit || '')})`, type: 'number', prefix: '', required: true },
+      fields: [{ k: 'counted', label: `${tr('Counted')} (${tr(i.unit || '')})`, type: 'number', prefix: '', step: '0.001', required: true },   // 3 decimals like the server (VAL-6.01)
                { k: 'note', label: tr('Note'), placeholder: tr('e.g. Monthly count, Store Room B') },
                // a difference waits for ONE committee member (2026-12-10) — not needed when the count matches
                { ...(await memberField(lang)), required: false, note: 'Needed only when the count does not match the book.' }] })
@@ -241,7 +242,7 @@ export default function Consumables() {
   async function writeOff(i) {
     const res = await promptDialog({ title: `${tr('Write off expired')} — ${tr(i.name)}`, tone: 'danger', confirmLabel: tr('Write off'),
       message: `${q3(i.expired_left)} ${tr(i.unit || '')} ${tr('is past its expiry date. It is taken out of stock and shown in the item history as "Written off".')}`,
-      fields: [{ k: 'quantity', label: `${tr('Quantity')} (${tr(i.unit || '')})`, required: true, type: 'number', prefix: '', defaultValue: String(i.expired_left) },
+      fields: [{ k: 'quantity', label: `${tr('Quantity')} (${tr(i.unit || '')})`, required: true, type: 'number', prefix: '', step: '0.001', defaultValue: String(i.expired_left) },
         { k: 'reason', label: tr('Reason'), required: true, placeholder: tr('e.g. Expired, smells bad') }] })
     if (!res) return
     if (!(Number(res.quantity) > 0)) { toast(tr('Enter a quantity above zero.'), 'error'); return }

@@ -765,35 +765,38 @@ export function DateTimeField({ value, onChange, min, max, required = false, dis
 // overrides, so it occupies exactly the layout slot the old input did; native
 // `required`/`min`/`max` validation stays on the real inner input.
 // Blocks 'e', '+', '-' keys to prevent scientific notation and signs.
-export function NumberField({ value, onChange, prefix, min, max, step, required = false, disabled = false, placeholder, className = '', inputClass = '', title, innerRef, allowDecimal = true }) {
+// allowDecimal={false} (whole rupees / whole pieces): the "." is NOT swallowed any more — dropping it
+// silently turned ₹250.50 into ₹25,050 (validation audit 2026-12-15, VAL-3.14). What was typed stays in
+// the box, a red line under it says whole numbers only, and the input is marked invalid so a form that
+// relies on the browser's check refuses it too. The form's own save() must refuse it as well.
+export function hasFraction(v) { return /\.\d*[1-9]/.test(String(v ?? '')) }
+export function NumberField({ value, onChange, prefix, min, max, step, required = false, disabled = false, placeholder, className = '', inputClass = '', title, innerRef, allowDecimal = true, wholeMessage }) {
+  const ownRef = useRef(null)
+  const ref = innerRef || ownRef
+  const notWhole = !allowDecimal && hasFraction(value)
+  const wholeMsg = wholeMessage || tr('Whole numbers only — remove the decimal part.')
+  useEffect(() => { ref.current?.setCustomValidity?.(notWhole ? wholeMsg : '') }, [notWhole, wholeMsg, ref])
   // Block non-numeric keys (e, E, +, -)
   const handleKeyDown = (e) => {
-    const blocked = ['e', 'E', '+', '-']
-    // Also block decimal point if allowDecimal is false
-    if (!allowDecimal) blocked.push('.')
-    if (blocked.includes(e.key)) {
-      e.preventDefault()
-    }
+    if (['e', 'E', '+', '-'].includes(e.key)) e.preventDefault()
   }
-  // Sanitize pasted content - only allow digits (and decimal point if allowed)
+  // Sanitize pasted content - only digits and one decimal point (never drop the point: see above)
   const handleChange = (e) => {
-    let sanitized = allowDecimal
-      ? e.target.value.replace(/[^\d.]/g, '').replace(/(\..*)\./g, '$1')
-      : e.target.value.replace(/[^\d]/g, '')
+    const sanitized = e.target.value.replace(/[^\d.]/g, '').replace(/(\..*)\./g, '$1')
     onChange({ target: { value: sanitized } })
   }
   // Prevent mouse wheel from changing the value
   const handleWheel = (e) => {
     e.target.blur()
   }
-  return (
+  return (<>
     <label
       title={title}
       className={`input flex items-center gap-1.5 cursor-text focus-within:ring-2 focus-within:ring-gold-400 focus-within:border-transparent ${disabled ? 'bg-gray-50' : ''} ${className}`}
     >
       {prefix && <span className={`shrink-0 select-none font-medium ${disabled ? 'text-gray-300' : 'text-maroon-700/60'}`}>{prefix}</span>}
       <input
-        ref={innerRef}
+        ref={ref}
         type="number"
         className={`no-spin w-full min-w-0 bg-transparent outline-none border-0 p-0 disabled:text-gray-400 placeholder:text-gray-400 ${inputClass}`}
         value={value ?? ''}
@@ -806,9 +809,11 @@ export function NumberField({ value, onChange, prefix, min, max, step, required 
         required={required}
         disabled={disabled}
         placeholder={placeholder}
+        aria-invalid={notWhole || undefined}
       />
     </label>
-  )
+    {notWhole && <div role="alert" className="text-[0.71875rem] text-red-600 mt-1">{wholeMsg}</div>}
+  </>)
 }
 
 // ── Checkbox / Toggle ───────────────────────────────────────────────────────

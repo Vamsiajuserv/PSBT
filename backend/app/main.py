@@ -83,13 +83,17 @@ from .routers import (auth, devotees, sevas, bookings, donations, misc, users,
                       prokerala, almanac, stores, consumables, auction_lots, stock_report, open_sale, stores_day, stores_issue,
                       stores_receive, alerts)
 from .migrate import (run_migrations, repair_permissions, retry_on_lock, sync_role_access, fix_tithi_quotas,
-                      unshare_committee_members, backfill_tagged_weight, drop_dead_settings,
-                      goods_amount_to_value)
+                      unshare_committee_members, backfill_tagged_weight, run_held_back_data_changes,
+                      encrypt_old_backups)
 from .mock_refresh import run as refresh_mock_dates
 from .site_content import ensure_site_content
 from .routers.almanac import ensure_upcoming_years, link_festival_master_on_startup
 
 app = FastAPI(title=settings.APP_NAME, version="1.0.0")
+
+# Bad input never ends in a 500: too long / too large for the database, or 1e400 in the JSON → 422 (AUD-2.03)
+from . import errors as _errors   # noqa: E402
+_errors.register(app)
 
 # Devotee mobiles masked for roles that may not see them (2026-12-07) — see app/privacy.py
 from .privacy import MobilePrivacyMiddleware   # noqa: E402
@@ -128,10 +132,10 @@ def on_startup():
     retry_on_lock(lambda: fix_tithi_quotas(engine))
     # Once: gold / silver pieces lowered after tagging keep their tagging weight (QA 2026-12-13, 5-2)
     retry_on_lock(lambda: backfill_tagged_weight(engine))
-    # Settings rows nothing reads (session_timeout_minutes said 30 min; sessions last 8 h) — QA 2026-12-13, 1-7
-    retry_on_lock(lambda: drop_dead_settings(engine))
-    # Once: goods donations' old amounts become their estimated value, after a backup copy (QA 2026-12-13, D)
-    retry_on_lock(lambda: goods_amount_to_value(engine))
+    # Held back (user, 2026-12-15): removing the unused settings rows (QA 1-7) and moving goods donations'
+    # old amounts to their estimated value (QA D) run only when HELD_BACK_DATA_CHANGES names them.
+    run_held_back_data_changes(engine)
+    retry_on_lock(lambda: encrypt_old_backups(engine))   # AUD-1.02: old plain backups → encrypted in place
     # Six fixed roles; a login's access is its role's (2026-12-11). Committee logins are the committee
     # members: each has its internal member record, created automatically (app/committee.py).
     retry_on_lock(lambda: sync_role_access(engine))
@@ -185,8 +189,10 @@ def on_startup():
         # Devotee PANs and backup files hold personal data: say so loudly in the App Service
         # log stream when they would be stored in plain text (names only, never values).
         for key in missing_encryption_keys():
-            logger.warning("SECURITY: %s is not set — data it protects is stored UNENCRYPTED. "
-                           "Add it in App Service → Configuration (see DEPLOY.md).", key)
+            effect = ("no backup can be made (backups are only stored encrypted)" if key == "BACKUP_ENCRYPTION_KEY"
+                      else "data it protects is stored UNENCRYPTED")
+            logger.warning("SECURITY: %s is not set — %s. "
+                           "Add it in App Service → Configuration (see DEPLOY.md).", key, effect)
 
 
 def missing_encryption_keys() -> list[str]:

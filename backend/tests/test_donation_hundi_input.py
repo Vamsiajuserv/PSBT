@@ -81,11 +81,13 @@ class DonationAndAnnadanam(_DB):
         body.update(kw)
         return m.create_annadanam(AnnadanamCreate(**body), REQ, db=self.db, user=COUNTER)
 
-    def test_donation_amount_upper_bound_and_two_decimals(self):
+    def test_donation_amount_upper_bound_and_whole_rupees(self):
+        # New donations are whole rupees (owner's rule, 15 Dec 2026, Q-VAL-3.A) — was "up to 2 decimals"
         self.assertIn("too large", self.refused(422, lambda: self.give(amount=Decimal("99999999999"))))
         self.assertIn("2 decimal", self.refused(422, lambda: self.give(amount=Decimal("10.555"))))
+        self.assertIn("Whole rupees", self.refused(422, lambda: self.give(amount=Decimal("10.55"))))
         self.assertEqual(self.db.query(Donation).count(), 0)
-        self.assertEqual(float(self.give(amount=Decimal("10.55")).amount), 10.55)
+        self.assertEqual(float(self.give(amount=Decimal("10.00")).amount), 10.0)
 
     def test_goods_quantity_more_than_two_decimals_refused(self):
         goods = lambda q: self.give(donation_type="Material", fund="Rice Bags", amount=Decimal(0), mode=None,

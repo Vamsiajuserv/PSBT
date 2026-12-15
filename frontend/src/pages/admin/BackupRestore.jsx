@@ -181,13 +181,13 @@ export default function BackupRestore() {
               {sortedRows.map((b) => (
                 <tr key={b.id} className="hover:bg-gray-50/60">
                   <td className="px-4 py-3 font-mono text-[0.75rem] text-gray-600">{b.filename}</td>
-                  <td className="px-4 py-3"><Pill tone={b.kind === 'Backup' ? 'blue' : 'violet'}>{tr(b.kind)}</Pill></td>
+                  <td className="px-4 py-3"><span className="inline-flex flex-wrap gap-1"><Pill tone={b.kind === 'Backup' ? 'blue' : 'violet'}>{tr(b.kind)}</Pill>{b.kind === 'Backup' && <Pill tone={b.encrypted ? 'green' : 'amber'}>{b.encrypted ? 'Encrypted' : 'Not encrypted'}</Pill>}</span></td>
                   <td className="px-4 py-3 text-gray-700">{num(b.total_records)}</td>
                   <td className="px-4 py-3 text-gray-600">{b.size_kb ? `${b.size_kb} KB` : '—'}</td>
                   <td className="px-4 py-3 text-gray-600">{personName({ name: b.created_by }, lang)}</td>
                   <td className="px-4 py-3 text-gray-500 text-[0.8125rem] whitespace-nowrap">{fmtStamp(b.created_at)}</td>
                   <td className="px-4 py-3">
-                    {b.kind === 'Backup' ? <button onClick={() => download(b)} title={tr("Download")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-maroon-600 hover:bg-maroon-50"><Download size={15} /></button> : <span className="text-gray-300">—</span>}
+                    {b.kind === 'Backup' && b.encrypted ? <button onClick={() => download(b)} title={tr("Download")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-maroon-600 hover:bg-maroon-50"><Download size={15} /></button> : <span className="text-gray-300">—</span>}
                   </td>
                 </tr>
               ))}

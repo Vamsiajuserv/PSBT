@@ -187,6 +187,9 @@ class CloseIn(BaseModel):
 @router.post("/{did}", status_code=201)
 def receive(did: int, body: ReceiveIn, request: Request, db: Session = Depends(get_db), user=Depends(receiver)):
     """Count a counter receipt in at the store (all of it, or fewer — which opens a shortage)."""
+    # Locked first (AUD-5.04, 2026-12-15): the same receipt sent twice at once both passed "already
+    # received" and the second hit the unique index (500). The second now waits, then gets the 409.
+    db.query(Donation).filter(Donation.id == did).with_for_update(of=Donation).populate_existing().first()
     d, cat = _receipt(db, did)
     if d.voided:
         raise HTTPException(409, f"{d.receipt_no} was voided at the counter — nothing to receive.")

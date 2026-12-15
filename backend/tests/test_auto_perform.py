@@ -92,6 +92,24 @@ class AutoPerform(unittest.TestCase):
         p = self.db.query(BookingPerformance).one()
         self.assertEqual(p.performed_at, datetime(2026, 11, 26, 7, 0))    # 12:30 PM IST in UTC
 
+    def test_a_vehicle_or_festival_booking_ignores_a_list_written_on_it(self):
+        """VAL-2.08 (15 Dec 2026): start-ups used to write the 09:30 list on a Car Pooja "09:30 AM - 08:30 PM"
+        (and 06:00 on a festival's "06:00 AM - 09:00 PM"), so it was recorded at 10:00 AM — before it was even
+        billed. These categories are on no list: the end of their own time decides. The row is not changed."""
+        car = self.book("09:30 AM - 08:30 PM", batch="09:30", category="Vehicle")
+        fest = self.book("06:00 AM - 09:00 PM", batch="06:00", category="Festival")
+        self.assertEqual(self.run_at(at(10, 0)), 0)
+        self.assertEqual(self.run_at(at(20, 29)), 0)
+        self.assertEqual(self.run_at(at(20, 30)), 1)                     # the car pooja, at its range's end
+        self.assertEqual(self.perf_days(car), [DAY])
+        self.assertEqual(self.run_at(at(21, 0)), 1)                      # the festival pooja, at 9 PM
+        self.assertEqual(self.perf_days(fest), [DAY])
+        self.db.refresh(car); self.db.refresh(fest)
+        self.assertEqual((car.batch_slot, fest.batch_slot), ("09:30", "06:00"))   # stored rows left as they are
+        # a Daily booking on the same list still ends with its list (unchanged rule)
+        daily = self.book("09:30 AM - 08:30 PM", batch="09:30", category="Daily")
+        self.assertEqual(ap.window_end(daily), time(10, 0))
+
     def test_no_time_is_performed_at_temple_closing(self):
         b = self.book(None)
         self.assertEqual(self.run_at(at(20, 59)), 0)

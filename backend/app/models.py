@@ -200,8 +200,8 @@ class Booking(Base):
     # Sankalpam details printed on the ticket (copied from the devotee at booking;
     # beneficiary = the person the pooja is for, e.g. the child in a Namakaranam).
     gothram = Column(String(80), nullable=True)
-    nakshatram = Column(String(40), nullable=True)
-    rasi = Column(String(40), nullable=True)         # zodiac sign
+    nakshatram = Column(String(80), nullable=True)   # as on the devotee (AUD-2.03, 2026-12-15)
+    rasi = Column(String(80), nullable=True)         # zodiac sign
     beneficiary_name = Column(String(120), nullable=True)
     participants = Column(Text, nullable=True)       # JSON array of {name, relation}
     special_notes = Column(Text, nullable=True)      # special instructions for poojari
@@ -501,6 +501,17 @@ class Auction(Base):
                                                        User.is_active.is_(True)).first())
         self.__dict__["_member_login"] = ok
         return ok
+
+    @property
+    def result_by_member(self) -> bool:
+        """The chosen member's own login recorded the result: they may not approve it (maker-checker), so
+        only the Administrator does — the screen and the alert say so (AUD-4.03, 2026-12-15)."""
+        if not (self.result_by and self.committee_member_id):
+            return False
+        from sqlalchemy.orm import object_session
+        sess = object_session(self)
+        return bool(sess and sess.query(User.id).filter(User.committee_member_id == self.committee_member_id,
+                                                         User.username == self.result_by).first())
 
 
 # ── Annadanam ────────────────────────────────────────────────────────────────
@@ -1069,6 +1080,9 @@ class ConsumableUse(Base):
     # Made after 2026-12-11: takes only stock still within its best-before date (expired batches last).
     # Older entries: False — they replay exactly as before, so past balances never shift.
     fresh_only = Column(Boolean, default=False, server_default="0", nullable=False)
+    # Taken from stock with no location yet ("Location not set", AUD-6.01, 2026-12-15). location_id NULL alone
+    # still means "any location" (older entries), so past balances never shift.
+    from_unplaced = Column(Boolean, default=False, server_default="0", nullable=False)
     created_by = Column(String(60), nullable=True)
     created_at = Column(DateTime, server_default=func.now())
 

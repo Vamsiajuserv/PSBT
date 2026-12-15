@@ -62,7 +62,7 @@ function RowMenu({ actions }) {
         <div role="menu" style={{ top: at.top, right: at.right }} className="fixed z-50 w-max min-w-[12rem] bg-white rounded-lg border border-gray-200 shadow-lg py-1">
           {actions.map(([label, Icon, run, tone]) => (
             <button key={label} role="menuitem" onClick={() => { setAt(null); run() }}
-              className={`w-full text-left px-3 py-2 text-[0.8125rem] inline-flex items-center gap-2 hover:bg-gray-50 ${tone || 'text-gray-800'}`}><Icon size={14} />{label}</button>))}
+              className={`w-full text-left px-3 py-2 text-[0.8125rem] flex items-center gap-2 whitespace-nowrap hover:bg-gray-50 ${tone || 'text-gray-800'}`}><Icon size={14} />{label}</button>))}
         </div></>}
     </>
   )

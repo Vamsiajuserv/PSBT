@@ -1,6 +1,6 @@
 """Dashboard stats + reports + audit log."""
 from datetime import date, datetime, timedelta
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -10,7 +10,7 @@ from ..models import (User, Booking, Donation, HundiCollection, Auction, Annadan
 from ..schemas import AuditOut
 from ..security import RequireModule, RequireRole, get_current_user, log_action, client_ip
 from ..helpers import fmt_ist_time, sort_expr, apply_column_filters, validate_pagination
-from ..helpers import ist_day, ist_today, enforce_rate_limit
+from ..helpers import ist_day, ist_today, enforce_rate_limit, EXPORT_MAX_SIZE
 
 router = APIRouter(prefix="/api", tags=["dashboard"])
 
@@ -276,8 +276,9 @@ def record_export(body: dict, request: Request, db: Session = Depends(get_db), u
 
 
 @router.get("/audit", response_model=list[AuditOut])
-def audit(limit: int = 100, db: Session = Depends(get_db),
+def audit(limit: int = Query(100, ge=1, le=EXPORT_MAX_SIZE), db: Session = Depends(get_db),
           user=Depends(RequireModule("Audit"))):
+    # -1 was a 500 and 1000000 read every row (AUD-1.08, 2026-12-15): 1 … 10000, like every export
     return db.query(AuditLog).filter(_NOT_RATE_LIMIT).order_by(AuditLog.id.desc()).limit(limit).all()
 
 

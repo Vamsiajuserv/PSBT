@@ -291,6 +291,46 @@ class Lots(unittest.TestCase):
         au = lots.collect_sale_payment(au.id, au.sales[0].id, AuctionPaymentIn(mode="Cash"), self.req, self.db, self.counter)
         self.status(409, lambda: self.result(au, []))                                   # paid: locked
 
+    # ── AUD-4.01 (2026-12-15): an approved result is never corrected once a piece has moved on ──
+    def unsold_then(self, ids=(1, 2)):
+        au = self.create(ids=list(ids))
+        return self.result(au, [])                                   # approved Unsold: pieces back In Store
+
+    def correct_to_sold(self, au, user=None):
+        return self.result(au, [{"buyer_name": "Buyer C", "piece_ids": [au.pieces[0].id], "amount": 450}],
+                           user=user, approve=False)
+
+    def test_correction_refused_after_open_sale_move_and_sale(self):
+        from app.routers import open_sale as os_
+        au = self.unsold_then()
+        os_.move_to_open_sale(os_.MoveIn(piece_ids=[1], price=150), self.req, self.db, self.committee)
+        self.assertIn("PAN-00001 has left this auction (it is now In Open Sale)", self.status(409, lambda: self.correct_to_sold(au)))
+        os_.sell(1, os_.SellIn(buyer_name="Walk-in"), self.req, self.db, self.counter)
+        detail = self.status(409, lambda: self.correct_to_sold(au))
+        self.assertIn("it was sold in Open Sale", detail)
+        self.assertEqual((self.item(1).status, len(self.db.get(type(au), au.id).sales)), ("Sold", 0))   # one sale only
+
+    def test_correction_refused_after_a_new_lot_or_a_write_off(self):
+        au = self.unsold_then()
+        self.create(ids=[1])                                           # piece 1 picked into a new lot
+        self.assertIn("it is now in AUC-", self.status(409, lambda: self.correct_to_sold(au)))
+        au2 = self.unsold_then(ids=[3, 4])
+        st.write_off(3, st.WriteOffIn(reason="Torn by rats", committee_member_id=1), self.req, self.db, self.admin)
+        self.assertIn("PAN-00003 has left this auction", self.status(409, lambda: self.correct_to_sold(au2)))
+
+    def test_correction_still_allowed_while_every_piece_is_on_the_shelf(self):
+        au = self.unsold_then()
+        au = self.correct_to_sold(au)
+        self.assertEqual((au.verification_status, self.item(1).status, self.item(2).status), ("Pending", "In Auction", "In Auction"))
+        au = self.approve(au)
+        self.assertEqual((self.item(1).status, self.item(2).status), ("Sold", "In Store"))
+
+    def test_approval_refuses_a_piece_no_longer_in_the_auction(self):
+        au = self.create(ids=[1, 2])
+        au = self.result(au, [], approve=False)
+        item = self.item(1); item.status = "In Store"; self.db.commit()     # moved by some other path
+        self.assertIn("PAN-00001 is no longer in this auction", self.status(409, lambda: self.approve(au)))
+
     def test_unsold_lot_then_reauction(self):
         au = self.create(ids=[1, 2, 3])
         au = self.result(au, [])

@@ -4,7 +4,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..database import get_db
-from ..models import Seva
+from ..models import Booking, Seva
 from ..schemas import SevaIn, SevaOut
 from ..security import RequireModule, require_admin, log_action, client_ip
 from ..helpers import gen_code
@@ -67,6 +67,9 @@ def delete_seva(sid: int, request: Request,
     s = db.get(Seva, sid)
     if not s:
         raise HTTPException(404, "Seva not found")
+    used = db.query(func.count(Booking.id)).filter(Booking.seva_id == sid).scalar() or 0
+    if used:                       # was a 500 (foreign key) — AUD-2.10, 2026-12-15
+        raise HTTPException(409, f"This seva is used by {used} booking(s) — switch it off instead of deleting it.")
     log_action(db, username=user.username, action="DELETE", entity="Seva",
                detail=s.name, ip=client_ip(request))
     db.delete(s)

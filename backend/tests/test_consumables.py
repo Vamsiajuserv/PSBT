@@ -160,6 +160,27 @@ class Consumables(unittest.TestCase):
                                                     self.req, self.db, self.admin))
         self.assertIn("is at Location not set.", msg)
 
+    # AUD-6.01 (2026-12-15): a use "From: Location not set" took the stock from another location
+    def kept(self):
+        rows = c.batches(self.db, self.db.get(DonationCategory, 1))
+        return {k["location"] or "not set": k["left"] for k in c.where_kept(rows, {7: "Main Vault"})}
+
+    def unplaced_use(self, qty, **kw):
+        return c.record_use(c.UseIn(category_id=1, quantity=qty, purpose="Nithya Pooja – Deepam", used_on=TODAY,
+                                    from_unplaced=True, **kw), self.req, self.db, self.counter)
+
+    def test_a_use_from_location_not_set_takes_only_unplaced_stock(self):
+        self.db.add(StoreLocation(id=7, code="L7", name="Main Vault", active=True)); self.db.commit()
+        c.move_stock(c.MoveIn(category_id=1, quantity=12, to_location_id=7), self.req, self.db, self.admin)
+        self.assertEqual(self.kept(), {"Main Vault": 12, "not set": 8})
+        out = self.unplaced_use(5)
+        self.assertEqual(self.kept(), {"Main Vault": 12, "not set": 3})              # the vault is untouched
+        self.assertEqual(c._slip(self.db, self.db.get(c.ConsumableUse, out["id"]))["location"], "Location not set")
+        self.assertIn("Only 3 Liters of Oil is at Location not set", self.status(422, lambda: self.unplaced_use(4)))
+        self.assertEqual(self.kept(), {"Main Vault": 12, "not set": 3})
+        self.use(3)                                                                    # an older-style use ("any") as before
+        self.assertEqual(sum(self.kept().values()), 12)
+
     def test_use_limits_and_low_stock(self):
         self.status(422, lambda: self.use(21))                                           # only 20 left
         r = self.use(12)

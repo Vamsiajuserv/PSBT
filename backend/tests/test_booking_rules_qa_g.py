@@ -347,5 +347,58 @@ class SlotCutOff(unittest.TestCase):
         self.assertTrue(slot_is_over("09:00 AM - 11:30 AM", time(11, 30, 30)))
 
 
+
+# ── AUD-2.02 (2026-12-15): Reschedule follows the duplicate rules of a new booking ─────────────
+class RescheduleDuplicates(_Base):
+    def move(self, b, nd, user=ADMIN):
+        return rb.reschedule_booking(b.id, {"scheduled_date": nd.isoformat()}, REQ, db=self.db, user=user)
+
+    def test_a_second_sai_vratam_on_the_same_pournami_is_refused(self):
+        self.assertEqual(self.bill(self.vratam(scheduled_date=DAY))["success_count"], 1)
+        self.assertEqual(self.bill(self.vratam(scheduled_date=NEXT), source="Advance", atomic=True)["success_count"], 1)
+        first, second = self.db.query(Booking).order_by(Booking.id).all()
+        msg = self.refused(409, lambda: self.move(first, NEXT))
+        self.assertIn(f"already has an active Monthly booking ({second.ticket_no or second.booking_code}", msg)
+        self.db.refresh(first)
+        self.assertEqual((first.scheduled_date, first.valid_until), (DAY, NEXT - timedelta(days=1)))   # unchanged
+
+    def test_moving_onto_its_own_dates_or_a_free_pournami_is_allowed(self):
+        self.bill(self.vratam(scheduled_date=DAY))
+        b = self.db.query(Booking).one()
+        self.assertEqual(self.move(b, DAY).scheduled_date, DAY)          # never its own duplicate
+        self.assertEqual(self.move(b, NEXT).scheduled_date, NEXT)
+
+    def test_another_devotee_is_not_a_duplicate(self):
+        self.bill(self.vratam(scheduled_date=DAY))
+        self.bill(self.vratam(scheduled_date=NEXT, devotee_name="Sita", mobile="9000000102"), source="Advance", atomic=True)
+        first = self.db.query(Booking).order_by(Booking.id).first()
+        self.assertEqual(self.move(first, NEXT).scheduled_date, NEXT)
+
+    def test_overlapping_monthly_windows_are_refused(self):
+        later = DAY + timedelta(days=40)
+        self.bill(self.item(plan_id=2, plan_name="Monthly", amount=500, scheduled_date=DAY))
+        self.bill(self.item(plan_id=2, plan_name="Monthly", amount=500, scheduled_date=later), source="Advance", atomic=True)
+        first, second = self.db.query(Booking).order_by(Booking.id).all()
+        self.assertIn("already has an active Monthly booking", self.refused(409, lambda: self.move(first, later - timedelta(days=5))))
+        self.assertIn("already has an active Monthly booking", self.refused(409, lambda: self.move(second, DAY + timedelta(days=10))))
+
+    def test_a_one_day_pooja_on_a_day_their_monthly_covers_is_refused(self):
+        self.bill(self.item(plan_id=2, plan_name="Monthly", amount=500, scheduled_date=DAY + timedelta(days=5)), source="Advance", atomic=True)
+        self.bill(self.item(scheduled_date=DAY))                          # Daily, before the Monthly starts
+        daily = self.db.query(Booking).filter(Booking.plan_id == 1).one()
+        msg = self.refused(409, lambda: self.move(daily, DAY + timedelta(days=7)))
+        self.assertIn("already covers", msg)
+        self.db.refresh(daily)
+        self.assertEqual(daily.scheduled_date, DAY)
+
+    def test_reschedule_locks_the_booking_first(self):
+        from tests.lock_spy import locked_tables
+        self.bill(self.vratam(scheduled_date=DAY))
+        b = self.db.query(Booking).one()
+        with locked_tables() as seen:
+            self.move(b, NEXT)
+        self.assertEqual(seen[0], "bookings")
+
+
 if __name__ == "__main__":
     unittest.main()

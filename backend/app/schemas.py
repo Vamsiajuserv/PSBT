@@ -354,13 +354,22 @@ class DevoteeOut(ORM):
 
 # ── Sevas ────────────────────────────────────────────────────────────────────
 class SevaIn(BaseModel):
-    name: str
-    name_te: Optional[str] = None
-    amount: Decimal
-    slot: Optional[str] = None
-    category: Optional[str] = None
-    description: Optional[str] = None
+    # limits = the sevas columns; a name is required and the fee is never negative (AUD-2.10, 2026-12-15)
+    name: str = Field(..., max_length=120)
+    name_te: Optional[str] = Field(default=None, max_length=160)
+    amount: Decimal = Field(..., ge=0, le=9999999999, decimal_places=2)
+    slot: Optional[str] = Field(default=None, max_length=40)
+    category: Optional[str] = Field(default=None, max_length=40)
+    description: Optional[str] = Field(default=None, max_length=2000)
     active: bool = True
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v):
+        v = (v or "").strip()
+        if not v:
+            raise ValueError("Enter the seva name.")
+        return v
 
 
 class SevaOut(ORM):
@@ -377,27 +386,28 @@ class SevaOut(ORM):
 
 # ── Bookings ─────────────────────────────────────────────────────────────────
 class BookingCreate(BaseModel):
+    # text limits = the bookings columns (AUD-2.03, 2026-12-15): too long is a 422, never a 500
     devotee_id: Optional[int] = None
-    devotee_name: str
-    mobile: Optional[str] = None
+    devotee_name: str = Field(..., max_length=120)
+    mobile: Optional[str] = Field(default=None, max_length=20)
     pooja_id: Optional[int] = None
     plan_id: Optional[int] = None
-    category: Optional[str] = None
-    plan_name: Optional[str] = None
+    category: Optional[str] = Field(default=None, max_length=40)
+    plan_name: Optional[str] = Field(default=None, max_length=60)
     seva_id: Optional[int] = None
-    seva_name: str
+    seva_name: str = Field(..., max_length=120)
     amount: Decimal
     scheduled_date: Optional[date] = None
     valid_until: Optional[date] = None
-    time_slot: Optional[str] = None
+    time_slot: Optional[str] = Field(default=None, max_length=40)
     batch_slot: Optional[str] = Field(default=None, max_length=5)   # half-hour list ("06:30"); the counter may pick it
-    gothram: Optional[str] = None
-    nakshatram: Optional[str] = None
-    rasi: Optional[str] = None
-    beneficiary_name: Optional[str] = None
+    gothram: Optional[str] = Field(default=None, max_length=80)
+    nakshatram: Optional[str] = Field(default=None, max_length=80)
+    rasi: Optional[str] = Field(default=None, max_length=80)
+    beneficiary_name: Optional[str] = Field(default=None, max_length=120)
     participants: Optional[str] = None      # JSON array of {name, relation}
     special_notes: Optional[str] = None
-    vehicle_no: Optional[str] = None
+    vehicle_no: Optional[str] = Field(default=None, max_length=20)
     status: BookingStatus = BookingStatus.PENDING
     payment_status: PaymentStatus = PaymentStatus.PENDING
     source: BookingSource = BookingSource.COUNTER
@@ -545,7 +555,7 @@ class HundiCreate(BaseModel):
     counted_amount: Optional[Decimal] = None
     items: list[HundiItemLine] = []                        # item-wise counting register
     counting_completed_on: Optional[datetime] = None
-    denomination: str = "Mixed"
+    denomination: str = Field(default="Mixed", max_length=40)      # the column's size (AUD-3.03)
     officer: Optional[str] = None                          # older screens: the name (2026-12-11: from the Officers list)
     officer_id: Optional[int] = None                       # required: the active officer present (Officers list, 2026-12-11)
     committee_members: list[str] = []                      # names present at counting
@@ -750,6 +760,7 @@ class AuctionOut(ORM):
     committee_member_name: Optional[str] = None
     committee_member_name_te: Optional[str] = None
     member_has_login: bool = False
+    result_by_member: bool = False      # the member present recorded it — the Administrator approves (AUD-4.03)
     # The officer who receives the items and conducts the auction (2026-12-11). Old rows: None.
     officer_id: Optional[int] = None
     officer: Optional[str] = None
@@ -854,7 +865,7 @@ class QuickCreateBookingIn(BaseModel):
     """Single booking with immediate payment for Counter billing."""
     # Devotee info
     devotee_id: Optional[int] = None
-    devotee_name: str = Field(..., min_length=1, max_length=200)
+    devotee_name: str = Field(..., min_length=1, max_length=120)   # the column's size (AUD-2.03)
     mobile: Optional[str] = Field(default=None, max_length=15)
 
     @field_validator("devotee_name")
@@ -886,8 +897,8 @@ class QuickCreateBookingIn(BaseModel):
 
     # Devotee details for pooja
     gothram: Optional[str] = Field(default=None, max_length=80)
-    nakshatram: Optional[str] = Field(default=None, max_length=40)
-    rasi: Optional[str] = Field(default=None, max_length=40)
+    nakshatram: Optional[str] = Field(default=None, max_length=80)   # as on the devotee (AUD-2.03)
+    rasi: Optional[str] = Field(default=None, max_length=80)
     beneficiary_name: Optional[str] = Field(default=None, max_length=120)
     participants: Optional[str] = None  # JSON array
     special_notes: Optional[str] = Field(default=None, max_length=500)
@@ -1032,7 +1043,7 @@ class HundiDepositIn(BaseModel):
     (checked in deposit_hundi with clear messages); the date defaults to today."""
     deposited_on: Optional[date] = None
     bank_name: Optional[str] = Field(default=None, max_length=100)
-    bank_ref: Optional[str] = Field(default=None, max_length=100)
+    bank_ref: Optional[str] = Field(default=None, max_length=60)    # the column's size — 61+ was a 500 (AUD-3.03)
 
 
 class HundiStoreIn(BaseModel):
@@ -1050,7 +1061,7 @@ class AuctionResultIn(BaseModel):
     status: Literal["In Progress", "Completed", "Unsold"]
     current_amount: Optional[Decimal] = Field(default=None, ge=0, le=100000000)
     bids: Optional[int] = Field(default=None, ge=0, le=10000)
-    winner: Optional[str] = Field(default=None, max_length=200)
+    winner: Optional[str] = Field(default=None, max_length=120)   # the column's size — 121+ was a 500 (AUD-4.05)
     winner_mobile: Optional[str] = Field(default=None, max_length=15)   # required for a sale (2026-11-15)
     devotee_id: Optional[int] = None
     notes: Optional[str] = Field(default=None, max_length=500)
@@ -1075,13 +1086,13 @@ class DonationVoidIn(BaseModel):
 
 class AuctionEditIn(BaseModel):
     """Administrator corrects an auction's details (before payment) — reason mandatory."""
-    item: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    item: Optional[str] = Field(default=None, min_length=1, max_length=160)   # the column's size (AUD-4.05)
     description: Optional[str] = Field(default=None, max_length=500)
     base_amount: Optional[Decimal] = Field(default=None, ge=0, le=100000000)
     auction_date: Optional[date] = None
     start_time: Optional[str] = Field(default=None, max_length=20)
     notes: Optional[str] = Field(default=None, max_length=500)
-    winner: Optional[str] = Field(default=None, max_length=200)
+    winner: Optional[str] = Field(default=None, max_length=120)   # the column's size (AUD-4.05)
     current_amount: Optional[Decimal] = Field(default=None, ge=0, le=100000000)
     bids: Optional[int] = Field(default=None, ge=0, le=10000)
     reason: str = Field(..., max_length=500)

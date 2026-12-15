@@ -74,7 +74,7 @@ KEEP_DAYS = 90            # alerts older than this are hidden and then deleted (
 
 # Alert pages group alerts by category (= the event), in this order.
 CATEGORIES = ["hundi", "auction", "other_sale", "stores_approval", "open_sale", "valuable", "material", "medical", "sponsorship",
-              "annadanam", "donation_big"]
+              "annadanam", "donation_big", "inquiry"]
 COMMITTEE = "Committee"
 COUNTER = "Counter Staff"
 
@@ -425,6 +425,17 @@ def annadanam_alert(db: Session, a) -> None:
                entity_id=a.id, created_by=a.created_by)
 
 
+def inquiry_alert(db: Session, msg) -> None:
+    """A website Contact-page inquiry → Administrator (audit AUD-1.12, 2026-12-15). E-mail to the office is
+    only sent when SMTP is configured, and live had none, so inquiries reached no one; the bell always works."""
+    text = (msg.message or "").strip()
+    p = {"name": msg.name, "mobile": msg.mobile, "email": msg.email, "subject": msg.subject,
+         "message": text[:500] + ("…" if len(text) > 500 else "")}
+    # the whole inquiry is in the alert itself: no "View" link, and no staff login recorded it
+    push_alert(db, "inquiry", "Website inquiry", [ADMIN], params=p,
+               body=f"{msg.name} · {msg.subject or 'General'}", entity="ContactMessage", entity_id=msg.id)
+
+
 # ── Hundi ──
 def _hundi_params(db: Session, h) -> dict:
     from .routers.misc import _calc_cash_valuables
@@ -542,12 +553,22 @@ def auction_alert(db: Session, au, stage: str, *, actor=None, reason: str | None
         db.rollback()
 
 
-def _member_logins(db: Session, au) -> list[int]:
+def _member_logins(db: Session, au, but: str | None = None) -> list[int]:
+    """The chosen member's active login(s); `but`: leave out this username (the recorder, AUD-4.03)."""
     from .models import User
     if not au.committee_member_id:
         return []
-    return [u for (u,) in db.query(User.id).filter(User.committee_member_id == au.committee_member_id,
-                                                   User.is_active.is_(True)).all()]
+    q = db.query(User.id).filter(User.committee_member_id == au.committee_member_id, User.is_active.is_(True))
+    if but:
+        q = q.filter(User.username != but)
+    return [u for (u,) in q.all()]
+
+
+def _member_usernames(db: Session, au) -> set[str]:
+    from .models import User
+    if not au.committee_member_id:
+        return set()
+    return {u for (u,) in db.query(User.username).filter(User.committee_member_id == au.committee_member_id).all()}
 
 
 def settle_auction_result(db: Session, au) -> None:
@@ -593,8 +614,15 @@ def _auction_alert(db: Session, au, stage, actor, reason, changed) -> None:
     line = f"{au.code} · {au.item} · {outcome}"
     if stage == "result":
         settle_auction_result(db, au)                    # an earlier "waiting" alert of this result is replaced
-        push_alert(db, "auction", "Auction result waiting for your approval", [ADMIN], users=_member_logins(db, au),
-                   params=p, body=f"{line} · member present: {member or '—'} · recorded by {p['by'] or '—'}",
+        # The member present recorded it themselves: they may not approve it (maker-checker), so the alert
+        # goes to the Administrator only, and says so (AUD-4.03, 2026-12-15 — user decision).
+        by_member = bool(au.result_by and au.result_by in _member_usernames(db, au))
+        if by_member:
+            p["admin_approves"] = True
+        push_alert(db, "auction", "Auction result waiting for your approval", [ADMIN],
+                   users=_member_logins(db, au, but=au.result_by),
+                   params=p, body=f"{line} · member present: {member or '—'} · recorded by {p['by'] or '—'}"
+                               + (" · the member present recorded it — the Administrator approves" if by_member else ""),
                    **common)
         return
     settle_auction_result(db, au)

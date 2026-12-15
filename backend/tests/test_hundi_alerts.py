@@ -6,6 +6,7 @@ only hears of it (information only, 2026-12-08). Run from backend/:
 """
 import unittest
 from datetime import date
+from app.helpers import ist_today   # the app counts days in IST; date.today() is UTC on CI (00:00–05:30 IST broke the deploy, 14 Dec)
 from unittest import mock
 from types import SimpleNamespace
 
@@ -52,7 +53,7 @@ class HundiAlerts(unittest.TestCase):
 
     # ── helpers ──
     def count(self, ids=(1, 2)):
-        body = HundiCreate(collected_on=date.today(), committee_member_ids=list(ids), items=CASH, officer_id=OFFICER_ID)
+        body = HundiCreate(collected_on=ist_today(), committee_member_ids=list(ids), items=CASH, officer_id=OFFICER_ID)
         return r.create_hundi(body, self.req, self.db, self.u["counter1"])
 
     def alerts(self, uname):

@@ -1,4 +1,5 @@
 """Password hashing, JWT tokens and auth/RBAC dependencies."""
+import ipaddress
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -262,6 +263,39 @@ class RequireModuleOrRole(RequireModule):
 require_admin = RequireRole("Administrator")
 
 
+# Azure App Service's own front end reaches the app from the link-local range (169.254.x.1 in the live
+# audit log). Only a request that came through it has its X-Forwarded-For believed (AUD-1.01, 2026-12-15).
+TRUSTED_PROXIES = (ipaddress.ip_network("169.254.0.0/16"),)
+
+
+def _ip_only(value: str) -> str | None:
+    """'203.0.113.5:54321' / '[2001:db8::1]:443' / '2001:db8::1' → the address, or None if it is not one."""
+    v = (value or "").strip()
+    if v.startswith("["):                         # [IPv6]:port
+        v = v[1:v.find("]")] if "]" in v else ""
+    elif v.count(":") == 1:                       # IPv4:port
+        v = v.split(":")[0]
+    try:
+        return str(ipaddress.ip_address(v))
+    except ValueError:
+        return None
+
+
 def client_ip(request: Request) -> str:
-    """Extract client IP address from request for audit logging."""
-    return request.client.host if request.client else "-"
+    """The visitor's IP — for the audit log, the login lockout and every per-IP limit.
+    Behind Azure's front end the direct peer is the front end itself, shared by every visitor; then the
+    LAST X-Forwarded-For entry is the address the front end saw (the one a visitor cannot write — any
+    earlier entries came from the visitor and are ignored). A direct request keeps its own address."""
+    peer = request.client.host if request.client else None
+    if not peer:
+        return "-"
+    try:
+        trusted = any(ipaddress.ip_address(peer) in net for net in TRUSTED_PROXIES)
+    except ValueError:
+        trusted = False
+    if trusted:
+        xff = (request.headers.get("x-forwarded-for") or "").split(",")[-1]
+        real = _ip_only(xff)
+        if real:
+            return real
+    return peer

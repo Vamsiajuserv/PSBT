@@ -838,6 +838,45 @@ def decrypt_pan(encrypted_pan: str | None) -> str | None:
         return encrypted_pan  # Return as-is on decryption failure
 
 
+def backup_key_ready() -> bool:
+    """True when BACKUP_ENCRYPTION_KEY is set and valid (AUD-1.02)."""
+    return _get_backup_cipher() is not None
+
+
+# AUD-1.02 follow-up (2026-12-15): the key the backups are encrypted with is recorded (as a token only that
+# key opens — never the key itself) in settings. A different key set later — a dev machine on the shared
+# database, a typo, a "new" key — must not encrypt more backups that the real key cannot open.
+BACKUP_KEY_CHECK = "backup_key_check"
+_KEY_CHECK_TEXT = b"psbt-backup-key-check-v1"
+WRONG_BACKUP_KEY = ("The server's backup key (BACKUP_ENCRYPTION_KEY) is not the key the earlier backups were made with, "
+                    "so no backup is made with it. Put back the original key — see DEPLOY.md, Encryption keys.")
+
+
+def backup_key_check_token() -> str | None:
+    """A token only the current backup key opens (stored in settings as BACKUP_KEY_CHECK)."""
+    cipher = _get_backup_cipher()
+    return cipher.encrypt(_KEY_CHECK_TEXT).decode() if cipher else None
+
+
+def backup_key_opens(token: str | None, whole_payload: bool = False) -> bool:
+    """True when the current backup key opens this token (the settings check, or a backup payload)."""
+    cipher = _get_backup_cipher()
+    if not cipher or not token:
+        return False
+    try:
+        plain = cipher.decrypt(token.encode())
+    except Exception:
+        return False
+    return True if whole_payload else plain == _KEY_CHECK_TEXT
+
+
+def backup_key_matches_db(db) -> bool:
+    """False when settings records a different backup key than the one set now (no record yet: True)."""
+    from .models import Setting
+    row = db.query(Setting).filter(Setting.skey == BACKUP_KEY_CHECK).first()
+    return True if not row or not row.svalue else backup_key_opens(row.svalue)
+
+
 def encrypt_backup_payload(payload: str) -> tuple[str, bool]:
     """Encrypt backup JSON payload. Returns (data, is_encrypted).
 

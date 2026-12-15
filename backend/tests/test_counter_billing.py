@@ -127,6 +127,30 @@ class CounterBilling(unittest.TestCase):
         err = self.error(self.one(pooja_id=3, plan_id=4, seva_name="Special Pooja", amount=1))
         self.assertIn("committee has not decided", err)
 
+    # ── a paid line always has a plan: its price never comes from the client (VAL-2.02, 15 Dec 2026) ──
+    def test_line_without_a_plan_is_refused_whatever_amount_is_sent(self):
+        for amount in (1, 20, 5001):
+            err = self.error(self.one(plan_id=None, plan_name=None, amount=amount))
+            self.assertIn("Choose the pooja and its plan", err)
+        self.assertEqual(self.db.query(Booking).count(), 0)
+
+    def test_free_text_line_with_no_pooja_is_refused(self):
+        err = self.error(self.one(pooja_id=None, plan_id=None, plan_name=None, seva_name="Anything", amount=1))
+        self.assertIn("Choose the pooja and its plan", err)
+        self.assertEqual(self.db.query(Booking).count(), 0)
+
+    def test_administrator_and_single_quick_create_need_the_plan_too(self):
+        self.assertIn("Choose the pooja and its plan", self.error(self.bill(self.item(plan_id=None, amount=1), user=login("Administrator"))))
+        with self.assertRaises(HTTPException) as cm:
+            rb.quick_create(QuickCreateBookingIn(**self.item(plan_id=None, amount=1)), REQ, db=self.db, user=COUNTER)
+        self.assertEqual(cm.exception.status_code, 422)
+        self.assertEqual(self.db.query(Booking).count(), 0)
+
+    def test_atomic_bill_with_a_planless_line_saves_nothing(self):
+        out = self.bill(self.item(), self.item(pooja_id=None, plan_id=None, seva_name="Anything", amount=1), atomic=True)
+        self.assertEqual(out["success_count"], 0, out)
+        self.assertEqual(self.db.query(Booking).count(), 0)
+
     def test_unknown_pooja_is_refused(self):
         self.assertIn("Pooja not found", self.error(self.one(pooja_id=99, plan_id=None)))
 
@@ -402,12 +426,13 @@ class AdvanceBooking(CounterBilling):
         self.assertEqual(ra.off_tithi_ids(self.db, [b], date(2026, 11, 15)), set())          # booked date
         self.assertEqual(ra.off_tithi_ids(self.db, [b], date(2026, 11, 16)), {b.id})          # any other day
         self.assertIn("next one is on 10 Mar 2027", ra.off_tithi_reason(self.db, b, date(2026, 11, 16)))
-        with mock.patch("app.routers.bookings.ist_today", return_value=date(2026, 11, 16)):
-            with self.assertRaises(HTTPException) as cm:
-                rb.complete_booking(b.id, REQ, db=self.db, user=COUNTER)
-            self.assertEqual(cm.exception.status_code, 409)
-        with mock.patch("app.routers.bookings.ist_today", return_value=date(2026, 11, 15)):
-            self.assertEqual(rb.complete_booking(b.id, REQ, db=self.db, user=COUNTER).performances_done, 1)
+        # Recorded automatically (auto_perform, the only way since AUD-002, 2026-12-15) only on its dates
+        from app import auto_perform as ap
+        late = lambda d: datetime.combine(d, time(22))
+        self.assertEqual(ap.due_days(self.db, b, late(date(2026, 11, 16))), [date(2026, 11, 15)])   # not 16 Nov
+        b.last_performed_on, b.performances_done = date(2026, 11, 15), 1
+        self.assertEqual(ap.due_days(self.db, b, late(date(2027, 3, 9))), [])
+        self.assertEqual(ap.due_days(self.db, b, late(date(2027, 3, 10))), [date(2027, 3, 10)])
 
     def test_older_yearly_booking_without_dates_is_unchanged(self):
         from app.routers import almanac as ra

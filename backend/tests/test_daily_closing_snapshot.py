@@ -118,7 +118,10 @@ class ClosedDayShowsItsSnapshot(Base_):
             self.assertEqual((s["total"]["total"], s["expected_cash"], s["actual_cash"], s["difference"]),
                              (158589, 67784, 67784, 0), breakdown)
             self.assertFalse(s["breakdown_saved"])
-            self.assertTrue(s["modules"])                       # the heads as they are now — never empty / a crash
+            # AUD-7.01 (2026-12-15, rule changed): no live heads under the signed totals — none, and the
+            # screen says the heads were not saved; never a crash
+            self.assertEqual(s["modules"], [])
+            self.assertEqual((s["total"]["count"], s["cash_txns"], s["upi_txns"]), (120, None, None))
             self.assertTrue(s["changed_since_closing"])         # live ₹500 against the signed ₹1,58,589
 
     def test_a_partial_head_is_filled_in(self):
@@ -129,10 +132,57 @@ class ClosedDayShowsItsSnapshot(Base_):
                                  breakdown=json.dumps([{"name": "Pooja Bookings", "cash": 700}]), closed_by="admin"))
         self.db.commit()
         s = self.summary()
-        self.assertEqual(s["modules"], [{"name": "Pooja Bookings", "cash": 700, "upi": 0, "total": 700, "count": 0,
-                                         "cash_cnt": 0, "upi_cnt": 0}])
+        # counts never saved stay unknown (None → "—"), not 0 (AUD-7.01)
+        self.assertEqual(s["modules"], [{"name": "Pooja Bookings", "cash": 700, "upi": 0, "total": 700, "count": None,
+                                         "cash_cnt": None, "upi_cnt": None}])
         self.assertEqual((s["difference"], s["cash_refunds"], s["net_collections"]), (50, 100, 600))
 
+
+    # ── AUD-7.01: the shapes older closings were saved in ──
+    def old_row(self, breakdown, **kw):
+        row = dict(closing_date=DAY, total_amount=Decimal("17596.20"), cash_amount=Decimal("1005.20"),
+                   upi_amount=Decimal("16591.00"), txn_count=6, opening_cash=Decimal("0"), refunds=Decimal("0"),
+                   expected_cash=Decimal("0"), actual_cash=Decimal("0"), difference=Decimal("0"),
+                   breakdown=json.dumps(breakdown), closed_by="admin")
+        row.update(kw)
+        self.db.add(DailyClosing(**row)); self.db.commit()
+
+    def test_head_amount_count_shape_is_read_and_no_cash_refund_is_invented(self):
+        self.booking(2246)                                       # today's live figures differ from the signed ones
+        self.old_row([{"head": "Pooja Bookings", "count": 1, "amount": 200.0, "cash": 0.0, "upi": 200.0},
+                      {"head": "Donations", "count": 1, "amount": 15000.0, "cash": 0.0, "upi": 15000.0},
+                      {"head": "Annadanam", "count": 2, "amount": 1900.0, "cash": 509.0, "upi": 1391.0},
+                      {"head": "Waste Sales", "count": 2, "amount": 496.2, "cash": 496.2, "upi": 0.0}])
+        s = self.summary()
+        self.assertTrue(s["breakdown_saved"])
+        self.assertEqual([(m["name"], m["total"], m["count"]) for m in s["modules"]],
+                         [("Pooja Bookings", 200, 1), ("Donations", 15000, 1), ("Annadanam", 1900, 2), ("Waste Sales", 496.2, 2)])
+        self.assertAlmostEqual(sum(m["total"] for m in s["modules"]), s["total"]["total"])   # heads add up to the signed total
+        self.assertEqual(s["cash_refunds"], 0)                    # refunds were ₹0 — was "₹1,005.20"
+        self.assertEqual((s["total"]["count"], s["cash_txns"], s["upi_txns"]), (6, None, None))   # no 3 + 6 against 6
+
+    def test_heads_without_counts_show_unknown_counts(self):
+        self.old_row([{"name": "Pooja Bookings", "total": 102567.0, "cash": 49889.0, "upi": 52678.0}],
+                     total_amount=Decimal("102567"), cash_amount=Decimal("49889"), upi_amount=Decimal("52678"),
+                     txn_count=89, opening_cash=Decimal("25000"), expected_cash=Decimal("74889"), actual_cash=Decimal("74889"))
+        s = self.summary()
+        self.assertEqual((s["modules"][0]["count"], s["total"]["count"], s["cash_txns"]), (None, 89, None))
+        self.assertTrue(s["heads_match_total"])
+
+    def test_heads_that_do_not_add_up_are_flagged(self):
+        self.old_row([{"name": "Pooja Bookings", "total": 96134.0, "cash": 49889.0, "upi": 46245.0}],
+                     total_amount=Decimal("102567"), cash_amount=Decimal("49889"), upi_amount=Decimal("52678"))
+        s = self.summary()
+        self.assertEqual((s["total"]["total"], s["heads_match_total"]), (102567, False))   # signed total kept
+        self.assertEqual(s["cash_refunds"], 0)
+
+    def test_cash_refunds_still_come_from_a_real_closing(self):
+        self.old_row([{"name": "Pooja Bookings", "cash": 700, "upi": 0, "total": 700, "count": 1, "cash_cnt": 1, "upi_cnt": 0}],
+                     total_amount=Decimal("700"), cash_amount=Decimal("700"), upi_amount=Decimal("0"), txn_count=1,
+                     opening_cash=Decimal("1000"), refunds=Decimal("100"), expected_cash=Decimal("1600"),
+                     actual_cash=Decimal("1600"))
+        s = self.summary()
+        self.assertEqual((s["cash_refunds"], s["cash_txns"], s["upi_txns"]), (100, 1, 0))
 
 class ZeroCount(Base_):
     def test_all_zero_notes_close_a_day_with_no_cash_expected(self):

@@ -127,5 +127,53 @@ class OldGoodsRows(unittest.TestCase):
         self.assertTrue(self.db.query(Setting).filter(Setting.skey == "goods_amount_to_value").first())
 
 
+
+class HeldBackForTheDemo(unittest.TestCase):
+    """User, 2026-12-15: the goods-amount move and the removal of the unused settings rows are held back —
+    a start runs them only when HELD_BACK_DATA_CHANGES names them; by default nothing is touched."""
+    rows, tearDown = OldGoodsRows.rows, OldGoodsRows.tearDown     # same five donations, without re-running its tests
+
+    def setUp(self):
+        OldGoodsRows.setUp(self)
+        for k in migrate.DEAD_SETTINGS:
+            self.db.add(Setting(skey=k, svalue="kept"))
+        self.db.commit()
+
+    def keys(self):
+        self.db.expire_all()
+        return sorted(s.skey for s in self.db.query(Setting).all())
+
+    def backup_table(self):
+        with self.engine.connect() as c:
+            return bool(c.execute(text("SELECT name FROM sqlite_master WHERE name = :t"),
+                                  {"t": migrate.GOODS_BACKUP_TABLE}).first())
+
+    def test_by_default_nothing_is_changed_or_deleted(self):
+        before = self.rows()
+        for env in ({}, {"HELD_BACK_DATA_CHANGES": ""}, {"HELD_BACK_DATA_CHANGES": "yes"}):
+            self.assertEqual(migrate.run_held_back_data_changes(self.engine, env=env), [])
+        self.assertEqual(self.rows(), before)                              # amounts as they were
+        self.assertEqual(self.keys(), sorted(migrate.DEAD_SETTINGS))       # the five rows kept
+        self.assertFalse(self.backup_table())                              # no backup table, no marker
+
+    def test_runs_only_what_is_named(self):
+        before = self.rows()
+        self.assertEqual(migrate.run_held_back_data_changes(
+            self.engine, env={"HELD_BACK_DATA_CHANGES": "drop_dead_settings"}), ["drop_dead_settings"])
+        self.assertEqual(self.rows(), before)
+        self.assertEqual(self.keys(), [])
+        self.assertEqual(migrate.run_held_back_data_changes(
+            self.engine, env={"HELD_BACK_DATA_CHANGES": "goods_amount_to_value"}), ["goods_amount_to_value"])
+        self.assertEqual(self.rows()[1], (Decimal("0"), Decimal("5000")))
+
+    def test_startup_uses_the_guard(self):
+        import inspect
+        from app import main
+        src = inspect.getsource(main.on_startup)
+        self.assertIn("run_held_back_data_changes(engine)", src)
+        self.assertNotIn("goods_amount_to_value(engine)", src)
+        self.assertNotIn("drop_dead_settings(engine)", src)
+
+
 if __name__ == "__main__":
     unittest.main()

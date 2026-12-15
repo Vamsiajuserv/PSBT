@@ -44,7 +44,8 @@ COLUMN_MIGRATIONS = {
                              ("committee_member_id", "INTEGER REFERENCES committee_members(id)")],
     "consumable_uses": [("batch_note", "TEXT"), ("location_id", "INTEGER REFERENCES store_locations(id)"),
                         ("committee_member_id", "INTEGER REFERENCES committee_members(id)"),
-                        ("fresh_only", "BOOLEAN DEFAULT FALSE NOT NULL")],   # skip expired batches (2026-12-11)
+                        ("fresh_only", "BOOLEAN DEFAULT FALSE NOT NULL"),    # skip expired batches (2026-12-11)
+                        ("from_unplaced", "BOOLEAN DEFAULT FALSE NOT NULL")],  # from "Location not set" (AUD-6.01)
     "consumable_moves": [("fresh_only", "BOOLEAN DEFAULT FALSE NOT NULL")],
     # Damaged pieces: a write-off request the Committee approves (2026-11-15)
     "missing_cases": [("kind", "VARCHAR(12) DEFAULT 'Missing'"), ("changes", "TEXT"),
@@ -271,7 +272,9 @@ def retry_on_lock(fn, attempts: int = 5, delay: float = 2.0, sleep=time.sleep):
 # Columns that must be wider than first released. Encrypted PANs ("ENC:" + Fernet token,
 # ~110 characters) do not fit the original VARCHAR(10) / VARCHAR(20), so once
 # PAN_ENCRYPTION_KEY is set every save with a PAN would fail. Widening is metadata-only.
-COLUMN_WIDENINGS = [("devotees", "pan_number", 255), ("donations", "pan", 255)]
+COLUMN_WIDENINGS = [("devotees", "pan_number", 255), ("donations", "pan", 255),
+                    # a devotee's Nakshatram / Rasi may be 80 letters; the booking copied it into 40 → 500 (AUD-2.03)
+                    ("bookings", "nakshatram", 80), ("bookings", "rasi", 80)]
 
 
 def widen_columns(conn) -> list[str]:
@@ -293,7 +296,13 @@ BACKFILL_BATCH_SLOT_SQL = (
     "lpad(((CAST(substr(time_slot, 1, 2) AS INTEGER) % 12) "
     "+ CASE WHEN substr(time_slot, 7, 2) = 'PM' THEN 12 ELSE 0 END)::text, 2, '0') "
     "|| ':' || CASE WHEN CAST(substr(time_slot, 4, 2) AS INTEGER) < 30 THEN '00' ELSE '30' END "
-    "WHERE batch_slot IS NULL AND time_slot ~ '^[0-9]{2}:[0-9]{2} [AP]M'"
+    "WHERE batch_slot IS NULL AND time_slot ~ '^[0-9]{2}:[0-9]{2} [AP]M' "
+    # Festival and Vehicle poojas are on NO half-hour list (pooja_batches.NO_LIST_CATEGORIES — a test keeps the two
+    # in step): their batch_slot stays NULL by design, so without this every start gave a Car Pooja
+    # "09:30 AM - 08:30 PM" the 09:30 list and auto-perform recorded it at 10:00 AM (validation audit 2026-12-15,
+    # VAL-2.08). Rows an earlier start already filled are left as they are; auto_perform.window_end and the
+    # Bookings half-hour filter ignore a list on these categories.
+    "AND COALESCE(category, '') NOT IN ('Festival', 'Vehicle')"
 )
 
 
@@ -887,3 +896,89 @@ def _goods_amount_to_value(engine) -> int:
         conn.execute(text("INSERT INTO settings (skey, svalue, updated_by) VALUES (:k, :v, 'system')"),
                      {"k": _GOODS_AMOUNT_MARK, "v": f"{n} row(s), ₹{total}"})
         return n
+
+
+# Held back for the client demo (user, 2026-12-15): the two one-time steps above change or delete live
+# rows (goods amounts → estimated value; five unused settings rows), so a start runs them ONLY when the
+# App Service setting names them: HELD_BACK_DATA_CHANGES=goods_amount_to_value,drop_dead_settings (either
+# or both). Unset — the default — nothing is touched; the code stays for a later, explicitly approved run.
+HELD_BACK_SETTING = "HELD_BACK_DATA_CHANGES"
+
+
+def run_held_back_data_changes(engine, env=None) -> list[str]:
+    import os
+    wanted = {s.strip() for s in ((env if env is not None else os.environ).get(HELD_BACK_SETTING) or "").split(",")}
+    ran = []
+    if "drop_dead_settings" in wanted:
+        retry_on_lock(lambda: drop_dead_settings(engine))
+        ran.append("drop_dead_settings")
+    if "goods_amount_to_value" in wanted:
+        retry_on_lock(lambda: goods_amount_to_value(engine))
+        ran.append("goods_amount_to_value")
+    if not ran:
+        logger.info("[migrate] held back (not run): goods_amount_to_value, drop_dead_settings — see %s",
+                    HELD_BACK_SETTING)
+    return ran
+
+
+_BACKUP_LOCK = 72026121501             # pg_advisory_xact_lock key: one app instance encrypts at a time
+
+
+def _backup_key_is_the_recorded_one(engine) -> bool:
+    """The key set now must be the one the backups were made with. Checked against the settings record
+    (helpers.BACKUP_KEY_CHECK) or, with no record yet, the newest encrypted backup; recorded when it matches
+    (or there is nothing to compare), so a different key set later is caught."""
+    from .helpers import BACKUP_KEY_CHECK, backup_key_check_token, backup_key_opens
+    with engine.begin() as conn:
+        if conn.dialect.name == "postgresql":
+            conn.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _BACKUP_LOCK})
+        rec = conn.execute(text("SELECT svalue FROM settings WHERE skey = :k"), {"k": BACKUP_KEY_CHECK}).first()
+        if rec and rec[0]:
+            return backup_key_opens(rec[0])
+        newest = conn.execute(text("SELECT payload FROM backups WHERE encrypted = true AND payload IS NOT NULL "
+                                   "ORDER BY id DESC LIMIT 1")).first()
+        if newest and not backup_key_opens(newest[0], whole_payload=True):
+            return False
+        conn.execute(text("DELETE FROM settings WHERE skey = :k"), {"k": BACKUP_KEY_CHECK})
+        conn.execute(text("INSERT INTO settings (skey, svalue, updated_by) VALUES (:k, :v, 'system')"),
+                     {"k": BACKUP_KEY_CHECK, "v": backup_key_check_token()})
+        return True
+
+
+def encrypt_old_backups(engine) -> int:
+    """AUD-1.02 (2026-12-15): backups saved before BACKUP_ENCRYPTION_KEY was set hold password hashes,
+    2FA secrets and PANs in plain text. Once the key is set, each is encrypted IN PLACE (same row, same
+    snapshot — never deleted), one row per transaction, so it can still be downloaded and restored.
+    No key: nothing happens. An error is logged and never stops startup; the next start carries on."""
+    from .helpers import backup_key_ready, encrypt_backup_payload
+    if not backup_key_ready():
+        return 0
+    done = 0
+    try:
+        if not _backup_key_is_the_recorded_one(engine):
+            logger.error("[migrate] encrypt_old_backups: BACKUP_ENCRYPTION_KEY is NOT the key the earlier backups "
+                         "were made with — nothing encrypted, and Backup & Restore refuses new backups until the "
+                         "original key is put back (DEPLOY.md, Encryption keys)")
+            return 0
+        with engine.connect() as conn:
+            ids = [r[0] for r in conn.execute(text(
+                "SELECT id FROM backups WHERE payload IS NOT NULL AND (encrypted IS NULL OR encrypted = false) ORDER BY id"))]
+        for bid in ids:
+            with engine.begin() as conn:
+                if conn.dialect.name == "postgresql":
+                    conn.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _BACKUP_LOCK})
+                row = conn.execute(text("SELECT payload, encrypted FROM backups WHERE id = :i"), {"i": bid}).first()
+                if row is None or row[1] or row[0] is None:
+                    continue                                   # another instance did it meanwhile
+                token, ok = encrypt_backup_payload(row[0])
+                if not ok:
+                    raise RuntimeError("encryption failed")
+                conn.execute(text("UPDATE backups SET payload = :p, encrypted = :t WHERE id = :i"),
+                             {"p": token, "t": True, "i": bid})
+                done += 1
+        if done:
+            logger.info("[migrate] encrypt_old_backups: %s backup(s) encrypted in place", done)
+    except Exception:
+        logger.exception("[migrate] encrypt_old_backups stopped after %s backup(s) — the rest stay as they were, "
+                         "it carries on at the next start", done)
+    return done

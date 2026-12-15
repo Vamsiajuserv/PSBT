@@ -4,7 +4,7 @@ import {
   ArrowLeft, Printer, User, Landmark, IndianRupee, CreditCard, ClipboardList,
   Ticket, Calendar, UserCheck, Building2, CheckCircle2, ShieldCheck, CalendarDays, Tag, Clock, AlertCircle,
 } from 'lucide-react'
-import { PageTitle, inr, fmtDate, fmtStamp } from '../../components/admin/ui.jsx'
+import { PageTitle, inr, fmtDate, fmtStamp, parseAsUTC } from '../../components/admin/ui.jsx'
 import { LoadingBlock, ErrorBlock } from '../../components/common/states.jsx'
 import { TicketShell, TF } from '../../components/admin/BookingTicket.jsx'
 import { PoojaHistoryAPI, getErrorMessage } from '../../api/client.js'
@@ -129,7 +129,7 @@ export default function BookingDetails() {
             <TF icon={Tag} label={tr("Plan Type")} value={tr(plan.plan_name)} />
             {d.time_slot && <TF icon={Clock} label={tr("Time Slot")} value={clock12(d.time_slot)} />}
             {d.batch_slot && <TF icon={Clock} label={tr("Pooja slot")} value={halfLabel(d.batch_slot)} />}
-            <TF icon={Calendar} label={tr("Booking Date")} value={fmtDate(d.created_at)} sub={fmtStamp(d.created_at).split(', ')[1]} />
+            <TF icon={Calendar} label={tr("Booking Date")} value={fmtDate(parseAsUTC(d.created_at))} sub={fmtStamp(d.created_at).split(', ')[1]} />
             <TF icon={ShieldCheck} label={tr("Validity")} value={tr(validityShort(plan))} sub={validRange.includes('(') ? validRange.slice(validRange.indexOf('(')) : ''} />
             {festNote && <TF icon={CalendarDays} label={tr("Festival plan")} value={festNote} wide />}
             <TF icon={IndianRupee} label={tr("Rate Type")} value={tr(plan.rate_type)} />

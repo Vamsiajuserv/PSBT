@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import DonationCategory
 from ..security import RequireModule, require_admin, log_action, client_ip
-from ..helpers import gen_code, next_code_seq
+from ..helpers import MAX_MONEY, gen_code, next_code_seq, to_bool
 from ..helpers import clean_text   # one input rule (QA 2026-12-13, group C)
 
 router = APIRouter(prefix="/api/donation-categories", tags=["donation-master"])
@@ -132,8 +132,12 @@ def _apply_tracking(c: DonationCategory, body: dict) -> None:
             v = Decimal(str(v))
         except InvalidOperation:
             raise HTTPException(422, f"{label} must be a number.")
+        if not v.is_finite():
+            raise HTTPException(422, f"{label} must be a number.")
         if v < 0:
             raise HTTPException(422, f"{label} cannot be negative.")
+        if v > MAX_MONEY:          # the column holds < 10^9 / 10^10 — was a 500 (AUD-3.03, 2026-12-15)
+            raise HTTPException(422, f"{label} can be at most 99,999,999.")
         setattr(c, field, v)
     if "auctionable" in body and body["auctionable"] is not None:
         c.auctionable = bool(body["auctionable"])
@@ -183,7 +187,7 @@ def create_category(body: dict, request: Request, db: Session = Depends(get_db),
     c = DonationCategory(code=gen_code("CAT-", seq, 4), name=name,
                          type=typ, unit=unit,
                          quantity_required=bool(body.get("quantity_required")),
-                         description=body.get("description"), active=body.get("active", True))
+                         description=body.get("description"), active=to_bool(body.get("active", True), "Active"))
     _apply_tracking(c, {"tracking": "Quantity", **body} if c.type == "Material" else body)
     db.add(c); db.commit(); db.refresh(c)
     log_action(db, username=user.username, action="CREATE", entity="DonationCategory", detail=c.name, ip=client_ip(request))
@@ -215,7 +219,7 @@ def update_category(cid: int, body: dict, request: Request, db: Session = Depend
     if "quantity_required" in body:
         c.quantity_required = bool(body["quantity_required"])
     if "active" in body:
-        c.active = bool(body["active"])
+        c.active = to_bool(body["active"], "Active")      # "false" switched it ON (AUD-3.03)
     if c.type == "Material" and not c.tracking:
         body = {"tracking": "Quantity", **body}
     _apply_tracking(c, body)

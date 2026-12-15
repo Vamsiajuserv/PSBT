@@ -111,5 +111,19 @@ class NoSlot(unittest.TestCase):
         self.assertEqual({h: n for h, n in self.lists().items() if n}, {"09:00": 1})   # the Namakaranam only
 
 
+
+class StartupBackfillSkipsNoListPoojas(unittest.TestCase):
+    """VAL-2.08: the start-up backfill of old bookings' half-hour list (migrate.BACKFILL_BATCH_SLOT_SQL, Postgres
+    only — rehearsed on a copy of live) must never give a list to the categories that are on none."""
+
+    def test_the_backfill_names_exactly_the_no_list_categories(self):
+        import re
+        from app.migrate import BACKFILL_BATCH_SLOT_SQL
+        from app.pooja_batches import NO_LIST_CATEGORIES
+        m = re.search(r"COALESCE\(category, ''\) NOT IN \(([^)]*)\)", BACKFILL_BATCH_SLOT_SQL)
+        self.assertIsNotNone(m, BACKFILL_BATCH_SLOT_SQL)
+        self.assertEqual(sorted(x.strip().strip("'") for x in m.group(1).split(",")), sorted(NO_LIST_CATEGORIES))
+        self.assertIn("batch_slot IS NULL", BACKFILL_BATCH_SLOT_SQL)      # never rewrites a list already set
+
 if __name__ == "__main__":
     unittest.main()

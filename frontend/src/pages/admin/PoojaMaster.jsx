@@ -460,7 +460,7 @@ export default function PoojaMaster() {
                     ? <input className="input bg-gray-50 text-gray-500 cursor-not-allowed" readOnly aria-readonly="true" value={drawer.data.code || ''} />
                     : <input className="input" placeholder={tr("Pooja Code")} value={drawer.data.code} onChange={(e) => setDrawer({ ...drawer, data: { ...drawer.data, code: e.target.value } })} />}</div>
                   <div><label className="label"><T>Category *</T></label><Select required className="input" value={drawer.data.category} onChange={(e) => setDrawer({ ...drawer, data: { ...drawer.data, category: e.target.value } })}>{CAT_OPTIONS.map((c) => <option key={c.value} value={c.value}>{tr(c.label)}</option>)}</Select></div>
-                  <div><label className="label"><T>Description</T></label><textarea className="input min-h-[4rem]" placeholder={tr("Enter description (optional)")} value={drawer.data.description} onChange={(e) => setDrawer({ ...drawer, data: { ...drawer.data, description: e.target.value } })} /></div>
+                  <div><label className="label"><T>Description</T></label><textarea className="input min-h-[4rem]" maxLength={2000} placeholder={tr("Enter description (optional)")} value={drawer.data.description} onChange={(e) => setDrawer({ ...drawer, data: { ...drawer.data, description: e.target.value } })} /></div>
                   <div><label className="label"><T>Status</T></label>
                     <div className="flex gap-2">
                       {['Active', 'Inactive'].map((s) => { const on = drawer.data.active === (s === 'Active'); return (

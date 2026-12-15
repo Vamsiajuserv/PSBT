@@ -15,13 +15,14 @@ from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import select, text, func as safunc
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from ..database import get_db, Base
 from ..models import Backup
 from ..security import require_admin, log_action, client_ip
 from ..schemas import BackupValidateIn, BackupRestoreIn
-from ..helpers import enforce_rate_limit, encrypt_backup_payload, decrypt_backup_payload, ist_now, ist_today
+from ..helpers import (enforce_rate_limit, encrypt_backup_payload, decrypt_backup_payload, backup_key_ready,
+                       backup_key_matches_db, WRONG_BACKUP_KEY, ist_now, ist_today)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/backups", tags=["backups"])
@@ -31,6 +32,10 @@ SCHEMA_VERSION = "2.0"
 # payloads and grow without bound). The `counters` table is not an ORM model and
 # so is not in metadata — it is infrastructure and regenerates from MAX(id).
 EXCLUDE = {"backups"}
+# A downloaded backup file: {"format": ENVELOPE, "payload": <Fernet token>} (AUD-1.02)
+ENVELOPE = "psbt-encrypted-backup"
+NO_KEY = ("Backups are always encrypted, and the server's backup key (BACKUP_ENCRYPTION_KEY) is not set. "
+          "Ask the person who manages the server to set it — see DEPLOY.md, Encryption keys.")
 
 
 def _ordered_tables():
@@ -83,7 +88,8 @@ def _snapshot(db):
 
 @router.get("")
 def list_backups(db: Session = Depends(get_db), user=Depends(require_admin)):
-    rows = db.query(Backup).order_by(Backup.id.desc()).limit(60).all()
+    # Only the list columns: every payload (75 MB on the copy) was read to list 39 rows (AUD-1.03)
+    rows = db.query(Backup).options(defer(Backup.payload)).order_by(Backup.id.desc()).limit(60).all()
     return {"items": [{"id": r.id, "filename": r.filename, "kind": r.kind,
                        "schema_version": r.schema_version, "size_kb": r.size_kb,
                        "encrypted": r.encrypted or False,  # Phase 1 Security (INF-001)
@@ -97,7 +103,7 @@ def list_backups(db: Session = Depends(get_db), user=Depends(require_admin)):
 def stats(db: Session = Depends(get_db), user=Depends(require_admin)):
     total = db.query(safunc.count(Backup.id)).filter(Backup.kind == "Backup").scalar() or 0
     restores = db.query(safunc.count(Backup.id)).filter(Backup.kind == "Restore").scalar() or 0
-    last = db.query(Backup).filter(Backup.kind == "Backup").order_by(Backup.id.desc()).first()
+    last = db.query(Backup).options(defer(Backup.payload)).filter(Backup.kind == "Backup").order_by(Backup.id.desc()).first()
     return {"total_backups": total, "restores": restores, "tables": len(_ordered_tables()),
             "last_backup": last.created_at.isoformat() if last and last.created_at else None}
 
@@ -107,10 +113,17 @@ def create_backup(request: Request, db: Session = Depends(get_db), user=Depends(
     # Phase 1 Security (API-004): Rate limit backup creation (max 5 per hour per user)
     enforce_rate_limit(db, f"backup_create:{user.username}", limit=5, window_minutes=60,
                        ip=client_ip(request))
+    # AUD-1.02 (2026-12-15): a backup holds password hashes, 2FA secrets, PANs and mobiles — it is only
+    # ever made encrypted. No key on the server: refused, never stored in plain text.
+    if not backup_key_ready():
+        raise HTTPException(409, NO_KEY)
+    if not backup_key_matches_db(db):           # a different key than the backups were made with
+        raise HTTPException(409, WRONG_BACKUP_KEY)
     snap, counts = _snapshot(db)
     payload = json.dumps(snap, ensure_ascii=False)
-    # Phase 1 Security (INF-001): Encrypt backup payload if key is configured
     encrypted_payload, is_encrypted = encrypt_backup_payload(payload)
+    if not is_encrypted:
+        raise HTTPException(409, NO_KEY)
     fname = f"psbt-full-backup-{ist_today().isoformat()}-{ist_now().strftime('%H%M%S')}.json"
     b = Backup(filename=fname, kind="Backup", schema_version=SCHEMA_VERSION, payload=encrypted_payload,
                encrypted=is_encrypted, record_counts=json.dumps(counts), size_kb=max(1, len(encrypted_payload) // 1024),
@@ -123,18 +136,31 @@ def create_backup(request: Request, db: Session = Depends(get_db), user=Depends(
 
 @router.get("/{bid}/download")
 def download_backup(bid: int, db: Session = Depends(get_db), user=Depends(require_admin)):
+    """The file stays encrypted (AUD-1.02): an envelope only this server's key opens; Restore takes it back.
+    A backup made before encryption was switched on is not handed out in plain text — it is encrypted
+    in place at the next start once the key is set (migrate.encrypt_old_backups)."""
     b = db.get(Backup, bid)
     if not b or not b.payload:
         raise HTTPException(404, "Backup not found")
-    # Phase 1 Security (INF-001): Decrypt backup payload if encrypted
-    payload = b.payload
-    if b.encrypted:
-        try:
-            payload = decrypt_backup_payload(b.payload, b.encrypted)
-        except ValueError as e:
-            raise HTTPException(500, f"Cannot decrypt backup: {e}")
-    return Response(content=payload, media_type="application/json",
+    if not b.encrypted:
+        raise HTTPException(409, "This backup was made before encryption was switched on. It can be downloaded "
+                                 "once the server's backup key is set — it is then encrypted automatically.")
+    envelope = json.dumps({"format": ENVELOPE, "version": 1, "filename": b.filename,
+                           "schema_version": b.schema_version, "payload": b.payload})
+    return Response(content=envelope, media_type="application/json",
                     headers={"Content-Disposition": f'attachment; filename="{b.filename}"'})
+
+
+def _unwrap(snap):
+    """An encrypted backup file (download envelope) → the snapshot inside; a plain file as it is."""
+    if not (isinstance(snap, dict) and snap.get("format") == ENVELOPE):
+        return snap
+    if not backup_key_ready():
+        raise HTTPException(409, "This backup file is encrypted, and the server's backup key is not set.")
+    try:
+        return json.loads(decrypt_backup_payload(str(snap.get("payload") or ""), True))
+    except (ValueError, TypeError):
+        raise HTTPException(422, "This backup file could not be opened — it was encrypted with a different key, or it is damaged.")
 
 
 def _validate(snap):
@@ -142,11 +168,16 @@ def _validate(snap):
     warnings, table_counts, unknown = [], {}, []
     if not isinstance(snap, dict) or "tables" not in snap:
         raise HTTPException(400, "Invalid backup file: missing 'tables'.")
+    # {"tables": "x"} or a table that is not a list of rows was a 500 (AUD-005, 2026-12-15)
+    if not isinstance(snap.get("tables") or {}, dict):
+        raise HTTPException(400, "Invalid backup file: 'tables' is not a list of tables.")
     ver = snap.get("schema_version")
     if ver != SCHEMA_VERSION:
         warnings.append(f"Schema version '{ver}' differs from current '{SCHEMA_VERSION}'.")
     for name, rows in (snap.get("tables") or {}).items():
         if name in known:
+            if not isinstance(rows or [], list) or not all(isinstance(r, dict) for r in rows or []):
+                raise HTTPException(400, f"Invalid backup file: table '{name}' is not a list of rows.")
             table_counts[name] = len(rows or [])
         else:
             unknown.append(name)
@@ -163,7 +194,7 @@ def _validate(snap):
 def validate_backup(body: BackupValidateIn, user=Depends(require_admin)):
     # Phase 1 Security (API-002): Typed schema provides basic structure validation
     snap = body.snapshot if body.snapshot else body.model_dump(exclude={"snapshot"})
-    return _validate(snap)
+    return _validate(_unwrap(snap))
 
 
 def _apply_restore(db: Session, payload_tables: dict) -> int:
@@ -215,6 +246,7 @@ def restore_backup(body: BackupRestoreIn, request: Request, db: Session = Depend
     snap = body.snapshot if body.snapshot else body.model_dump(exclude={"snapshot", "confirm"})
     if not body.confirm:
         raise HTTPException(400, "Restore must be confirmed (confirm=true).")
+    snap = _unwrap(snap)
     info = _validate(snap)
     payload_tables = snap.get("tables") or {}
     # One transaction: a restore either lands completely or not at all — a failure

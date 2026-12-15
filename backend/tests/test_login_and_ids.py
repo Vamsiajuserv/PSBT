@@ -150,6 +150,26 @@ class Lockout(DbCase):
         self.fail("eo", 5, ip="10.3.0.1")                # but still per computer
         self.assertEqual(code_of(lambda: self.login("eo", ip="10.3.0.1")), 429)
 
+    # AUD-1.01 (2026-12-15): behind Azure every login arrived from the front end (169.254.x.1), so 5 wrong
+    # passwords from anywhere locked the account on every PC. The address the front end adds is used now.
+    def via_azure(self, name, visitor, xff_from_visitor="", pw=PW):
+        xff = f"{xff_from_visitor}, {visitor}:51234" if xff_from_visitor else f"{visitor}:51234"
+        rq = SimpleNamespace(headers={"x-forwarded-for": xff}, cookies={}, client=SimpleNamespace(host="169.254.130.1"),
+                             state=SimpleNamespace())
+        return a.login(SimpleNamespace(username=name, password=pw), rq, Resp(), self.db)
+
+    def test_behind_azure_the_lock_is_per_visitor(self):
+        for _ in range(5):
+            self.assertEqual(code_of(lambda: self.via_azure("ravi", "203.0.113.5", pw="wrong999")), 401)
+        self.assertEqual(code_of(lambda: self.via_azure("ravi", "203.0.113.5")), 429)        # that phone is locked
+        self.assertTrue(self.via_azure("ravi", "198.51.100.7").access_token)                 # the temple PC is not
+
+    def test_a_visitor_cannot_fake_another_address(self):
+        for i in range(5):                                   # a new made-up address on every try
+            self.assertEqual(code_of(lambda: self.via_azure("eo", "203.0.113.5", xff_from_visitor=f"10.9.9.{i}",
+                                                            pw="wrong999")), 401)
+        self.assertEqual(code_of(lambda: self.via_azure("eo", "203.0.113.5", xff_from_visitor="10.9.9.99")), 429)
+
     def test_case_and_employee_id_count_against_one_account(self):
         self.fail("RAVI", 2)
         self.fail("emp001", 3)
@@ -309,6 +329,32 @@ class AuditTrailRangeAndExport(DbCase):
                            req(), db=self.db, user=ADMIN)
         row = self.db.query(AuditLog).filter(AuditLog.action == "EXPORT").one()
         self.assertEqual((row.entity, row.username), ("Audit Trail", "admin"))
+
+
+
+class ClientIp(unittest.TestCase):
+    """AUD-1.01: which address counts as the visitor's."""
+    def ip(self, peer, xff=None):
+        from app.security import client_ip
+        return client_ip(SimpleNamespace(headers={"x-forwarded-for": xff} if xff is not None else {},
+                                         client=SimpleNamespace(host=peer) if peer else None))
+
+    def test_behind_the_azure_front_end_the_added_address_counts(self):
+        self.assertEqual(self.ip("169.254.130.1", "203.0.113.5:51234"), "203.0.113.5")
+        self.assertEqual(self.ip("169.254.129.1", "[2001:db8::1]:443"), "2001:db8::1")
+        self.assertEqual(self.ip("169.254.131.1", "2001:db8::2"), "2001:db8::2")
+
+    def test_only_the_last_entry_counts(self):
+        self.assertEqual(self.ip("169.254.130.1", "1.2.3.4, 10.0.0.1, 203.0.113.5:51234"), "203.0.113.5")
+
+    def test_a_direct_request_keeps_its_own_address(self):
+        self.assertEqual(self.ip("203.0.113.9", "1.2.3.4"), "203.0.113.9")     # header ignored
+        self.assertEqual(self.ip("127.0.0.1", "1.2.3.4"), "127.0.0.1")
+
+    def test_no_or_bad_header_falls_back_to_the_peer(self):
+        self.assertEqual(self.ip("169.254.130.1"), "169.254.130.1")
+        self.assertEqual(self.ip("169.254.130.1", "not-an-ip"), "169.254.130.1")
+        self.assertEqual(self.ip(None, "1.2.3.4"), "-")
 
 
 if __name__ == "__main__":

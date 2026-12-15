@@ -284,6 +284,19 @@ class BundleAuctionOpenSale(unittest.TestCase):
         part = self.db.get(StockItem, au.pieces[0].stock_item_id)
         self.assertEqual((b.pieces, part.status, part.pieces), (3, "Sold", 5))
 
+    def test_no_correction_once_the_bundle_went_to_open_sale(self):
+        # AUD-4.01 (2026-12-15): the unsold part was merged back; the whole bundle then went on Open Sale
+        b = self.bundle(8)
+        au = self.result(self.lot(b, 5), [])
+        osr.move_to_open_sale(osr.MoveIn(piece_ids=[b.id], price=150), self.req, self.db, COMMITTEE)
+        with self.assertRaises(r.HTTPException) as cm:
+            self.result(au, [{"buyer_name": "Ravi", "piece_ids": [au.pieces[0].id], "amount": 500}])
+        self.assertEqual(cm.exception.status_code, 409)
+        self.assertIn("PAN-00001/1 has left this auction (its pieces are no longer all in bundle PAN-00001)", cm.exception.detail)
+        self.db.refresh(b)
+        self.assertEqual(b.pieces, 0)                                              # all 8 still on Open Sale
+        self.assertEqual(osr.open_sale_count(self.db, COUNTER)["total"], 8)
+
     def test_reauction_takes_the_unsold_pieces_from_the_bundle_again(self):
         b = self.bundle(8)
         au = self.result(self.lot(b, 5), [])

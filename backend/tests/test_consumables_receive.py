@@ -45,6 +45,15 @@ class ConsumablesReceived(unittest.TestCase):
         kw.setdefault("committee_member_id", approver(self.db))     # used only when fewer arrived (2026-12-10)
         return sr.receive(d.id, sr.ReceiveIn(quantity=qty, location_id=loc, **kw), self.req, self.db, OFFICER)
 
+    def test_receive_locks_the_receipt_first(self):
+        """AUD-5.04: the same receipt sent twice at once — the second waits, then gets "already received"."""
+        from tests.lock_spy import locked_tables
+        d = self.donate()
+        with locked_tables() as seen:
+            self.receive(d, 10)
+        self.assertEqual(seen[0], "donations")
+        self.assertIn("already received", self.status(409, lambda: self.receive(d, 10)))
+
     def oil(self):
         return next(i for i in c.balances(self.db, OFFICER)["items"] if i["name"] == "Oil")
 

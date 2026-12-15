@@ -2,7 +2,7 @@
 // The bell owns the live stream; it publishes the unread count and each new alert here so the
 // sidebar badge and an open Alerts page update at once without their own connections.
 import { useEffect, useState } from 'react'
-import { BellRing, Coins, Package, HeartPulse, PartyPopper, Soup, BadgeIndianRupee, Landmark, Gavel, Recycle, ClipboardCheck, ShoppingBag } from 'lucide-react'
+import { BellRing, Coins, Package, HeartPulse, PartyPopper, Soup, BadgeIndianRupee, Landmark, Gavel, Recycle, ClipboardCheck, ShoppingBag, Mail } from 'lucide-react'
 import { tr, personName, getLang } from '../i18n/LanguageContext.jsx'
 
 // ── Categories (= the alert event), in the page's order ──
@@ -18,6 +18,7 @@ export const CATEGORY = {
   sponsorship: { label: 'Sponsorship', icon: PartyPopper, color: '#7c3aed' },
   annadanam: { label: 'Annadanam', icon: Soup, color: '#c2410c' },
   donation_big: { label: 'Big cash donation', icon: BadgeIndianRupee, color: '#047857' },
+  inquiry: { label: 'Website inquiry', icon: Mail, color: '#1d4ed8' },
 }
 export const categoryOf = (event) => CATEGORY[event] || { label: 'Other', icon: BellRing, color: '#b91c1c' }
 export const accentOf = (event) => categoryOf(event).color
@@ -50,6 +51,9 @@ export function alertText(a) {
     case 'annadanam':
       return { title: tr('Annadanam sponsorship'), body: join(who, `${p.persons} ${tr('persons')}`, p.date && dateLabel(p.date), `₹${p.amount}`),
         action: tr('Plan the food for that day') }
+    case 'inquiry':   // the devotee's own words are shown as typed (never machine-translated) — AUD-1.12
+      return { title: tr('Website inquiry'), body: join(personName({ name: p.name }, getLang()), p.mobile, p.email, p.subject && tr(p.subject)),
+        action: `${tr('Call or write back to the devotee')}: “${p.message || ''}”` }
     case 'hundi':
       return hundiText(p, join)
     case 'auction':
@@ -89,7 +93,9 @@ function auctionText(p, join) {
     case 'result':
       return { title: p.changed ? tr('Corrected auction result — approve again') : tr('Auction result waiting for your approval'),
         body: join(res, member && `${tr('Member present')}: ${member}`, p.by && `${tr('Recorded by')} ${p.by}`),
-        action: tr('Open Auction and approve or reject the result') }
+        // AUD-4.03: the member present recorded it — they may not approve their own entry
+        action: p.admin_approves ? tr('The member present recorded this result — the Administrator approves or rejects it')
+          : tr('Open Auction and approve or reject the result') }
     case 'result_approved':
       return { title: tr('Auction result approved'), body: join(res, p.by && `${tr('Approved by')} ${p.by}`),
         action: p.status === 'Completed' ? tr('Collect the payment and give the receipt') : tr('The item can be re-auctioned') }

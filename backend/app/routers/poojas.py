@@ -9,7 +9,7 @@ from ..database import get_db
 from ..models import Pooja, PoojaPlan, Booking, Schedule
 from ..security import RequireModule, require_admin, log_action, client_ip
 from ..helpers import gen_code, next_code_seq, normalize_slot, parse_slot_bounds, ist_today
-from ..helpers import clean_text, to_int   # one input rule (QA 2026-12-13, group C)
+from ..helpers import clean_text, to_bool, to_int   # one input rule (QA 2026-12-13, group C)
 from .. import pooja_seasons as ps
 
 router = APIRouter(prefix="/api/poojas", tags=["poojas"])
@@ -98,6 +98,15 @@ def _category(value) -> str:
     return value
 
 
+# Description / documents / materials had no limit: 20 000 letters were saved (audit AUD-2.11, 2026-12-15)
+LONG_TEXTS = {"description": "Description", "docs_required": "Documents required", "materials": "Materials"}
+LONG_TEXT_MAX = 2000
+
+
+def _long_text(value, field: str):
+    return clean_text(value, LONG_TEXTS[field], max_len=LONG_TEXT_MAX, required=False)
+
+
 def _materials_by(value) -> str:
     if value not in ("temple", "devotee"):
         raise HTTPException(422, "Materials are given by the temple or the devotee.")
@@ -145,6 +154,8 @@ def _assert_rates(db: Session, p: Pooja) -> None:
 
 
 def _add_plan(pl: dict) -> PoojaPlan:
+    if not isinstance(pl, dict) or not isinstance(pl.get("plan_name") or "", str):
+        raise HTTPException(422, "Plan name must be text.")          # a number was a 500 (AUD-2.11)
     plan_name = (pl.get("plan_name") or "").strip()
     if not plan_name:
         raise HTTPException(400, "Plan name is required")
@@ -161,7 +172,7 @@ def _add_plan(pl: dict) -> PoojaPlan:
         validity_unit=_plan_value(pl, "validity_unit"),
         tithi_type=_plan_value(pl, "tithi_type"),
         time_slots=_clean_slots(pl.get("time_slots")),
-        active=pl.get("active", True))
+        active=to_bool(pl.get("active", True), "Plan active"))
     return plan
 
 
@@ -210,7 +221,7 @@ def set_active(pid: int, body: dict, request: Request, db: Session = Depends(get
         raise HTTPException(404, "Pooja not found")
     if "active" not in body:
         raise HTTPException(422, "Say whether the pooja is active.")
-    want = bool(body["active"])
+    want = to_bool(body["active"], "Active")       # "false" switched it ON (AUD-2.11, 2026-12-15)
     if p.category == "Festival" and want:
         ps.assert_can_be_active(db, p)
     p.active = want
@@ -275,15 +286,16 @@ def create_pooja(body: dict, request: Request, db: Session = Depends(get_db), us
     if code and db.query(Pooja.id).filter(func.lower(Pooja.code) == code.lower()).first():
         raise HTTPException(409, "This pooja code is already used — leave it empty for a new code.")
     _plan_names_unique(body.get("plans"))
+    texts = {f: _long_text(body.get(f), f) for f in LONG_TEXTS}
     # Use atomic counter to avoid duplicate code issues after deletions
     max_id = db.query(func.max(Pooja.id)).scalar() or 0
     seq = next_code_seq(db, "pooja", max_id)
     code = code or gen_code("PJ", seq, 3)
     p = Pooja(code=code, name=name, name_te=name_te,
-              category=category, description=body.get("description"),
-              docs_required=body.get("docs_required"),
-              materials=body.get("materials"), materials_by=materials_by,
-              active=body.get("active", True))
+              category=category, description=texts["description"],
+              docs_required=texts["docs_required"],
+              materials=texts["materials"], materials_by=materials_by,
+              active=to_bool(body.get("active", True), "Active"))
     for pl in body.get("plans") or []:
         p.plans.append(_add_plan(pl))
     _assert_rates(db, p)
@@ -311,11 +323,14 @@ def update_pooja(pid: int, body: dict, request: Request, db: Session = Depends(g
         body["materials_by"] = _materials_by(body["materials_by"] or "temple")
     if "plans" in body:
         _plan_names_unique(body["plans"])
+    for f in LONG_TEXTS:
+        if f in body:
+            body[f] = _long_text(body[f], f)
     for f in ("name", "name_te", "category", "description", "docs_required", "materials", "materials_by"):
         if f in body:
             setattr(p, f, body[f] if body[f] is not None else None)
     if "active" in body:
-        p.active = bool(body["active"])
+        p.active = to_bool(body["active"], "Active")
     if "plans" in body:
         # Sync the plan set IN PLACE. A clear-and-recreate would delete plan rows
         # that bookings/schedules still reference (FK violation → 500 and the
@@ -344,7 +359,7 @@ def update_pooja(pid: int, body: dict, request: Request, db: Session = Depends(g
             if "time_slots" in item:
                 pl.time_slots = _clean_slots(item["time_slots"])
             if "active" in item:
-                pl.active = bool(item["active"])
+                pl.active = to_bool(item["active"], "Plan active")
         for name, pl in by_name.items():
             if name in seen:
                 continue
@@ -377,7 +392,7 @@ def update_plan(plan_id: int, body: dict, request: Request, db: Session = Depend
     if "time_slots" in body:
         pl.time_slots = _clean_slots(body["time_slots"])
     if "active" in body:
-        pl.active = bool(body["active"])
+        pl.active = to_bool(body["active"], "Active")
     # A festival pooja's price is its plan fee — never "Committee Decided" (2026-12-10)
     pj = db.get(Pooja, pl.pooja_id)
     if any(k in body for k in ("fee", "committee_decided", "active")) and pj is not None and pj.category != "Festival":

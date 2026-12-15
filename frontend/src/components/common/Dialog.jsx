@@ -195,8 +195,8 @@ function Modal({ dlg, finish }) {
                         <NumberField
                           innerRef={i === 0 ? firstRef : undefined}
                           prefix={f.prefix ?? '₹'}
-                          step="0.01"
-                          min="0"
+                          step={f.step ?? '0.01'}
+                          min={f.min ?? '0'}
                           placeholder={f.placeholder}
                           value={vals[f.k]}
                           onChange={(e) => setVals((v) => ({ ...v, [f.k]: e.target.value }))}
@@ -206,6 +206,7 @@ function Modal({ dlg, finish }) {
                           ref={i === 0 ? firstRef : undefined}
                           type="text"
                           placeholder={f.placeholder}
+                          maxLength={f.maxLength}
                           value={vals[f.k]}
                           onChange={(e) => setVals((v) => ({ ...v, [f.k]: e.target.value }))}
                           className="input"

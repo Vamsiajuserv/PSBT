@@ -43,6 +43,7 @@ class UseIn(BaseModel):
     used_on: date
     notes: str | None = Field(default=None, max_length=500)
     location_id: int | None = None          # taken from this location (None = any — older screens)
+    from_unplaced: bool = False             # taken from stock with no location yet (AUD-6.01, 2026-12-15)
 
     @field_validator("purpose")
     @classmethod
@@ -287,7 +288,8 @@ def _ledger_entries(db: Session, cat: DonationCategory, start: date, names: dict
             detail += f" · cancelled by {u.cancelled_by}: {u.cancel_reason}"
         rows.append({"date": u.used_on, "at": u.created_at, "kind": "Use", "ref": u.code, "id": u.id, "detail": detail, "source": None,
                      "in": None, "out": Decimal(str(u.quantity)), "status": u.status, "by": u.created_by,
-                     "location": at_(u.location_id), "written_off": is_write_off(u.purpose)})
+                     "location": "Location not set" if u.from_unplaced else at_(u.location_id),
+                     "written_off": is_write_off(u.purpose)})
     for mv in db.query(ConsumableMove).filter(ConsumableMove.category_id == cid).all():
         rows.append({"date": mv.moved_on, "at": mv.created_at, "kind": "Move", "ref": mv.code, "source": None,
                      "detail": f"{_qty(mv.quantity)} {cat.unit or ''}".strip() + f" · {at_(mv.from_location_id) or '—'} → "
@@ -455,7 +457,10 @@ def all_batches(db: Session, cats: list[DonationCategory], start: date | None = 
         bs = rows[ev.category_id]
         need = Decimal(str(ev.quantity))
         loc = ev.from_location_id if is_move else ev.location_id
-        pool = bs if (loc is None and not is_move) else [b for b in bs if b["location_id"] == loc]
+        if not is_move and getattr(ev, "from_unplaced", False):
+            pool = [b for b in bs if b["location_id"] is None]          # "Location not set" only (AUD-6.01)
+        else:
+            pool = bs if (loc is None and not is_move) else [b for b in bs if b["location_id"] == loc]
         fresh = on if getattr(ev, "fresh_only", False) else None
         taken = _take([b for b in pool if (b["received"] or date.min) <= on], need, fresh)
         need -= sum(t for _, t in taken)
@@ -663,7 +668,7 @@ def _check_on_date(db: Session, cat: DonationCategory, start: date, quantity: De
 
 def make_use(db: Session, user, cat: DonationCategory, quantity: Decimal, purpose: str, used_on: date,
              issued_to: str | None = None, notes: str | None = None, start: date | None = None,
-             location_id: int | None = None) -> ConsumableUse:
+             location_id: int | None = None, from_unplaced: bool = False) -> ConsumableUse:
     """Record a use (not committed): checks the balance, notes the batches it comes from.
     `cat` must have been fetched with lock=True."""
     start = start or _start(db)
@@ -685,6 +690,11 @@ def make_use(db: Session, user, cat: DonationCategory, quantity: Decimal, purpos
         if quantity > have:
             raise HTTPException(422, f"Only {_qty(have)} {cat.unit or ''} of {cat.name} is at {loc.name}.".replace("  ", " "))
         pool = [b for b in pool if b["location_id"] == location_id]
+    elif from_unplaced:                  # AUD-6.01: only stock with no location yet, like a move from there
+        have = left_at(now, None)
+        if quantity > have:
+            raise HTTPException(422, f"Only {_qty(have)} {cat.unit or ''} of {cat.name} is at Location not set.".replace("  ", " "))
+        pool = [b for b in pool if b["location_id"] is None]
     if not is_write_off(purpose):
         # only stock still within its best-before date on the day of use (2026-12-11)
         fresh = sum((b["left"] for b in pool if not expired_on(b, used_on)), Decimal("0"))
@@ -701,7 +711,8 @@ def make_use(db: Session, user, cat: DonationCategory, quantity: Decimal, purpos
     u = ConsumableUse(code=f"USE-{seq:04d}", category_id=cat.id, quantity=quantity, purpose=purpose,
                       issued_to=(issued_to or "").strip() or None, used_on=used_on,
                       notes=(notes or "").strip() or None, batch_note=_taken_note(taken, cat.unit),
-                      location_id=location_id, created_by=user.username, fresh_only=not is_write_off(purpose),
+                      location_id=location_id, from_unplaced=bool(from_unplaced and location_id is None),
+                      created_by=user.username, fresh_only=not is_write_off(purpose),
                       created_at=_now())       # exact time: uses and moves of one day replay in the order made
     db.add(u); db.flush()
     return u
@@ -776,7 +787,7 @@ def record_use(body: UseIn, request: Request, db: Session = Depends(get_db), use
     cat = _quantity_category(db, body.category_id, lock=True)
     start = _start(db)
     u = make_use(db, user, cat, body.quantity, body.purpose, body.used_on, body.issued_to, body.notes, start,
-                 location_id=body.location_id)
+                 location_id=body.location_id, from_unplaced=body.from_unplaced)
     db.commit(); db.refresh(u)
     log_action(db, username=user.username, action="CREATE", entity="ConsumableUse",
                detail=f"{u.code} {cat.name} {_qty(body.quantity)} {cat.unit or ''} — {body.purpose}", ip=client_ip(request))
@@ -832,7 +843,8 @@ def _slip(db: Session, u: ConsumableUse) -> dict:
             "created_at": u.created_at.isoformat() if u.created_at else None, "status": u.status,
             "cancel_reason": u.cancel_reason, "cancelled_by": u.cancelled_by,
             "batch_note": ("Taken from " + batch_text(u.batch_note, cat.unit if cat else None)) if u.batch_note else None,
-            "location": (db.get(StoreLocation, u.location_id).name if u.location_id and db.get(StoreLocation, u.location_id) else None)}
+            "location": ("Location not set" if u.from_unplaced else
+                         db.get(StoreLocation, u.location_id).name if u.location_id and db.get(StoreLocation, u.location_id) else None)}
 
 
 @router.get("/use/{uid}")

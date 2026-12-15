@@ -147,9 +147,15 @@ def _money(v) -> float:
     return f if f == f and f not in (float("inf"), float("-inf")) else 0.0
 
 
+def _count(v):
+    """A saved count, or None when it was never saved (shown as "—", never as 0 — AUD-7.01)."""
+    return None if v is None else int(_money(v))
+
+
 def _stored_modules(row: DailyClosing):
     """The per-head figures saved when the day was closed, or None when the row has none (or they are
-    unreadable). Each head is cleaned to the shape the screen reads."""
+    unreadable). Each head is cleaned to the shape the screen reads. Older closings saved other shapes
+    (AUD-7.01, 2026-12-15): {"head", "amount", "count"} and heads with no counts — read them as they are."""
     try:
         raw = json.loads(row.breakdown) if row.breakdown else None
     except (TypeError, ValueError):
@@ -158,13 +164,17 @@ def _stored_modules(row: DailyClosing):
         return None
     out = []
     for m in raw:
-        if not isinstance(m, dict) or not m.get("name"):
+        name = (m.get("name") or m.get("head")) if isinstance(m, dict) else None
+        if not name:
             continue
         cash, upi = _money(m.get("cash")), _money(m.get("upi"))
-        total = _money(m.get("total")) if m.get("total") is not None else cash + upi
-        cash_cnt, upi_cnt = int(_money(m.get("cash_cnt"))), int(_money(m.get("upi_cnt")))
-        count = int(_money(m.get("count"))) if m.get("count") is not None else cash_cnt + upi_cnt
-        out.append({"name": str(m["name"]), "cash": cash, "upi": upi, "total": total, "count": count,
+        stored_total = m.get("total") if m.get("total") is not None else m.get("amount")
+        total = _money(stored_total) if stored_total is not None else cash + upi
+        cash_cnt, upi_cnt = _count(m.get("cash_cnt")), _count(m.get("upi_cnt"))
+        count = _count(m.get("count"))
+        if count is None and cash_cnt is not None and upi_cnt is not None:
+            count = cash_cnt + upi_cnt
+        out.append({"name": str(name), "cash": cash, "upi": upi, "total": total, "count": count,
                     "cash_cnt": cash_cnt, "upi_cnt": upi_cnt})
     return out or None
 
@@ -179,16 +189,19 @@ def _closed_snapshot(row: DailyClosing, live: dict) -> dict:
     refunds = _money(row.refunds) if row.refunds is not None else live["refunds"]
     expected = _money(row.expected_cash) if row.expected_cash is not None else opening + cash - live["cash_refunds"]
     actual = _money(row.actual_cash)
+    # AUD-7.01: only what was signed off — never today's live heads or counts under the signed totals.
+    # Heads not saved: none shown (the screen says so); counts not saved: None ("—").
     modules = _stored_modules(row)
     stored_heads = modules is not None
     if not stored_heads:
-        modules = live["modules"]
-    cash_txns = sum(m.get("cash_cnt", 0) for m in modules) if stored_heads else live["cash_txns"]
-    upi_txns = sum(m.get("upi_cnt", 0) for m in modules) if stored_heads else live["upi_txns"]
-    count = row.txn_count if row.txn_count is not None else cash_txns + upi_txns
+        modules = []
+    split = stored_heads and all(m["cash_cnt"] is not None and m["upi_cnt"] is not None for m in modules)
+    cash_txns = sum(m["cash_cnt"] for m in modules) if split else None
+    upi_txns = sum(m["upi_cnt"] for m in modules) if split else None
+    count = row.txn_count if row.txn_count is not None else (cash_txns + upi_txns if split else None)
     lt = live["total"]
     changed = (round(lt["total"] - total, 2) != 0 or round(lt["cash"] - cash, 2) != 0
-               or round(lt["upi"] - upi, 2) != 0 or lt["count"] != count
+               or round(lt["upi"] - upi, 2) != 0 or (count is not None and lt["count"] != count)
                or round(live["refunds"] - refunds, 2) != 0)
     return {
         "modules": modules,
@@ -197,12 +210,18 @@ def _closed_snapshot(row: DailyClosing, live: dict) -> dict:
         "upi_pct": round(upi / total * 100, 2) if total else 0,
         "cash_txns": cash_txns, "upi_txns": upi_txns,
         # cash refunds are not stored on their own: expected = opening + cash − cash refunds
-        "opening_cash": opening, "refunds": refunds, "cash_refunds": round(max(opening + cash - expected, 0.0), 2),
+        # never more cash refunds than the refunds signed off (AUD-7.01: an old row with expected cash 0 showed
+        # "(−) Cash Refunds ₹1,005.20" on a day with no refund at all)
+        "opening_cash": opening, "refunds": refunds,
+        "cash_refunds": round(min(max(opening + cash - expected, 0.0), max(refunds, 0.0)), 2),
         "expected_cash": expected,
         "difference": _money(row.difference) if row.difference is not None else round(actual - expected, 2),
         "net_collections": round(total - refunds, 2),
         "hundi": live["hundi"],          # never part of the signed counter figures; shown as it is now
         "snapshot": True, "breakdown_saved": stored_heads,
+        # the saved heads do not add up to the signed total (78 of 80 old demo-era closings on the copy) — the
+        # screen says so instead of showing figures that silently disagree (AUD-7.01)
+        "heads_match_total": (not stored_heads) or abs(sum(m["total"] for m in modules) - total) < 0.5,
         "live_total": lt["total"], "live_expected_cash": live["expected_cash"],
         "changed_since_closing": changed,
     }

@@ -58,6 +58,8 @@ def _price(body: dict, field: str = "base_price") -> Decimal:
         raise HTTPException(422, "Base price cannot be negative.")
     if amt >= Decimal("10000000000"):   # Numeric(12, 2) limit
         raise HTTPException(422, "Base price is too large.")
+    if amt != amt.quantize(Decimal("0.01")):   # 1.555 was saved as 1.56 without a word (AUD-4.06)
+        raise HTTPException(422, "A base price can have at most 2 digits after the point (paise).")
     return amt
 
 
@@ -318,6 +320,8 @@ def _wm_rate(body: dict):
         raise HTTPException(422, "Default rate cannot be negative")
     if rate >= Decimal("10000000000"):   # Numeric(12, 2) limit
         raise HTTPException(422, "Default rate is too large")
+    if rate != rate.quantize(Decimal("0.01")):   # 1.555 was saved as 1.56 without a word (AUD-4.06)
+        raise HTTPException(422, "A price can have at most 2 digits after the point (paise).")
     return rate
 
 
@@ -373,7 +377,7 @@ def wm_create(body: dict, request: Request, db: Session = Depends(get_db), user=
                       name_te=_optional_field(body, "name_te", 160),
                       unit=_optional_field(body, "unit", 20) or "Kilogram (kg)",
                       default_rate=_wm_rate(body), description=_optional_field(body, "description"),
-                      active=body.get("active", True))
+                      active=_active(body))        # "no" was a 500 (AUD-4.06, 2026-12-15)
     db.add(x); db.commit(); db.refresh(x)
     log_action(db, username=user.username, action="CREATE", entity="WasteMaterial", detail=x.name, ip=client_ip(request))
     return _wm(x)
@@ -404,7 +408,7 @@ def wm_update(iid: int, body: dict, request: Request, db: Session = Depends(get_
     if "description" in body:
         x.description = _optional_field(body, "description")
     if "active" in body:
-        x.active = bool(body["active"])
+        x.active = _active(body)                   # "false" switched it ON (AUD-4.06)
     db.commit(); db.refresh(x)
     log_action(db, username=user.username, action="UPDATE", entity="WasteMaterial", detail=x.name, ip=client_ip(request))
     return _wm(x)

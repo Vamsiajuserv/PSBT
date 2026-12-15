@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session
 
 from .helpers import ist_now, parse_slot_bounds
 from .models import Booking, BookingPerformance, Poojari, PoojaPlan
+from .pooja_batches import NO_LIST_CATEGORIES
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +50,9 @@ def _plus_half(t: time) -> time:
 
 def window_end(b: Booking) -> time:
     """The time of day after which the booking's pooja is over."""
-    if b.batch_slot:                      # on a half-hour list → done when that list is over
+    # on a half-hour list → done when that list is over. A Festival / Vehicle booking is on no list, even if an
+    # older start-up wrote one on it (VAL-2.08): its own time (the range's end) decides, as on the hourly screen.
+    if b.batch_slot and (b.category or "") not in NO_LIST_CATEGORIES:
         try:
             hh, mm = (int(x) for x in b.batch_slot.split(":")[:2])
             return _plus_half(time(hh, mm))

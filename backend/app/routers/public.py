@@ -7,7 +7,7 @@ the public pages contain no hardcoded data.
 import json
 from datetime import date, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -20,6 +20,8 @@ from ..routers.settings import DEFAULTS as SETTINGS_DEFAULTS
 from ..helpers import ist_today, ist_day
 from .almanac import almanac_days, POURNAMI
 from ..helpers import clean_mobile, clean_email  # mobile / email format (2026-11-26)
+from ..helpers import check_rate_limit, record_rate_limit_hit
+from ..security import client_ip
 
 router = APIRouter(prefix="/api/public", tags=["public"])
 
@@ -225,8 +227,13 @@ class ContactIn(BaseModel):
     website: str | None = None   # honeypot — real users never fill this
 
 
+CONTACT_LIMIT = 5
+CONTACT_TOO_MANY = ("You have already sent several messages in the last hour. Please try again later, "
+                    "or call the temple office.")
+
+
 @router.post("/contact", status_code=201)
-def contact(body: ContactIn, db: Session = Depends(get_db)):
+def contact(body: ContactIn, request: Request, db: Session = Depends(get_db)):
     """Store a devotee inquiry from the website and route it to the temple
     office mailbox via the notification pipeline (logged even when no email
     provider is configured, so no message is ever lost silently)."""
@@ -234,6 +241,11 @@ def contact(body: ContactIn, db: Session = Depends(get_db)):
         return {"ok": True}
     if not (body.mobile or body.email):
         raise HTTPException(422, "Please provide a mobile number or an email so we can reach you.")
+    # At most CONTACT_LIMIT messages an hour from one address (audit AUD-1.12: no limit, only a honeypot)
+    ip = client_ip(request)
+    if check_rate_limit(db, f"contact:{ip}", CONTACT_LIMIT, 60):
+        raise HTTPException(429, CONTACT_TOO_MANY)
+    record_rate_limit_hit(db, f"contact:{ip}", ip)
     msg = ContactMessage(name=body.name.strip(), mobile=clean_mobile(body.mobile, foreign_needs_code=True),
                          email=clean_email(body.email),
                          subject=(body.subject or "General").strip(), message=body.message.strip())
@@ -248,4 +260,7 @@ def contact(body: ContactIn, db: Session = Depends(get_db)):
            {"name": msg.name, "mobile": msg.mobile or "—", "email": msg.email or "—",
             "subject": msg.subject, "message": msg.message},
            email=office_email, entity="ContactMessage", entity_id=msg.id, channels=["Email"])
+    # The Administrator's bell always shows it — e-mail works only once SMTP is configured (AUD-1.12)
+    from ..staff_alerts import inquiry_alert
+    inquiry_alert(db, msg)
     return {"ok": True, "id": msg.id}

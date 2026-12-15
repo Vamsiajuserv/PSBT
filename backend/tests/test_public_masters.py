@@ -146,5 +146,5 @@ class ContactMobile(DB):
         from app.models import ContactMessage
         for bad in ("1234567890", "4155550123"):
             body = pub.ContactIn(name="Ravi", mobile=bad, message="Please call me back")
-            self.assertEqual(status(lambda: pub.contact(body, db=self.db)), 422, bad)
+            self.assertEqual(status(lambda: pub.contact(body, REQ, db=self.db)), 422, bad)
         self.assertEqual(self.db.query(ContactMessage).count(), 0)

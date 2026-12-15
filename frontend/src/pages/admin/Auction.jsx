@@ -6,7 +6,7 @@ import {
   XCircle, Banknote, Receipt, Printer, ArrowUp, ArrowDown, ChevronsUpDown, Pencil, PackageX, Boxes, Hourglass,
 } from 'lucide-react'
 import { StockAuctionDrawer, LotResultModal, LotBuyersModal, saleAsPayable, tagRange, lotPaidCount } from './auction/LotAuction.jsx'
-import { PageTitle, StatTile, KpiGrid, FilterPanel, Pill, Pager, inr, num, fmtDate, fmtStamp } from '../../components/admin/ui.jsx'
+import { PageTitle, StatTile, KpiGrid, FilterPanel, Pill, Pager, inr, num, fmtDate, fmtStamp, parseAsUTC } from '../../components/admin/ui.jsx'
 import { AuctionAPI, AuctionItemsAPI, DevoteesAPI, SettingsAPI, getErrorMessage } from '../../api/client.js'
 import { useAuth } from '../../auth/AuthContext.jsx'
 import { TableStates } from '../../components/common/states.jsx'
@@ -96,7 +96,8 @@ export default function Auction() {
     && (isAdmin || (!!myMemberId && a.committee_member_id === myMemberId))
   const memberName = (a) => (a.committee_member_name ? personName({ name: a.committee_member_name, name_te: a.committee_member_name_te }, lang) : '')
   // "Waiting for approval by Rao Garu" · "… — the Administrator approves" when the member has no login
-  const waitingText = (a) => (!a.committee_member_id ? tr('Waiting for approval by the Administrator')
+  // the member present recorded it themselves → only the Administrator approves (AUD-4.03, 2026-12-15)
+  const waitingText = (a) => (!a.committee_member_id || a.result_by_member ? tr('Waiting for approval by the Administrator')
     : a.member_has_login ? tr('Waiting for approval by {name}').replace('{name}', memberName(a))
     : tr('Waiting for approval by {name} — the Administrator approves').replace('{name}', memberName(a)))
   // Active committee members for the re-auction "member present" picker (+ whether each has a login)
@@ -1081,7 +1082,7 @@ export default function Auction() {
                   </div>
                 </div>
                 <div className="text-base font-semibold text-gray-800 mt-3"><T>Auction Payment Receipt</T></div>
-                <div className="text-[0.75rem] text-gray-500 mt-1">{fmtDate(receipt.paid_at)}</div>
+                <div className="text-[0.75rem] text-gray-500 mt-1">{fmtDate(parseAsUTC(receipt.paid_at))}</div>
               </div>
               <div className="space-y-3 text-[0.875rem]">
                 <div className="flex justify-between"><span className="text-gray-500"><T>Receipt No</T>:</span><span className="font-mono font-semibold">{receipt.receipt_no}</span></div>

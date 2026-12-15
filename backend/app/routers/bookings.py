@@ -9,7 +9,6 @@ import threading
 from datetime import date, datetime, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import Integer, case, cast, or_, func
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..database import get_db, SessionLocal
@@ -122,9 +121,10 @@ def _is_entitlement(plan, start) -> bool:
     return allowed is None or (end is not None and (end - start).days >= 27)
 
 
-def _find_overlapping_plan(db: Session, devotee_id, mobile, pooja_id, plan, start, lock=False):
+def _find_overlapping_plan(db: Session, devotee_id, mobile, pooja_id, plan, start, lock=False, exclude_id=None):
     """An active booking of the same pooja + plan whose validity overlaps a new one
-    starting on `start`. A plan that ends before `start` does not block a renewal."""
+    starting on `start`. A plan that ends before `start` does not block a renewal.
+    `exclude_id`: the booking being rescheduled is not its own duplicate (AUD-2.02)."""
     if not plan or not pooja_id or not _is_entitlement(plan, start):
         return None
     mobile = (mobile or "").strip()
@@ -146,10 +146,12 @@ def _find_overlapping_plan(db: Session, devotee_id, mobile, pooja_id, plan, star
     )
     if end is not None:
         q = q.filter(or_(Booking.scheduled_date.is_(None), Booking.scheduled_date <= end))
+    if exclude_id is not None:
+        q = q.filter(Booking.id != exclude_id)
     return q.first()
 
 
-def _find_covering_plan(db: Session, devotee_id, mobile, pooja_id, plan, day):
+def _find_covering_plan(db: Session, devotee_id, mobile, pooja_id, plan, day, exclude_id=None):
     """An active per-day plan (Monthly, or an N-day plan) of the same pooja that
     already performs it on `day`. A single-performance booking (Daily / One-Time)
     on such a day would book the devotee twice for the same pooja, so it is
@@ -169,6 +171,7 @@ def _find_covering_plan(db: Session, devotee_id, mobile, pooja_id, plan, day):
         Booking.scheduled_date <= day,
         Booking.valid_until >= day,
         Booking.performances_allowed.isnot(None),
+        *([Booking.id != exclude_id] if exclude_id is not None else []),
     ).order_by(Booking.id).all()
     for b in rows:
         window = (b.valid_until - b.scheduled_date).days + 1
@@ -246,7 +249,7 @@ def _festival_windows(fests) -> str:
     return "; ".join(f"{f.name}: {f.start_date:%d %b %Y} to {f.end_date:%d %b %Y}" for f in fests)
 
 
-def _apply_booking_rules(db: Session, data: dict, plan, *, require_devotee_for_long_term=False,
+def _apply_booking_rules(db: Session, data: dict, plan, *, paid_bill=False, require_devotee_for_long_term=False,
                          counter=False) -> None:
     """Server-side booking rules shared by Advance Booking and Counter Billing.
     Mutates `data`: normalised date/slot, authoritative amount, festival link,
@@ -258,11 +261,17 @@ def _apply_booking_rules(db: Session, data: dict, plan, *, require_devotee_for_l
         data["mobile"] = clean_mobile(data.get("mobile"), foreign_needs_code=True)
     if counter and not data.get("mobile"):   # the Counter screen requires it — so does the server (QA 2026-12-13, 2-14)
         raise HTTPException(422, "Enter the mobile number.")
+    # A paid bill line (Counter Billing / Advance Booking) is always a Pooja Master pooja AND one of its
+    # plans: the price comes only from the plan. Without a plan the amount the client sent was billed as it
+    # was — a ₹1 "Paid" ticket for a ₹20 pooja, or free text with no pooja at all (validation audit
+    # 2026-12-15, VAL-2.02). Both screens always send the plan; only a direct API call could leave it out.
     # The pooja and plan billed must be real, offered, and belong together — the price comes
     # from the plan, so a plan of another pooja would bill the wrong amount (audit 2026-11-15).
     pj = db.get(Pooja, data["pooja_id"]) if data.get("pooja_id") else None
     if data.get("pooja_id") and pj is None:
         raise HTTPException(404, "Pooja not found")
+    if paid_bill and plan is None:
+        raise HTTPException(422, "Choose the pooja and its plan — the price of a bill comes from the Pooja Master.")
     if plan is not None:
         if pj is None:
             pj = db.get(Pooja, plan.pooja_id)
@@ -600,7 +609,9 @@ def list_bookings(q: str = "", status: str = "", payment: str = "",
         h = parse_half(half)
         if h is None:
             raise HTTPException(422, "Choose a half-hour slot from the list.")
-        query = query.filter(Booking.batch_slot == h)
+        # a Festival / Vehicle booking is on no list, even if an older start-up wrote one on it (VAL-2.08)
+        query = query.filter(Booking.batch_slot == h,
+                             or_(Booking.category.is_(None), Booking.category.notin_(NO_LIST_CATEGORIES)))
     # Column-filter dropdowns apply to the whole result set, not just the visible page
     query = apply_column_filters(query, col_filters, SORT_COLUMNS)
     by_status = {st: n for st, n in query.with_entities(Booking.status, func.count(Booking.id))
@@ -993,117 +1004,6 @@ def get_booking(bid: int, db: Session = Depends(get_db), user=Depends(read)):
     return b
 
 
-@router.post("/{bid}/complete", response_model=BookingOut)
-def complete_booking(bid: int, request: Request, db: Session = Depends(get_db),
-                     user=Depends(RequireModule("Bookings", write=True))):
-    """Record ONE performance of a paid pooja. Multi-performance poojas (Monthly,
-    Yearly Thrice, N-Day, Life Long) consume one performance per call — at most once
-    per calendar day — and Complete only when the quota is exhausted. Single-perform
-    poojas complete on the first call. Allowed for Administrator/Counter Staff/Poojari."""
-    b = db.get(Booking, bid)
-    if not b:
-        raise HTTPException(404, "Booking not found")
-    if b.status == "Cancelled":
-        raise HTTPException(409, "This booking is cancelled")
-    if b.payment_status != "Paid":
-        raise HTTPException(409, "Only a paid booking can be marked performed")
-    if b.status == "Completed":
-        raise HTTPException(409, "All performances for this ticket are already completed")
-    today = ist_today()
-    if b.scheduled_date and today < b.scheduled_date:
-        raise HTTPException(409, f"This pooja starts on {b.scheduled_date}")
-    if b.valid_until and today > b.valid_until:
-        raise HTTPException(409, f"This ticket expired on {b.valid_until}")
-    if b.last_performed_on == today:
-        raise HTTPException(409, "This pooja has already been performed today — the next performance can be recorded tomorrow.")
-    reason = off_tithi_reason(db, b, today)          # Sai Vratam: only on Pournami
-    if reason:
-        raise HTTPException(409, reason)
-    allowed = b.performances_allowed
-    done = (b.performances_done or 0)
-    # DEF-005: Handle legacy bookings where performances_allowed was never set.
-    # - Life Long poojas: allowed stays None (unlimited)
-    # - All other plans (One-Time, Monthly, etc.): default to 1 if not set
-    # - Bookings without a plan_name (direct sevas): default to 1 (one-time)
-    is_life_long = b.plan_name and "life" in (b.plan_name or "").lower()
-    if allowed is None and not is_life_long:
-        allowed = 1
-        b.performances_allowed = 1
-    if allowed is not None and done >= allowed:
-        raise HTTPException(409, f"All {allowed} performances already completed")
-    perf = record_performance(db, b, user, today)
-    quota = allowed if allowed is not None else "∞"
-    try:
-        db.commit()
-    except IntegrityError:   # a second tap for the same booking + day raced this one
-        db.rollback()
-        raise HTTPException(409, "This pooja has already been performed today.")
-    db.refresh(b)
-    by = f" by {perf.poojari_name}" if perf.poojari_name else ""
-    log_action(db, username=user.username, action="UPDATE", entity="Booking",
-               detail=f"Performed {b.booking_code} ({b.performances_done}/{quota}){by}", ip=client_ip(request))
-    _booking_notify(db, b, "pooja_completed", user)
-    return b
-
-
-def _performer(db: Session, b: Booking, user) -> Poojari | None:
-    """Who performed it: the signed-in poojari, else the booking's assigned poojari
-    (an administrator or counter recording on a poojari's behalf)."""
-    if user.role == "Poojari" and getattr(user, "poojari_id", None):
-        p = db.get(Poojari, user.poojari_id)
-        if p:
-            return p
-    return db.get(Poojari, b.poojari_id) if b.poojari_id else None
-
-
-def record_performance(db: Session, b: Booking, user, day: date) -> BookingPerformance:
-    """Consume one performance of `b` on `day` and log who performed it. The caller
-    has already checked eligibility and commits. Any poojari may cover any pooja;
-    an unassigned booking is taken by the poojari who performs it, so its remaining
-    days (Monthly, Life Long…) appear in their queue."""
-    p = _performer(db, b, user)
-    b.performances_done = (b.performances_done or 0) + 1
-    b.last_performed_on = day
-    if b.performances_allowed is not None and b.performances_done >= b.performances_allowed:
-        b.status = "Completed"    # quota exhausted → terminal
-    if p and not b.poojari_id:
-        b.poojari_id, b.poojari_name = p.id, p.name
-    perf = BookingPerformance(booking_id=b.id, performed_on=day, poojari_id=p.id if p else None,
-                              poojari_name=p.name if p else None, performed_by=user.username)
-    db.add(perf)
-    return perf
-
-
-@router.post("/{bid}/undo-performed", response_model=BookingOut)
-def undo_performed(bid: int, request: Request, db: Session = Depends(get_db),
-                   user=Depends(RequireModule("Bookings", write=True))):
-    """Reverse today's 'Mark Performed' on a booking (a mistaken tap) and give the
-    performance back. Only today's entry, and only by whoever recorded it or an
-    administrator. A completion notification already sent is not recalled."""
-    b = db.get(Booking, bid)
-    if not b:
-        raise HTTPException(404, "Booking not found")
-    today = ist_today()
-    perf = (db.query(BookingPerformance)
-            .filter(BookingPerformance.booking_id == b.id, BookingPerformance.performed_on == today).first())
-    if not perf or b.last_performed_on != today:
-        raise HTTPException(409, "Only a performance recorded today can be undone.")
-    if user.role not in ADMIN_ROLES and perf.performed_by != user.username:
-        raise HTTPException(403, "Only the person who recorded this performance, or an administrator, can undo it.")
-    db.delete(perf)
-    b.performances_done = max(0, (b.performances_done or 0) - 1)
-    if b.status == "Completed":
-        b.status = "Confirmed"
-    b.last_performed_on = (db.query(func.max(BookingPerformance.performed_on))
-                           .filter(BookingPerformance.booking_id == b.id, BookingPerformance.performed_on < today)
-                           .scalar())
-    db.commit()
-    db.refresh(b)
-    log_action(db, username=user.username, action="UPDATE", entity="Booking",
-               detail=f"Undid today's performance of {b.booking_code} ({b.performances_done} done)", ip=client_ip(request))
-    return b
-
-
 def _moved_dates(b: Booking, old: date | None, nd: date, allowed, valid_until, picked=None) -> str | None:
     """The pooja dates fixed at booking (Yearly plans) moved with a reschedule (QA 2026-12-13, 2-4 — they
     were kept, so the pooja was never performed and Verify refused the new date). One date → the new date.
@@ -1140,9 +1040,7 @@ def reschedule_booking(bid: int, body: dict, request: Request,
     Administrator only (client, 2026-11-26)."""
     if user.role not in ADMIN_ROLES:
         raise HTTPException(403, "Only the Administrator can reschedule a booking.")
-    b = db.get(Booking, bid)
-    if not b:
-        raise HTTPException(404, "Booking not found")
+    b = _locked_booking(db, bid)
     if b.status != "Confirmed" or b.payment_status != "Paid":
         raise HTTPException(409, "Only a paid, confirmed booking can be rescheduled")
     if (b.performances_done or 0) > 0:
@@ -1177,6 +1075,16 @@ def reschedule_booking(bid: int, body: dict, request: Request,
                 fest_match = match
     old = b.scheduled_date
     assert_pournami(db, plan, nd)
+    # The same duplicate rules as a new booking (AUD-2.02, 2026-12-15): moving a plan onto dates the
+    # devotee already holds (a second Sai Vratam on one Pournami, two Monthly windows overlapping, a
+    # one-day pooja on a day their Monthly already covers) is refused — the booking itself not counted.
+    if plan and b.pooja_id:
+        dup = _find_overlapping_plan(db, b.devotee_id, b.mobile, b.pooja_id, plan, nd, lock=True, exclude_id=b.id)
+        if dup:
+            raise HTTPException(409, dup_message(dup, plan.plan_name))
+        cover = _find_covering_plan(db, b.devotee_id, b.mobile, b.pooja_id, plan, nd, exclude_id=b.id)
+        if cover:
+            raise HTTPException(409, cover_message(cover, nd))
     allowed, valid_until = clip_to_festival(*plan_terms(plan, nd), nd, fest_match)
     b.perform_dates = _moved_dates(b, old, nd, allowed, valid_until, body.get("perform_dates"))
     b.scheduled_date = nd
@@ -1200,12 +1108,21 @@ def reschedule_booking(bid: int, body: dict, request: Request,
     return b
 
 
+def _locked_booking(db: Session, bid: int) -> Booking:
+    """The booking, locked until this request commits (AUD-2.01, 2026-12-15): two cancels / voids sent
+    together used to both see it unrefunded and each record a refund. The second now waits, then sees
+    it Cancelled (cancel: 409; void: no second refund) — like the manual refund (refunds._refundable)."""
+    b = (db.query(Booking).filter(Booking.id == bid).with_for_update(of=Booking)
+         .populate_existing().first())
+    if not b:
+        raise HTTPException(404, "Booking not found")
+    return b
+
+
 @router.post("/{bid}/cancel", response_model=BookingOut)
 def cancel_booking(bid: int, body: dict | None = None, request: Request = None,
                    db: Session = Depends(get_db), user=Depends(require_admin)):
-    b = db.get(Booking, bid)
-    if not b:
-        raise HTTPException(404, "Booking not found")
+    b = _locked_booking(db, bid)
     # Completed and Cancelled are terminal states — neither can transition further.
     if b.status == "Completed":
         raise HTTPException(409, "A completed pooja cannot be cancelled")
@@ -1247,9 +1164,7 @@ def delete_booking(bid: int, request: Request,
                    db: Session = Depends(get_db), user=Depends(require_admin)):
     """Soft-void: a booking is never hard-deleted (that would erase a money record).
     It is cancelled — issuing a refund if it was paid — so the ledger stays intact."""
-    b = db.get(Booking, bid)
-    if not b:
-        raise HTTPException(404, "Booking not found")
+    b = _locked_booking(db, bid)
     if b.status == "Completed":
         raise HTTPException(409, "A completed pooja cannot be voided")
     if b.status != "Cancelled":
@@ -1455,7 +1370,7 @@ def quick_create(body: QuickCreateBookingIn, request: Request, db: Session = Dep
     txn_ref = _check_utr(db, data.pop("txn_ref", None), payment_method)
 
     _link_counter_devotee(db, data)
-    _apply_booking_rules(db, data, plan, counter=data["source"] == "Counter")
+    _apply_booking_rules(db, data, plan, paid_bill=True, counter=data["source"] == "Counter")
 
     # Create booking with Pending payment (will be updated below)
     seq = next_code_seq(db, "booking", db.query(func.max(Booking.id)).scalar() or 0)
@@ -1579,7 +1494,7 @@ def bulk_quick_create(body: BulkQuickCreateBookingIn, request: Request, db: Sess
             if source == "Counter":
                 _counter_today_only(db, plan, data)
             _link_counter_devotee(db, data)
-            _apply_booking_rules(db, data, plan, counter=source == "Counter")
+            _apply_booking_rules(db, data, plan, paid_bill=True, counter=source == "Counter")
 
             # Create booking
             seq = next_code_seq(db, "booking", db.query(func.max(Booking.id)).scalar() or 0)
