@@ -81,12 +81,12 @@ function SummaryCard({ icon: Icon, label, amount, count, growth, growthLabel, co
         <div className="w-8 h-8 rounded-full grid place-items-center shrink-0" style={{ backgroundColor: color + '15', color }}>
           <Icon size={16} />
         </div>
-        <div className="text-[0.75rem] text-gray-500 leading-tight truncate">{tr(label)}</div>
+        <div className="text-[0.75rem] text-gray-500 leading-tight break-words min-w-0">{tr(label)}</div>
       </div>
       {/* Amount gets the full card width; FitText keeps long values readable */}
       <FitText className="mt-2 text-lg font-extrabold text-gray-800 tabular-nums leading-tight">{inr(amount)}</FitText>
-      <div className="flex items-center justify-between gap-1 mt-3 pt-2 border-t border-gray-100">
-        <span className="text-[0.75rem] text-gray-400 truncate">{num(count)} {tr('txns')}</span>
+      <div className="flex flex-wrap items-center justify-between gap-1 mt-3 pt-2 border-t border-gray-100">
+        <span className="text-[0.75rem] text-gray-400 min-w-0 break-words">{num(count)} {tr('txns')}</span>
         <span title={growthLabel} className={`text-[0.75rem] font-semibold flex items-center gap-0.5 shrink-0 ${growth == null ? 'text-gray-400' : isPositive ? 'text-emerald-600' : 'text-red-600'}`}>
           {growth == null ? null : isPositive ? <ArrowUpRight size={14} /> : <ArrowDownRight size={14} />}
           {pct(growth)}
@@ -534,7 +534,7 @@ export default function Analytics() {
                   </button>
                 ))}
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <DateField value={draft.start} onChange={(e) => { const v = e.target.value; setDraft((d) => ({ ...d, start: v, end: d.end && v > d.end ? '' : d.end })) }} className="input !py-1.5 !text-sm w-[9.5rem]" />
                 <span className="text-gray-400">–</span>
                 <DateField value={draft.end} onChange={(e) => setDraftField('end', e.target.value)} min={draft.start} className="input !py-1.5 !text-sm w-[9.5rem]" />

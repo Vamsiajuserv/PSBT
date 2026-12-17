@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react'
 import {
   Search, RotateCcw, FileText, FileSpreadsheet, Flame, HandCoins,
   Wallet, FileBarChart, CalendarCheck, CalendarDays,
-  ArrowUp, ArrowDown, Boxes, Droplets, Warehouse,
+  ArrowUp, ArrowDown, Boxes, Droplets, Warehouse, ChevronDown,
 } from 'lucide-react'
 import { toast } from '../../components/common/Dialog.jsx'
 import { PageTitle, FilterField, num } from '../../components/admin/ui.jsx'
@@ -168,6 +168,10 @@ export function ReportsView({ api, title, subtitle, middle, help, filters = [], 
   }, []) // eslint-disable-line react-hooks/exhaustive-deps -- once, with the URL selection at mount
 
   // Every report, grouped by category; a search looks across all of them (2026-12-08)
+  // below 1024 px the reports list is a picker that opens on tap (UI audit 2026-12-16, P-2); from 1024 px it is always open
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const reportGroup = cats.find((c) => c.key === category && c.reports.includes(report)) || cats.find((c) => c.reports.includes(report))
+
   const groupedList = useMemo(() => {
     const q = rq.trim().toLowerCase()
     return cats.map((c) => ({ key: c.key, label: c.label, reports: q ? c.reports.filter((r) => r.toLowerCase().includes(q)) : c.reports }))
@@ -196,10 +200,9 @@ export function ReportsView({ api, title, subtitle, middle, help, filters = [], 
 
   function pickReport(name, cat) {
     setCategory(cat); setReport(name); setSorts([])
-    // phone / narrow screen: the result is below the whole list — bring it into view (QA 2026-12-13, 7-27)
-    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
-      setTimeout(() => document.getElementById('print-area')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60)
-    }
+    // phone / tablet: the list folds back into the "Report" picker, so the chosen report is right below it
+    // (UI audit 2026-12-16, P-2; it used to scroll past the whole list — QA 2026-12-13, 7-27)
+    setPickerOpen(false)
   }
   function reset() { setStart(firstOfMonth()); setEnd(today()); setRq(''); setSorts([]); fSet.forEach((f) => f('')); if (cats[0]) { setCategory(cats[0].key); setReport(cats[0].reports[0]) } }
 
@@ -283,7 +286,18 @@ export function ReportsView({ api, title, subtitle, middle, help, filters = [], 
       {/* Reports list (every report, grouped by category) + result */}
       <div className="grid grid-cols-1 lg:grid-cols-[300px_1fr] gap-5">
         <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-4 lg:sticky lg:top-4 lg:self-start lg:max-h-[calc(100vh-120px)] lg:overflow-y-auto scrollbar-thin">
-          <div className="font-serif text-lg font-bold text-maroon-800 mb-3"><T>Reports List</T></div>
+          <div className="font-serif text-lg font-bold text-maroon-800 mb-3 max-lg:hidden"><T>Reports List</T></div>
+          {/* phone / tablet: the chosen report, tap to change — opens the same grouped list with its search */}
+          <button type="button" onClick={() => setPickerOpen((o) => !o)} aria-expanded={pickerOpen} aria-controls="reports-list"
+            className="lg:hidden w-full flex items-center gap-3 text-left rounded-lg border border-gold-300 bg-gold-50/40 px-3 py-2.5 hover:bg-gold-50">
+            {(() => { const cfg = CAT_ICON[reportGroup?.key] || CAT_ICON.pooja; const Icon = cfg.icon; return <Icon size={18} style={{ color: cfg.color }} className="shrink-0" /> })()}
+            <span className="min-w-0 flex-1">
+              <span className="block text-[0.75rem] font-semibold uppercase tracking-wide text-gray-500">{tr('Report')}{reportGroup ? ` · ${tr(reportGroup.label)}` : ''}</span>
+              <span className="block font-semibold text-maroon-800 text-[0.9375rem] leading-snug">{report ? tr(report) : tr('Select a report')}</span>
+            </span>
+            <span className="shrink-0 inline-flex items-center gap-1 text-[0.8125rem] font-semibold text-maroon-700">{pickerOpen ? tr('Close') : tr('Change')}<ChevronDown size={16} className={`transition-transform ${pickerOpen ? 'rotate-180' : ''}`} /></span>
+          </button>
+          <div id="reports-list" className={pickerOpen ? 'max-lg:mt-3' : 'max-lg:hidden'}>
           <div className="relative mb-3"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
             <input value={rq} onChange={(e) => setRq(e.target.value)} placeholder={tr("Search reports…")} className="input !pl-9" /></div>
           <div className="space-y-3">
@@ -305,6 +319,7 @@ export function ReportsView({ api, title, subtitle, middle, help, filters = [], 
                 </div>
               )
             })}
+          </div>
           </div>
         </div>
 

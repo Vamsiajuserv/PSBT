@@ -64,7 +64,7 @@ export default function PoojaHistoryDetails() {
       <div className="mb-5 flex no-print">
         <div className={`flex items-center gap-3 border rounded-lg px-4 py-2 ${tone.box}`}>
           <DoneIcon size={26} className={tone.text} />
-          <div><div className="text-[0.6875rem] text-gray-500"><T>Final Status</T></div><div className={`text-[0.9375rem] font-extrabold leading-none ${tone.text}`}>{tr((d.completion || '').toUpperCase())}</div><div className="text-[0.625rem] text-gray-400 mt-0.5">{tr(tone.note)}</div></div>
+          <div><div className="text-[0.6875rem] text-gray-500"><T>Final Status</T></div><div className={`text-[0.9375rem] font-extrabold leading-none ${tone.text}`}>{tr((d.completion || '').toUpperCase())}</div><div className="text-[0.625rem] max-sm:text-[0.75rem] text-gray-400 mt-0.5">{tr(tone.note)}</div></div>
         </div>
       </div>
 

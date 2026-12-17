@@ -82,7 +82,7 @@ function Logo({ light = false }) {
         <div className={`font-display font-bold text-[0.9375rem] sm:text-lg tracking-wide uppercase ${light ? 'text-gold-200' : 'text-maroon-700'}`}>
           {brand.title}
         </div>
-        <div className={`text-[0.625rem] sm:text-[0.6875rem] ${light ? 'text-cream/70' : 'text-black'}`}>
+        <div className={`text-[0.75rem] sm:text-[0.6875rem] ${light ? 'text-cream/70' : 'text-black'}`}>
           {brand.place}
         </div>
       </div>

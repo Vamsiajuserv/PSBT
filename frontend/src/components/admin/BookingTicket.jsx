@@ -17,7 +17,7 @@ export function TicketNotes({ categories }) {
   ].filter(Boolean)
   if (!notes.length) return null
   return (
-    <div className="text-[0.625rem] text-gray-700 leading-relaxed border-t border-dashed border-amber-200 pt-3 mt-3">
+    <div className="text-[0.625rem] max-sm:text-[0.75rem] text-gray-700 leading-relaxed border-t border-dashed border-amber-200 pt-3 mt-3">
       <div className="font-semibold text-maroon-800 mb-1">{tr('Note')}:</div>
       <ul className="list-disc list-inside space-y-0.5 pl-1">{notes.map((n) => <li key={n}>{tr(n)}</li>)}</ul>
     </div>
@@ -71,7 +71,7 @@ export function TicketShell({ code, children, after, categories }) {
             <img src="/images/temple-logo.png" alt={templeHeading(temple, lang).title} className="w-12 h-12 object-contain shrink-0" />
             <div>
               {/* Same temple name + place line as the receipts: Admin → Settings, Telugu twin in Telugu. */}
-              <TempleHeading upper nameClass="font-display font-bold text-maroon-800 text-[1rem] leading-tight tracking-wide" placeClass="text-[0.625rem] text-gray-700" />
+              <TempleHeading upper nameClass="font-display font-bold text-maroon-800 text-[1rem] leading-tight tracking-wide" placeClass="text-[0.625rem] max-sm:text-[0.75rem] text-gray-700" />
             </div>
           </div>
           <div className="mt-3"><span className="inline-block bg-maroon-800 text-cream text-[0.75rem] font-bold tracking-wider rounded px-4 py-1.5">{tr("POOJA BOOKING TICKET")}</span></div>
@@ -98,7 +98,7 @@ export function TF({ icon: Icon, label, value, sub, wide, mono }) {
     <div className={wide ? 'col-span-2' : ''}>
       <div className="flex items-center gap-1.5 text-[0.6875rem] text-gray-500">{Icon && <Icon size={12} className="text-maroon-500" />}{label}</div>
       <div className={`text-[0.8125rem] text-gray-800 font-semibold ${mono ? 'font-mono' : ''}`}>{value}</div>
-      {sub && <div className="text-[0.625rem] text-gray-400">{sub}</div>}
+      {sub && <div className="text-[0.625rem] max-sm:text-[0.75rem] text-gray-400">{sub}</div>}
     </div>
   )
 }

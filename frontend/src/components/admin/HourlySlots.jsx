@@ -79,25 +79,35 @@ export function printHourSheet(block, { day, temple, poojariName }) {
 }
 
 // ── The devotees of one pooja on a list ──
+// Phones (< 640 px): the same values in 4 columns so the list fits without a sideways scroll — Ticket under the
+// devotee's name, Nakshatram under Gothram (UI audit 2026-12-17). Wider screens: the 6-column table, unchanged.
 function DevoteeTable({ devotees: rows }) {
   const { lang } = useLang()
+  const ph = 'sm:hidden', wide = 'max-sm:hidden'
   return (
     <table className="w-full text-[0.8125rem]">
       <thead><tr className="text-left text-[0.6875rem] uppercase tracking-wide text-gray-500">
-        <th className="py-1.5 pr-3">#</th><th className="py-1.5 pr-3">{tr('Ticket')}</th><th className="py-1.5 pr-3">{tr('Devotee name')}</th>
-        <th className="py-1.5 pr-3">{tr('Gothram')}</th><th className="py-1.5 pr-3">{tr('Nakshatram')}</th><th className="py-1.5">{tr('Performed')}</th></tr></thead>
+        <th className="py-1.5 pr-3 max-sm:pr-2">#</th>
+        <th className={`py-1.5 pr-3 ${wide}`}>{tr('Ticket')}</th><th className={`py-1.5 pr-3 ${wide}`}>{tr('Devotee name')}</th>
+        <th className={`py-1.5 pr-2 ${ph}`}>{tr('Devotee name')}<span className="block font-normal normal-case text-gray-400">{tr('Ticket')}</span></th>
+        <th className={`py-1.5 pr-3 ${wide}`}>{tr('Gothram')}</th><th className={`py-1.5 pr-3 ${wide}`}>{tr('Nakshatram')}</th>
+        <th className={`py-1.5 pr-2 ${ph}`}>{tr('Gothram')}<span className="block font-normal normal-case text-gray-400">{tr('Nakshatram')}</span></th>
+        <th className="py-1.5">{tr('Performed')}</th></tr></thead>
       <tbody className="divide-y divide-gray-50">
-        {rows.map((d, i) => (
-          <tr key={d.booking_id}>
-            <td className="py-1.5 pr-3 text-gray-500">{i + 1}</td>
-            <td className="py-1.5 pr-3 font-mono text-[0.75rem] whitespace-nowrap">{d.ticket_no}
-              </td>
-            <td className="py-1.5 pr-3">{personName({ name: d.devotee_name }, lang)}
-              {d.beneficiary_name && <div className="text-[0.6875rem] text-gray-500">{tr('For')}: {personName({ name: d.beneficiary_name }, lang)}</div>}</td>
-            <td className="py-1.5 pr-3">{d.gothram ? tr(d.gothram) : '—'}</td>
-            <td className="py-1.5 pr-3">{d.nakshatram ? tr(d.nakshatram) : '—'}</td>
+        {rows.map((d, i) => {
+          const name = <>{personName({ name: d.devotee_name }, lang)}
+            {d.beneficiary_name && <div className="text-[0.6875rem] text-gray-500">{tr('For')}: {personName({ name: d.beneficiary_name }, lang)}</div>}</>
+          return (
+          <tr key={d.booking_id} className="max-sm:align-top">
+            <td className="py-1.5 pr-3 max-sm:pr-2 text-gray-500">{i + 1}</td>
+            <td className={`py-1.5 pr-3 font-mono text-[0.75rem] whitespace-nowrap ${wide}`}>{d.ticket_no}</td>
+            <td className={`py-1.5 pr-3 ${wide}`}>{name}</td>
+            <td className={`py-1.5 pr-2 ${ph}`}>{name}<div className="font-mono text-[0.75rem] text-gray-600 break-words">{d.ticket_no}</div></td>
+            <td className={`py-1.5 pr-3 ${wide}`}>{d.gothram ? tr(d.gothram) : '—'}</td>
+            <td className={`py-1.5 pr-3 ${wide}`}>{d.nakshatram ? tr(d.nakshatram) : '—'}</td>
+            <td className={`py-1.5 pr-2 ${ph}`}>{d.gothram ? tr(d.gothram) : '—'}<div className="text-gray-600">{d.nakshatram ? tr(d.nakshatram) : '—'}</div></td>
             <td className="py-1.5">{d.done ? <span className="text-emerald-700 font-semibold">{tr('Done')}</span> : <span className="text-gray-500">{tr('Not yet')}</span>}</td>
-          </tr>))}
+          </tr>) })}
       </tbody>
     </table>
   )

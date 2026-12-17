@@ -265,7 +265,7 @@ export default function PoojariQueue() {
   const dateLabel = startDate === endDate ? fmtDate(startDate) : `${fmtDate(startDate)} – ${fmtDate(endDate)}`
 
   return (
-    <div>
+    <div className="phone-text">
       {/* No "Welcome back" subtitle; the how-to hint moved into the ⓘ help (2026-12-08) */}
       {/* Download / Print in the title row (2026-12-11 — they were left alone on a second line under the dates) */}
       <PageTitle title={isPoojari ? tr('My Poojas') : tr('Pooja Queue')}

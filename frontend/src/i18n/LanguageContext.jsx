@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useRef, useEffect, useCallback } from 'react'
 import { te as glossaryTe } from '../lib/telugu.js'
 import { useSiteContext } from '../lib/SiteContext.jsx'
-import { TranslateAPI } from '../api/client.js'
+import * as translateCache from '../lib/translateCache.js'
 import { toTelugu } from '../lib/translitTelugu.js'
 import { teScript } from '../lib/teScript.js'
 
@@ -437,6 +437,7 @@ const UI_TE = {
 
   // ── Login screen ──
   'Username': 'యూజర్ పేరు', 'Password': 'పాస్‌వర్డ్', 'Sign In': 'సైన్ ఇన్',
+  'Show password': 'పాస్‌వర్డ్ చూపించు', 'Hide password': 'పాస్‌వర్డ్ దాచండి', 'Skip to main content': 'ప్రధాన భాగానికి వెళ్ళండి',   // UI audit 2026-12-16 (keyboard / screen reader)
   'Forgot Password?': 'పాస్‌వర్డ్ మర్చిపోయారా?',
   'Temple Management System': 'ఆలయ నిర్వహణ వ్యవస్థ',
   '1. Assignment Details': '1. కేటాయింపు వివరాలు',
@@ -7597,12 +7598,10 @@ export function LanguageProvider({ children }) {
     const texts = [...pending.current]
     pending.current = new Set()
     if (!texts.length) return
-    TranslateAPI.translate(texts, 'te').then((res) => {
-      const map = res?.translations || {}
-      const add = {}
-      for (const [k, v] of Object.entries(map)) if (v && v !== k) add[k] = v
-      if (Object.keys(add).length) setCache((c) => ({ ...c, ...add }))
-    }).catch(() => { /* offline → stay English */ })
+    // lib/translateCache.js remembers every answer (also "no translation"), never asks for a text already on its
+    // way, sends nothing when the server has no translator configured, and backs off after a failure.
+    translateCache.request(texts, (add) => setCache((c) => ({ ...c, ...add })), 'te')
+      .catch(() => { /* offline → the Telugu-letters fallback stays */ })
   }, [])
 
   const t = useCallback((text, opts) => {
@@ -7696,7 +7695,9 @@ export function LanguageProvider({ children }) {
     if (cache[s]) return cache[s]
     // Local-only lookups (audit details carry names and amounts) never go online.
     if (opts?.local) return text
-    if (!pending.current.has(s)) {
+    const known = translateCache.lookup(s, 'te')
+    if (known.state === 'found') return known.v
+    if (known.state === 'unknown' && !pending.current.has(s)) {
       pending.current.add(s)
       clearTimeout(timer.current)
       timer.current = setTimeout(flush, 250)

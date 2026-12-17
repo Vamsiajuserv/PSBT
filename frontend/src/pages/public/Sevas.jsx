@@ -386,31 +386,31 @@ function ServiceCard({ seva, image, emoji, onView, style }) {
       <div className="sm:w-36 sm:h-36 shrink-0 relative overflow-hidden">
         <img src={image} alt={te(seva, 'name')} className="w-full h-28 sm:h-full object-cover transition-transform group-hover:scale-105" loading="lazy" />
         <div className="absolute inset-0 bg-gradient-to-t from-maroon-900/40 to-transparent" />
-        <span className="absolute top-1.5 left-1.5 text-[0.5625rem] font-bold uppercase tracking-wide bg-white/90 text-maroon-700 rounded-full px-1.5 py-0.5">{t(seva.category)}</span>
+        <span className="absolute top-1.5 left-1.5 text-[0.5625rem] max-sm:text-[0.6875rem] font-bold uppercase tracking-wide bg-white/90 text-maroon-700 rounded-full px-1.5 py-0.5">{t(seva.category)}</span>
         {emoji && <span className="absolute bottom-1.5 right-1.5 text-lg drop-shadow-lg">{emoji}</span>}
       </div>
 
       <div className="flex-1 p-3.5 flex flex-col sm:flex-row sm:items-center gap-3">
         <div className="flex-1 min-w-0">
           <h3 className="font-bold text-sm text-maroon-700">{te(seva, 'name')}</h3>
-          {lang === 'en' && seva.nameTe && <p className="text-[0.625rem] text-black font-telugu">{seva.nameTe}</p>}
+          {lang === 'en' && seva.nameTe && <p className="text-[0.625rem] max-sm:text-[0.75rem] text-black font-telugu">{seva.nameTe}</p>}
           {/* A "plans" chip where the pooja offers choices, and a "terms apply"
               hint only where it carries a real quota/validity. Plain same-day
               poojas (Abhishekam, one-time ceremonies) show neither. */}
           {(sevaMultiPlan(seva) || sevaHasTerms(seva)) && (
             <div className="flex flex-wrap gap-1.5 mt-1.5">
               {sevaMultiPlan(seva) && (
-                <span className="text-[0.625rem] font-semibold text-maroon-700 bg-maroon-50 rounded-full px-2 py-0.5">{seva.planRows.length} <T>plans</T></span>
+                <span className="text-[0.625rem] max-sm:text-[0.75rem] font-semibold text-maroon-700 bg-maroon-50 rounded-full px-2 py-0.5">{seva.planRows.length} <T>plans</T></span>
               )}
               {sevaHasTerms(seva) && (
-                <span className="text-[0.625rem] font-semibold text-gold-700 bg-gold-50 border border-gold-200 rounded-full px-2 py-0.5"><T>Terms apply</T></span>
+                <span className="text-[0.625rem] max-sm:text-[0.75rem] font-semibold text-gold-700 bg-gold-50 border border-gold-200 rounded-full px-2 py-0.5"><T>Terms apply</T></span>
               )}
             </div>
           )}
         </div>
 
         <div className="sm:text-right shrink-0">
-          <div className="text-[0.5625rem] uppercase tracking-wide text-[#800020] font-semibold">{(sevaMultiPlan(seva) || sevaHasTerms(seva)) ? <T>Starting From</T> : <T>Offering</T>}</div>
+          <div className="text-[0.5625rem] max-sm:text-[0.6875rem] uppercase tracking-wide text-[#800020] font-semibold">{(sevaMultiPlan(seva) || sevaHasTerms(seva)) ? <T>Starting From</T> : <T>Offering</T>}</div>
           <div className="text-lg font-extrabold text-maroon-700 leading-tight">
             {seva.committee ? <span className="font-semibold">₹0</span> : <>₹{fmt(seva.amount)}</>}
           </div>
@@ -451,7 +451,7 @@ function ServiceDetail({ seva, image, emoji, onBack }) {
             <img src={image} alt={te(seva, 'name')} className="absolute inset-0 w-full h-full object-cover" />
             <div className="absolute inset-0 bg-gradient-to-t from-maroon-900/50 to-transparent" />
             {emoji && <span className="absolute bottom-2 left-2 text-xl drop-shadow-lg">{emoji}</span>}
-            <span className="absolute top-2 left-2 text-[0.5625rem] font-bold uppercase tracking-wide bg-white/90 text-maroon-700 rounded-full px-2 py-0.5">{t(seva.category)}</span>
+            <span className="absolute top-2 left-2 text-[0.5625rem] max-sm:text-[0.6875rem] font-bold uppercase tracking-wide bg-white/90 text-maroon-700 rounded-full px-2 py-0.5">{t(seva.category)}</span>
           </div>
 
           {/* Right — details */}
@@ -511,7 +511,7 @@ function ServiceDetail({ seva, image, emoji, onBack }) {
                 {selected && (
                   <div key={selected.plan}
                        className="mt-3 rounded-xl border border-gold-300 bg-gold-50 px-4 py-3 animate-fade-in">
-                    <div className="text-[0.625rem] font-bold uppercase tracking-wide text-gold-600"><T>Selected Plan</T></div>
+                    <div className="text-[0.625rem] max-sm:text-[0.75rem] font-bold uppercase tracking-wide text-gold-600"><T>Selected Plan</T></div>
                     <div className="font-serif text-lg font-bold text-maroon-700 mt-0.5">
                       {te(seva, 'name')} — {t(selected.plan)}
                     </div>
@@ -526,7 +526,7 @@ function ServiceDetail({ seva, image, emoji, onBack }) {
               </div>
             ) : (
               <div className="mt-3 flex items-baseline gap-2">
-                <span className="text-[0.625rem] uppercase tracking-wide text-black font-semibold"><T>Offering</T></span>
+                <span className="text-[0.625rem] max-sm:text-[0.75rem] uppercase tracking-wide text-black font-semibold"><T>Offering</T></span>
                 <span className="text-lg font-extrabold text-maroon-700">{priceLabel(seva)}</span>
                 {!seva.committee && <span className="text-xs font-semibold text-black">/-</span>}
               </div>

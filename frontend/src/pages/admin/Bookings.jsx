@@ -263,7 +263,7 @@ export default function Bookings() {
     return (
       <>
         <div className="font-medium text-gray-800 leading-snug">{tr(b.seva_name)}
-          {b.plan_name && <span className={`ml-1.5 align-middle inline-flex px-2 py-px rounded-full text-[0.625rem] font-semibold whitespace-nowrap ${planTone(b.plan_name)}`}>{tr(b.plan_name)}</span>}</div>
+          {b.plan_name && <span className={`ml-1.5 align-middle inline-flex px-2 py-px rounded-full text-[0.625rem] max-sm:text-[0.75rem] font-semibold whitespace-nowrap ${planTone(b.plan_name)}`}>{tr(b.plan_name)}</span>}</div>
         {v && <div className="text-[0.6875rem] text-gray-500">{v}</div>}
       </>)
   }
@@ -425,7 +425,7 @@ export default function Bookings() {
       </div>
 
       {/* Cards (phone, tablet, laptop with large text) — two per row when there is room */}
-      <div className="xl:hidden grid gap-2 md:grid-cols-2">
+      <div className="phone-text xl:hidden grid gap-2 md:grid-cols-2">
         {rows.map((b) => (
           <div key={b.id} onClick={() => (assignMode ? toggleSelect(b.id) : open(b))}
             className={`bg-white rounded-xl border shadow-sm p-3 space-y-2 cursor-pointer ${selected.has(b.id) ? 'border-maroon-400 bg-maroon-50/40' : 'border-gray-100'}`}>

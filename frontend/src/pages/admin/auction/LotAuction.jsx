@@ -442,11 +442,12 @@ export function LotResultModal({ auction, onClose, onSaved }) {
         <div className="px-6 py-4 border-t border-gray-100 sticky bottom-0 bg-white">
           {formErr ? <div className="text-[0.75rem] text-red-600 mb-2">{formErr}</div>
             : itemsHint && <div className="text-[0.75rem] text-amber-700 mb-2">{itemsHint}</div>}
-          <div className="flex gap-3">
+          {/* phones: Save Result takes its own full-width line (in Telugu the three did not fit — UI audit 2026-12-16) */}
+          <div className="flex flex-wrap gap-2 sm:gap-3">
           {/* Reset (client, 2026-11-20): back to this lot's opening values */}
           <ResetButton onReset={() => { setLines(startLines()); setBids(String(auction.bids ?? 0)); setFormErr('') }} disabled={saving} className="justify-center !px-3 shrink-0" />
           <button type="button" onClick={markUnsold} disabled={saving} className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-orange-300 bg-orange-50 text-orange-700 font-semibold text-sm px-4 py-2 hover:bg-orange-100 disabled:opacity-60"><PackageX size={15} /><T>Unsold</T></button>
-          <button type="submit" disabled={saving || noItemsAt >= 0} title={itemsHint || undefined} className="btn-maroon flex-1 justify-center disabled:opacity-60"><Gavel size={15} className="mr-1" />{saving ? tr('Saving…') : <T>Save Result</T>}</button>
+          <button type="submit" disabled={saving || noItemsAt >= 0} title={itemsHint || undefined} className="btn-maroon flex-1 max-sm:basis-full justify-center disabled:opacity-60"><Gavel size={15} className="mr-1" />{saving ? tr('Saving…') : <T>Save Result</T>}</button>
           </div>
         </div>
       </form>

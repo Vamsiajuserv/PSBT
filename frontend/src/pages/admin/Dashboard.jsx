@@ -57,24 +57,35 @@ function alertText(a) {
 
 const ALERT_ROUTE = { hundi: '/admin/hundi', auction: '/admin/auction', donation: '/admin/donations', waste: '/admin/waste-sales' }
 
-function Kpi({ icon: Icon, iconBg, iconColor, title, sub, value, footLabel, footValue, to }) {
+// Phones (below 640 px, UI audit 2026-12-16, P-8): a compact card that carries every figure of its module — the
+// number, the amount and its own extra fact (beneficiaries, weight) — so the Overview below need not repeat it.
+// `phoneFoot` = [[label, value], …] replaces the "Period" line there (the period stays in the Overview heading and
+// the date boxes). Tablet and desktop are unchanged.
+function Kpi({ icon: Icon, iconBg, iconColor, title, sub, value, footLabel, footValue, to, phoneFoot }) {
   const inner = (
-    <div className={`bg-gradient-to-br from-white to-gray-50/50 rounded-xl border border-gray-100 shadow-sm p-4 h-full overflow-hidden flex flex-col ${to ? 'cursor-pointer transition-all duration-300 hover:shadow-lg hover:border-maroon-200 hover:-translate-y-0.5 focus-within:ring-2 focus-within:ring-maroon-500 focus-within:ring-offset-2' : ''}`}>
+    <div className={`bg-gradient-to-br from-white to-gray-50/50 rounded-xl border border-gray-100 shadow-sm p-3 sm:p-4 h-full overflow-hidden flex flex-col ${to ? 'cursor-pointer transition-all duration-300 hover:shadow-lg hover:border-maroon-200 hover:-translate-y-0.5 focus-within:ring-2 focus-within:ring-maroon-500 focus-within:ring-offset-2' : ''}`}>
       <div className="flex items-center gap-2.5">
-        <div className={`w-9 h-9 rounded-xl grid place-items-center shrink-0 ${iconBg}`} style={{ color: iconColor }}>
-          <Icon size={20} strokeWidth={1.8} aria-hidden="true" />
+        <div className={`w-8 h-8 sm:w-9 sm:h-9 rounded-xl grid place-items-center shrink-0 ${iconBg}`} style={{ color: iconColor }}>
+          <Icon size={18} strokeWidth={1.8} aria-hidden="true" />
         </div>
         <div className="min-w-0 flex-1">
           <div className="text-[0.8125rem] font-semibold text-gray-700 leading-tight">{title}</div>
           {sub && <div className="text-[0.6875rem] text-gray-600 mt-0.5">{sub}</div>}
         </div>
       </div>
-      <div className="flex-1 flex items-end mt-3">
+      <div className="flex-1 flex items-end mt-2 sm:mt-3">
         <FitText className="w-full text-xl sm:text-2xl font-extrabold text-gray-800 leading-none tabular-nums">{value}</FitText>
       </div>
-      {footLabel && <div className="mt-3 pt-2.5 border-t border-gray-100/80 text-[0.6875rem] text-gray-600 flex flex-wrap items-center justify-between gap-x-2">
+      {footLabel && <div className={`mt-3 pt-2.5 border-t border-gray-100/80 text-[0.6875rem] text-gray-600 flex flex-wrap items-center justify-between gap-x-2 ${phoneFoot ? 'max-sm:hidden' : ''}`}>
         <span>{footLabel}</span>
         <span className="font-bold text-gray-800 tabular-nums">{footValue}</span>
+      </div>}
+      {phoneFoot && <div className="sm:hidden mt-2 pt-1.5 border-t border-gray-100/80 space-y-0.5">
+        {phoneFoot.map(([l, v]) => (
+          <div key={l} className="flex flex-wrap items-baseline justify-between gap-x-2 text-[0.75rem] text-gray-600 leading-snug">
+            <span>{l}</span><span className="font-bold text-gray-800 tabular-nums">{v}</span>
+          </div>
+        ))}
       </div>}
     </div>
   )
@@ -158,11 +169,18 @@ export default function Dashboard() {
   const ap = activePreset()
 
   const t = d?.tiles
+  // Overview rows by label: the phone cards show their amount / count (same backend figures)
+  const ov = Object.fromEntries((d?.today_overview || []).map((o) => [o.label, o]))
+  const ovAmt = (label) => (ov[label] ? inr(ov[label].amount) : '—')
+  // Which Overview rows already have their card on screen — on a phone those rows are folded into the card
+  const CARD_MODULE = { 'Pooja Bookings': 'Bookings', 'Donations Received': 'Donations', 'Hundi Collection': 'Hundi',
+    'Auction Sales': 'Auction', 'Annadanam Sponsors': 'Annadanam', 'Other Material Sales': 'Counter' }
+  const onCard = (label) => !!CARD_MODULE[label] && hasModule(CARD_MODULE[label])
   const dc = d?.donations_by_category
   const donutSegs = (dc?.items || []).map((it, i) => ({ label: it.fund, value: it.amount, pct: it.pct, color: DON_COLORS[i % DON_COLORS.length] }))
 
   return (
-    <div>
+    <div className="phone-text">
       {/* Header */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-4">
         <div>
@@ -207,17 +225,23 @@ export default function Dashboard() {
           user sees only the collections they actually handle. */}
       {d && <KpiGrid variant="cards" className="mb-6 kpi-one-row" role="region" aria-label={tr('Key performance indicators')}>
         {hasModule('Bookings') && <Kpi to={bookingsLink} icon={CalendarDays} iconBg="bg-blue-50" iconColor="#2563eb" title={tr("Pooja Bookings")}
-          value={t ? num(t.pooja_bookings.count) : '—'} footLabel={tr("Period")} footValue={rangeLabel || '—'} />}
+          value={t ? num(t.pooja_bookings.count) : '—'} footLabel={tr("Period")} footValue={rangeLabel || '—'}
+          phoneFoot={[[tr('Amount'), ovAmt('Pooja Bookings')]]} />}
         {hasModule('Donations') && <Kpi to="/admin/donations" icon={HandHeart} iconBg="bg-emerald-50" iconColor="#059669" title={tr("Donations Received")}
-          value={t ? num(t.donations.receipts) : '—'} footLabel={tr("Period")} footValue={rangeLabel || '—'} />}
+          value={t ? num(t.donations.receipts) : '—'} footLabel={tr("Period")} footValue={rangeLabel || '—'}
+          phoneFoot={[[tr('Amount'), ovAmt('Donations Received')]]} />}
         {hasModule('Hundi') && <Kpi to="/admin/hundi" icon={HandCoins} iconBg="bg-amber-50" iconColor="#d97706" title={tr("Hundi Collection")}
-          value={t ? num(t.hundi.count) : '—'} footLabel={tr("Period")} footValue={rangeLabel || '—'} />}
+          value={t ? num(t.hundi.count) : '—'} footLabel={tr("Period")} footValue={rangeLabel || '—'}
+          phoneFoot={[[tr('Cash'), ovAmt('Hundi Collection')]]} />}
         {hasModule('Auction') && <Kpi to="/admin/auction" icon={Gavel} iconBg="bg-violet-50" iconColor="#7c3aed" title={tr("Auction Sales")}
-          value={t ? inr(t.auction.amount) : '—'} footLabel={tr("Period")} footValue={rangeLabel || '—'} />}
+          value={t ? inr(t.auction.amount) : '—'} footLabel={tr("Period")} footValue={rangeLabel || '—'}
+          phoneFoot={[[tr('Sales'), ov['Auction Sales'] ? num(ov['Auction Sales'].count) : '—']]} />}
         {hasModule('Annadanam') && <Kpi to="/admin/donations?view=annadanam" icon={Flame} iconBg="bg-orange-50" iconColor="#ea580c" title={tr("Annadanam Sponsors")}
-          value={t ? num(t.annadanam.count) : '—'} footLabel={tr("Beneficiaries")} footValue={t ? num(t.annadanam.beneficiaries) : '—'} />}
+          value={t ? num(t.annadanam.count) : '—'} footLabel={tr("Beneficiaries")} footValue={t ? num(t.annadanam.beneficiaries) : '—'}
+          phoneFoot={[[tr('Beneficiaries'), t ? num(t.annadanam.beneficiaries) : '—'], [tr('Amount'), ovAmt('Annadanam Sponsors')]]} />}
         {hasModule('Counter') && <Kpi to="/admin/waste-sales" icon={Recycle} iconBg="bg-emerald-50" iconColor="#059669" title={tr("Other Material Sales")}
-          value={t ? num(t.waste.count) : '—'} footLabel={tr("Total Weight")} footValue={t ? `${num(t.waste.weight)} ${tr("Kg")}` : '—'} />}
+          value={t ? num(t.waste.count) : '—'} footLabel={tr("Total Weight")} footValue={t ? `${num(t.waste.weight)} ${tr("Kg")}` : '—'}
+          phoneFoot={[[tr('Total Weight'), t ? `${num(t.waste.weight)} ${tr("Kg")}` : '—'], [tr('Amount'), ovAmt('Other Material Sales')]]} />}
       </KpiGrid>}
 
       {/* Panels, three to a row: Overview | Week chart | Recent Bookings, then Upcoming Special |
@@ -241,7 +265,9 @@ export default function Dashboard() {
                   <span className="text-[0.8125rem] font-bold text-maroon-700 w-24 text-right">{inr(o.amount)}</span>
                 </div>
               )
-              return to ? <Link key={o.label} to={to} className="block">{row}</Link> : <div key={o.label}>{row}</div>
+              // phone: a row whose card is shown is already complete on the card (P-8) — tablet / desktop list every row
+              const fold = onCard(o.label) ? 'max-sm:hidden' : ''
+              return to ? <Link key={o.label} to={to} className={`block ${fold}`}>{row}</Link> : <div key={o.label} className={fold}>{row}</div>
             })}
             {/* Gold / silver estimate: goes to the vault, never money — shown on its own (QA 2026-12-13, 7-1) */}
             {d?.hundi_valuables?.count > 0 && (
@@ -288,7 +314,7 @@ export default function Dashboard() {
                 </div>
                 <div className="text-right">
                   <div className="text-[0.6875rem] text-gray-600 flex items-center gap-1 justify-end"><Clock size={10} /> {clock12(String(b.time || ''))}</div>
-                  <span className={`inline-flex mt-1 px-2 py-0.5 rounded-full border text-[0.625rem] font-semibold ${statusChip(b.status)}`}>{tr(b.status)}</span>
+                  <span className={`inline-flex mt-1 px-2 py-0.5 rounded-full border text-[0.625rem] max-sm:text-[0.75rem] font-semibold ${statusChip(b.status)}`}>{tr(b.status)}</span>
                 </div>
               </div>
             ))}
@@ -307,14 +333,14 @@ export default function Dashboard() {
               <div key={i} className="flex items-center gap-3 border-b border-dashed border-gray-100 pb-3 last:border-0">
                 <div className="w-11 text-center shrink-0">
                   <div className="text-lg font-extrabold text-maroon-700 leading-none">{u.day}</div>
-                  <div className="text-[0.625rem] text-gray-600 uppercase">{tr(u.month)}</div>
+                  <div className="text-[0.625rem] max-sm:text-[0.75rem] text-gray-600 uppercase">{tr(u.month)}</div>
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="text-[0.8125rem] font-semibold text-gray-800">{tr(u.pooja)}{u.plan ? <span className="text-gray-500 font-normal"> ({tr(u.plan)})</span> : null}</div>
                   <div className="text-[0.6875rem] text-gray-600">{u.plan ? `${tr('Plan')}: ${tr(u.plan)} ${tr('Pooja')}` : tr('One-off pooja')}</div>
                 </div>
                 <div className="text-right">
-                  <div className="text-[0.625rem] text-gray-600"><T>Bookings</T></div>
+                  <div className="text-[0.625rem] max-sm:text-[0.75rem] text-gray-600"><T>Bookings</T></div>
                   <div className="text-base font-extrabold text-maroon-700">{u.count}</div>
                 </div>
               </div>

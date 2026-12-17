@@ -571,7 +571,7 @@ export default function NewBooking() {
             return (
               <div className="ticket-page">
                 <TicketShell code={first.bill_no || first.booking_code} categories={cats} after={
-                  <div className="text-[0.5625rem] text-gray-500 leading-relaxed border-t border-dashed border-amber-200 pt-3 mt-3">
+                  <div className="text-[0.5625rem] max-sm:text-[0.75rem] text-gray-500 leading-relaxed border-t border-dashed border-amber-200 pt-3 mt-3">
                     <div className="font-semibold text-gray-600 mb-1"><T>Terms & Conditions</T>:</div>
                     <ol className="list-decimal list-inside space-y-0.5 pl-1">
                       {result.tickets.some((t) => t.time_slot) && <li><T>Please arrive 15 minutes before the scheduled pooja time.</T></li>}
@@ -606,7 +606,7 @@ export default function NewBooking() {
                               </span>
                               {festTicketNote(t, fmtDate) && <span className="block text-amber-800 text-[0.6875rem] font-semibold">{festTicketNote(t, fmtDate)}</span>}
                               {t.special_notes && <span className="block text-gray-500 text-[0.6875rem]">{t.special_notes}</span>}
-                              <span className="block font-mono text-gray-500 text-[0.625rem]">#{t.ticket_no}</span>
+                              <span className="block font-mono text-gray-500 text-[0.625rem] max-sm:text-[0.75rem]">#{t.ticket_no}</span>
                             </span>
                             <span className="font-semibold text-gray-700 shrink-0">{money2(t.amount)}</span>
                           </div>
@@ -626,7 +626,7 @@ export default function NewBooking() {
             return (
               <div key={t.id} className="ticket-page">
                 <TicketShell code={t.booking_code} categories={l.pooja?.category} after={
-                  <div className="text-[0.5625rem] text-gray-500 leading-relaxed border-t border-dashed border-amber-200 pt-3 mt-3">
+                  <div className="text-[0.5625rem] max-sm:text-[0.75rem] text-gray-500 leading-relaxed border-t border-dashed border-amber-200 pt-3 mt-3">
                     <div className="font-semibold text-gray-600 mb-1"><T>Terms & Conditions</T>:</div>
                     <ol className="list-decimal list-inside space-y-0.5 pl-1">
                       {t.time_slot && <li><T>Please arrive 15 minutes before the scheduled pooja time.</T></li>}
@@ -1073,7 +1073,7 @@ function FixedSlotPicker({ slots, date, value, onChange, vehicle, onTomorrow }) 
               const over = slotIsOver(s, date), on = value === s, hint = !value && s === nextFree
               return <button key={s} type="button" disabled={over} onClick={() => onChange(s)} aria-pressed={on}
                 title={over ? tr("Today's time slot for this pooja is over") : hint ? tr('Next available') : undefined}
-                className={`px-2.5 py-1.5 rounded-lg text-[0.75rem] font-medium border ${on ? 'bg-maroon-700 text-cream border-maroon-700' : over ? 'bg-gray-50 text-gray-300 border-gray-100 line-through cursor-not-allowed' : hint ? 'bg-amber-50 text-maroon-800 border-amber-400 ring-1 ring-amber-300 hover:bg-amber-100' : 'bg-white text-maroon-700 border-maroon-200 hover:bg-maroon-50'}`}>{clock12(s)}{hint && <span className="ml-1 text-[0.5625rem] font-bold uppercase text-amber-700">{tr('Next')}</span>}</button>
+                className={`px-2.5 py-1.5 rounded-lg text-[0.75rem] font-medium border ${on ? 'bg-maroon-700 text-cream border-maroon-700' : over ? 'bg-gray-50 text-gray-300 border-gray-100 line-through cursor-not-allowed' : hint ? 'bg-amber-50 text-maroon-800 border-amber-400 ring-1 ring-amber-300 hover:bg-amber-100' : 'bg-white text-maroon-700 border-maroon-200 hover:bg-maroon-50'}`}>{clock12(s)}{hint && <span className="ml-1 text-[0.5625rem] max-sm:text-[0.6875rem] font-bold uppercase text-amber-700">{tr('Next')}</span>}</button>
             })}
           </div>
         </div>

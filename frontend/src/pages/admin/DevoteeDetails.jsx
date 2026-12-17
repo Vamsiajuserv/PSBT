@@ -183,8 +183,8 @@ export default function DevoteeDetails() {
   return (
     <div className="space-y-6">
       {/* Breadcrumb + header */}
-      <div className="flex items-start justify-between gap-4">
-        <div>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
           <div className="text-sm text-gray-400 mb-2">
             <Link to="/admin" className="hover:text-maroon-600"><T>Home</T></Link>
             {' › '}
@@ -192,7 +192,7 @@ export default function DevoteeDetails() {
             {' › '}
             <span className="text-gray-600">{personName(dev, lang)}</span>
           </div>
-          <h1 className="font-serif text-3xl font-bold text-maroon-700"><T>Devotee Profile</T></h1>
+          <h1 className="font-serif text-2xl sm:text-3xl font-bold text-maroon-700"><T>Devotee Profile</T></h1>
         </div>
         <div className="flex gap-3">
           <button onClick={() => nav('/admin/devotees')} className="btn-outline !py-2.5 !px-4"><ArrowLeft size={16} /> <T>Back</T></button>
@@ -202,10 +202,10 @@ export default function DevoteeDetails() {
       </div>
 
       {/* Profile card - More spacious 2-column layout */}
-      <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-8">
-        <div className="flex items-start justify-between mb-6">
-          <div className="flex items-center gap-5">
-            <div className="w-24 h-24 rounded-full bg-gradient-to-br from-maroon-100 to-amber-50 grid place-items-center text-maroon-300 shrink-0 border-2 border-maroon-100">
+      <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 sm:p-8">
+        <div className="flex flex-wrap items-start justify-between gap-4 mb-6">
+          <div className="flex items-center gap-4 sm:gap-5 min-w-0">
+            <div className="w-16 h-16 sm:w-24 sm:h-24 rounded-full bg-gradient-to-br from-maroon-100 to-amber-50 grid place-items-center text-maroon-300 shrink-0 border-2 border-maroon-100">
               <User size={48} />
             </div>
             <div>
@@ -311,16 +311,16 @@ export default function DevoteeDetails() {
       </div>
 
       {/* Stat cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-5">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5">
         {STAT_CARDS.map((c) => {
           const Icon = c.icon; const s = d.stats[c.key]
           return (
             <div key={c.key} onClick={() => setTab(c.key)} role="button" tabIndex={0}
               onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setTab(c.key) } }}
-              className={`bg-white rounded-2xl border shadow-sm p-6 cursor-pointer transition-all duration-200 hover:shadow-md ${tab === c.key ? 'border-maroon-400 ring-2 ring-maroon-100' : 'border-gray-100 hover:border-maroon-200'}`}>
-              <div className="flex items-start gap-4">
-                <div className={`w-14 h-14 rounded-xl grid place-items-center shrink-0 ${c.bg}`} style={{ color: c.c }}><Icon size={26} /></div>
-                <div>
+              className={`bg-white rounded-2xl border shadow-sm p-4 sm:p-6 min-w-0 cursor-pointer transition-all duration-200 hover:shadow-md ${tab === c.key ? 'border-maroon-400 ring-2 ring-maroon-100' : 'border-gray-100 hover:border-maroon-200'}`}>
+              <div className="flex flex-wrap items-start gap-3 sm:gap-4">
+                <div className={`w-11 h-11 sm:w-14 sm:h-14 rounded-xl grid place-items-center shrink-0 ${c.bg}`} style={{ color: c.c }}><Icon size={22} /></div>
+                <div className="min-w-0">
                   <div className="text-sm text-gray-500 font-medium">{tr(c.label)}</div>
                   <div className="text-3xl font-extrabold text-gray-800 leading-none mt-1">{c.main(s)}</div>
                 </div>

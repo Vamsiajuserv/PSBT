@@ -210,9 +210,9 @@ export default function Notifications() {
                   </th>
                 )
               })}
-              <th className="px-5 py-3 font-semibold whitespace-nowrap">{tr('Channel')}</th>
+              {/* Provider sits under the Channel (UI audit 2026-12-16, P-3: the log fits at 1280 / 1366) */}
+              <th className="px-5 py-2 font-semibold whitespace-nowrap"><div>{tr('Channel')}</div><div className="text-gray-500">{tr('Provider')}</div></th>
               <th className="px-5 py-3 font-semibold whitespace-nowrap">{tr('Recipient')}</th>
-              <th className="px-5 py-3 font-semibold whitespace-nowrap">{tr('Provider')}</th>
               {(() => {
                 const col = SORT_COLUMNS.find(c => c.key === 'status')
                 const sortIdx = getSortIndex(col.key)
@@ -245,17 +245,17 @@ export default function Notifications() {
                 const SI = STATUS_ICON[r.status] || MinusCircle
                 return (
                   <tr key={r.id} className="hover:bg-gray-50/60 align-top">
-                    <td className="px-5 py-3 text-gray-500 whitespace-nowrap">{fmtStamp(r.ts)}</td>
+                    {/* date over time, and a long e-mail address may break (UI audit 2026-12-16, P-3: fits at 1024 / Telugu 1280) */}
+                    <td className="px-5 py-3 text-gray-500 whitespace-nowrap">{(() => { const [d, t] = fmtStamp(r.ts).split(', '); return <><div>{d}</div>{t && <div className="text-[0.75rem] text-gray-400">{t}</div>}</> })()}</td>
                     <td className="px-5 py-3 text-gray-700">{tr(r.event_label)}</td>
-                    <td className="px-5 py-3 text-gray-700">{tr(r.channel)}</td>
-                    <td className="px-5 py-3 text-gray-600 font-mono text-[0.75rem]">{r.recipient || '—'}</td>
-                    <td className="px-5 py-3 text-gray-500">{r.provider === 'none' ? '—' : r.provider}</td>
+                    <td className="px-5 py-3"><div className="text-gray-700">{tr(r.channel)}</div><div className="text-gray-500 text-[0.75rem]">{r.provider === 'none' ? '—' : r.provider}</div></td>
+                    <td className="px-5 py-3 text-gray-600 font-mono text-[0.75rem] max-w-[14rem] [overflow-wrap:anywhere]">{r.recipient || '—'}</td>
                     <td className="px-5 py-3"><Pill tone={STATUS_TONE[r.status] || 'gray'}><SI size={12} className="inline -mt-0.5 mr-1" />{tr(r.status)}</Pill></td>
                     <td className="px-5 py-3 text-gray-400 text-[0.75rem] max-w-[17.5rem] truncate" title={tr(r.error || r.subject || '')}>{r.error || r.subject ? tr(r.error || r.subject) : '—'}</td>
                   </tr>
                 )
               })}
-              {sortedRows.length === 0 && <tr><td colSpan={7} className="px-5 py-12 text-center text-gray-600"><T>No notifications yet.</T></td></tr>}
+              {sortedRows.length === 0 && <tr><td colSpan={6} className="px-5 py-12 text-center text-gray-600"><T>No notifications yet.</T></td></tr>}
             </tbody>
           </table>
         </div>

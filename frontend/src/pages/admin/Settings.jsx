@@ -20,15 +20,15 @@ const CATS = [
         fields: [
           { k: 'temple_name', label: tr('Temple Name'), req: true }, { k: 'short_name', label: tr('Short Name'), req: true },
           { k: 'temple_name_te', label: tr('Temple Name (Telugu)'), telugu: true },
-          { k: 'temple_place', label: tr('Place line under the name'), hint: tr('Printed in small letters under the temple name on receipts, tickets and reports.') },
-          { k: 'temple_place_te', label: tr('Place line (Telugu)'), telugu: true },
+          { k: 'temple_place', label: tr('Place line under the name'), wrap: true, hint: tr('Printed in small letters under the temple name on receipts, tickets and reports.') },
+          { k: 'temple_place_te', label: tr('Place line (Telugu)'), telugu: true, wrap: true },
           { k: 'established_year', label: tr('Established Year') }, { k: 'registration_number', label: tr('Registration Number') },
           { k: 'trust_name', label: tr('Trust / Organization Name') }, { k: 'gst_number', label: tr('GST Number') },
           { k: 'about', label: tr('About Temple'), type: 'textarea', full: true, max: 250 },
         ] },
       { key: 'address', label: tr('Address Details'), subtitle: tr('Manage the temple address.'),
-        fields: [{ k: 'address_line', label: tr('Address'), full: true }, { k: 'city', label: tr('City') }, { k: 'state', label: tr('State') }, { k: 'pincode', label: tr('Pincode') },
-          { k: 'address_te', label: tr('Address (Telugu)'), full: true, telugu: true,
+        fields: [{ k: 'address_line', label: tr('Address'), full: true, wrap: true }, { k: 'city', label: tr('City') }, { k: 'state', label: tr('State') }, { k: 'pincode', label: tr('Pincode') },
+          { k: 'address_te', label: tr('Address (Telugu)'), full: true, telugu: true, wrap: true,
             hint: tr('Shown on the public site when a visitor selects తెలుగు. Leave blank to fall back to the English address.') }] },
       { key: 'contact', label: tr('Contact Details'), subtitle: tr('Manage contact information.'),
         fields: [{ k: 'phone', label: tr('Phone') }, { k: 'email', label: tr('Email') }, { k: 'website', label: tr('Website') }] },
@@ -282,9 +282,9 @@ export default function Settings() {
               </div>}
             </div>
 
-            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-5">
+            <div className="grid sm:grid-cols-2 2xl:grid-cols-3 gap-x-6 gap-y-5">
               {section.fields.map((f) => (
-                <div key={f.k} className={f.full || f.type === 'textarea' ? 'sm:col-span-2 lg:col-span-3' : ''}>
+                <div key={f.k} className={f.full || f.type === 'textarea' ? 'sm:col-span-2 2xl:col-span-3' : ''}>
                   <label className="block text-[0.78125rem] font-medium text-gray-600 mb-1.5">{tr(f.label)} {f.req && <span className="text-red-500">*</span>}</label>
                   {f.type === 'textarea' ? (
                     <>
@@ -302,8 +302,15 @@ export default function Settings() {
                   ) : f.type === 'select' ? (
                     <Select className="input" value={data[f.k] || ''} onChange={(e) => set(f.k, e.target.value)}>{f.options.map((o) => <option key={o} value={o}>{tr(o)}</option>)}</Select>
                   ) : (
-                    <input maxLength={f.max || 250} className={`input ${f.telugu ? 'font-telugu' : ''} ${fieldErrs[f.k] ? 'border-red-400 ring-1 ring-red-300' : ''}`} value={data[f.k] || ''}
-                      onChange={(e) => { set(f.k, e.target.value); if (fieldErrs[f.k]) setFieldErrs(({ [f.k]: _, ...rest }) => rest) }} />
+                    <>
+                      <input maxLength={f.max || 250} className={`input ${f.wrap ? 'max-sm:hidden' : ''} ${f.telugu ? 'font-telugu' : ''} ${fieldErrs[f.k] ? 'border-red-400 ring-1 ring-red-300' : ''}`} value={data[f.k] || ''}
+                        onChange={(e) => { set(f.k, e.target.value); if (fieldErrs[f.k]) setFieldErrs(({ [f.k]: _, ...rest }) => rest) }} />
+                      {/* Phones: a long address wraps onto a second line instead of scrolling inside a one-line box (UI audit
+                          2026-12-17). Same value and limit; still one line of text — Enter and pasted line breaks become spaces. */}
+                      {f.wrap && <textarea rows={2} maxLength={f.max || 250} className={`input sm:hidden resize-none ${f.telugu ? 'font-telugu' : ''} ${fieldErrs[f.k] ? 'border-red-400 ring-1 ring-red-300' : ''}`} value={data[f.k] || ''}
+                        onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault() }}
+                        onChange={(e) => { set(f.k, e.target.value.replace(/[\r\n]+/g, ' ')); if (fieldErrs[f.k]) setFieldErrs(({ [f.k]: _, ...rest }) => rest) }} />}
+                    </>
                   )}
                   {fieldErrs[f.k] && <div className="text-[0.71875rem] text-red-600 mt-1">{fieldErrs[f.k]}</div>}
                   {f.hint && <div className="text-[0.6875rem] text-gray-400 mt-1"><T>{f.hint}</T></div>}

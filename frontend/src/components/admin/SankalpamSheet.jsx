@@ -157,7 +157,7 @@ function HalfBox({ h, day, lang, isOpen, onToggle, q, setQ, gothram, setGothram,
         <button type="button" onClick={onToggle} aria-expanded={isOpen} className="flex flex-1 min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-left">
           {isOpen ? <ChevronDown size={16} className="text-gray-500" /> : <ChevronRight size={16} className="text-gray-500" />}
           <span className="font-extrabold text-maroon-800 min-w-[9.5rem]">{halfLabel(h.start)}</span>
-          <span className="flex-1 min-w-[8rem] text-[0.875rem] text-gray-700 truncate">{poojas}</span>
+          <span className="flex-1 min-w-[8rem] text-[0.875rem] text-gray-700 break-words" title={poojas}>{poojas}</span>
           <span className="text-[0.875rem] font-bold text-gray-800">{h.total} {tr(h.total === 1 ? 'devotee' : 'devotees')}</span>
           {now && <span className="rounded-full bg-orange-600 px-2 py-0.5 text-[0.6875rem] font-bold text-white">{tr('NOW')}</span>}
           <span className={`rounded-full px-2.5 py-0.5 text-[0.75rem] font-semibold ${all ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>

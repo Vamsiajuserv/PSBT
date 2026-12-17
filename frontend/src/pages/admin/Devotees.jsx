@@ -784,9 +784,9 @@ function DevoteeDrawer({ d, tab, setTab, onClose, canSeeAmounts }) {
               <div className="grid grid-cols-4 gap-1.5">
                 {SUMMARY.map((s) => (
                   <div key={s.label} className="border border-gray-100 rounded px-1.5 py-1.5 text-center">
-                    <div className="text-[0.5rem] uppercase text-gray-400 font-medium leading-tight">{s.label}</div>
+                    <div className="text-[0.625rem] max-sm:text-[0.75rem] uppercase text-gray-500 font-medium leading-tight">{s.label}</div>
                     <div className="text-[0.75rem] font-bold text-gray-800 mt-0.5">{s.value}</div>
-                    {s.sub && <div className="text-[0.5rem] text-gray-400">{s.sub}</div>}
+                    {s.sub && <div className="text-[0.625rem] max-sm:text-[0.75rem] text-gray-500">{s.sub}</div>}
                   </div>
                 ))}
               </div>
@@ -801,8 +801,8 @@ function DevoteeDrawer({ d, tab, setTab, onClose, canSeeAmounts }) {
                   return (
                     <div key={i} className="flex items-center gap-1.5 py-1.5">
                       <div className={`w-5 h-5 rounded-full grid place-items-center shrink-0 ${r.tone}`}><Icon size={10} /></div>
-                      <div className="min-w-0 flex-1"><div className="text-[0.6875rem] font-semibold text-gray-800 leading-tight">{r.title}</div><div className="text-[0.625rem] text-gray-400 truncate">{r.sub}</div></div>
-                      <div className="text-right shrink-0"><div className="text-[0.625rem] text-gray-500 whitespace-nowrap">{fmtDate(r.date)}</div><div className="text-[0.6875rem] font-bold text-gray-700">{canSeeAmounts ? inr(r.amount) : '—'}</div></div>
+                      <div className="min-w-0 flex-1"><div className="text-[0.6875rem] font-semibold text-gray-800 leading-tight">{r.title}</div><div className="text-[0.625rem] max-sm:text-[0.75rem] text-gray-400 truncate">{r.sub}</div></div>
+                      <div className="text-right shrink-0"><div className="text-[0.625rem] max-sm:text-[0.75rem] text-gray-500 whitespace-nowrap">{fmtDate(r.date)}</div><div className="text-[0.6875rem] font-bold text-gray-700">{canSeeAmounts ? inr(r.amount) : '—'}</div></div>
                       <ChevronRight size={11} className="text-gray-300 shrink-0" />
                     </div>
                   )

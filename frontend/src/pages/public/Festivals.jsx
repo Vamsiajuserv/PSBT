@@ -43,7 +43,7 @@ export default function Festivals() {
                   <img src={f.img} alt={te(f, 'name')} className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105" loading="lazy" />
                   <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent" />
                   <span className="absolute bottom-2 left-3 text-3xl drop-shadow-lg">{f.icon}</span>
-                  <span className="absolute top-2 right-2 bg-gold-500 text-maroon-900 text-[0.625rem] font-bold uppercase tracking-wide rounded-full px-2.5 py-0.5">{t('Major Festival')}</span>
+                  <span className="absolute top-2 right-2 bg-gold-500 text-maroon-900 text-[0.625rem] max-sm:text-[0.6875rem] font-bold uppercase tracking-wide rounded-full px-2.5 py-0.5">{t('Major Festival')}</span>
                 </div>
                 <div className="p-5">
                   <div className="flex items-center justify-between gap-2">

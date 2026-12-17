@@ -233,7 +233,7 @@ export function Select({ value, onChange, children, className = '', disabled = f
             {shown.length === 0 && <div className="px-3 py-2.5 text-[0.8125rem] text-gray-400">{t('No matches')}</div>}
             {shown.map((o, i) => {
               if (o.group) {
-                return <div key={`g${i}`} role="presentation" className="px-3 pt-2 pb-1 text-[0.625rem] font-bold uppercase tracking-wider text-maroon-700/60">{o.group}</div>
+                return <div key={`g${i}`} role="presentation" className="px-3 pt-2 pb-1 text-[0.625rem] max-sm:text-[0.75rem] font-bold uppercase tracking-wider text-maroon-700/60">{o.group}</div>
               }
               flatIdx += 1
               const idx = flatIdx
@@ -369,7 +369,7 @@ export function MultiSelect({ value = [], onChange, children, className = '', di
             {shown.length === 0 && <div className="px-3 py-2.5 text-[0.8125rem] text-gray-400">{t('No matches')}</div>}
             {shown.map((o, i) => {
               if (o.group) {
-                return <div key={`g${i}`} className="px-3 pt-2 pb-1 text-[0.625rem] font-bold uppercase tracking-wider text-maroon-700/60">{o.group}</div>
+                return <div key={`g${i}`} className="px-3 pt-2 pb-1 text-[0.625rem] max-sm:text-[0.75rem] font-bold uppercase tracking-wider text-maroon-700/60">{o.group}</div>
               }
               const sel = vals.has(o.value)
               return (
@@ -519,7 +519,7 @@ function CalendarPanel({ value, min, max, onPick }) {
       )}
       {mode === 'days' && (<>
         <div className="grid grid-cols-7 mb-1">
-          {DOW.map((d) => <div key={d} className="h-7 grid place-items-center text-[0.625rem] font-bold uppercase text-maroon-700/50">{tr(d)}</div>)}
+          {DOW.map((d) => <div key={d} className="h-7 grid place-items-center text-[0.625rem] max-sm:text-[0.6875rem] font-bold uppercase text-maroon-700/50">{tr(d)}</div>)}
         </div>
         <div className="grid grid-cols-7 gap-y-0.5">
           {cells.map((d, i) => {
@@ -739,7 +739,7 @@ export function DateTimeField({ value, onChange, min, max, required = false, dis
             <div className="flex gap-3">
               <CalendarPanel value={datePart || ''} min={min} max={max} onPick={(d) => emit(d, timePart || nowHHMM())} />
               <div className="border-l border-gold-100 pl-3">
-                <div className="text-[0.625rem] font-bold uppercase tracking-wider text-maroon-700/50 mb-1.5 text-center">{t('Time')}</div>
+                <div className="text-[0.625rem] max-sm:text-[0.75rem] font-bold uppercase tracking-wider text-maroon-700/50 mb-1.5 text-center">{t('Time')}</div>
                 <TimePanel value={timePart || ''} onChange={(t) => emit(datePart || todayIST(), t)} />
               </div>
             </div>

@@ -202,6 +202,34 @@ export function SortableTh({ colKey, label, type, onSort, sortIndex, sortDirecti
 }
 
 /**
+ * One header cell for two related values shown one under the other in the same column
+ * (e.g. Booking ID with the Ticket No. below it) — UI audit 2026-12-16, P-3: wide tables fit at 1280 / 1366
+ * without dropping a column. Each name stays its own sort button with its own arrow.
+ *   parts: [{ key, label, type, sortable }, …] — sortable: false shows a plain name (a column that never sorted)
+ */
+export function StackedSortTh({ parts, onSort, getSortIndex, getSortDirection, multiSort, className = '' }) {
+  const anySorted = parts.some((p) => getSortIndex(p.key) >= 0)
+  return (
+    <th role="columnheader" className={`px-4 py-2 font-semibold whitespace-nowrap align-middle ${anySorted ? 'text-maroon-700 bg-maroon-50/50' : ''} ${className}`}>
+      <span className="flex flex-col items-start gap-0.5">
+        {parts.map((p) => {
+          if (p.sortable === false) return <span key={p.key} className="uppercase tracking-wide">{p.label}</span>
+          const i = getSortIndex(p.key)
+          return (
+            <button key={p.key} type="button" onClick={(e) => onSort(p.key, e)} title={tr('Sort')}
+              aria-sort={i >= 0 ? (getSortDirection(p.key) === 'asc' ? 'ascending' : 'descending') : 'none'}
+              className={`group inline-flex items-center gap-0.5 uppercase tracking-wide font-semibold rounded hover:text-maroon-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-400 ${i >= 0 ? 'text-maroon-700' : ''}`}>
+              {p.label}
+              {i >= 0 ? <SortIndicator index={i} direction={getSortDirection(p.key)} multiSort={multiSort} /> : <UnsortedIndicator />}
+            </button>
+          )
+        })}
+      </span>
+    </th>
+  )
+}
+
+/**
  * Sort panel showing active sorts with chips and multi-sort hint
  */
 export function SortPanel({ sorts, columns, onToggle, onRemove, onClear }) {
@@ -512,7 +540,7 @@ export function ColumnFilterDropdown({
     >
       {/* Sort options */}
       <div className="px-3 py-2 border-b border-gray-100">
-        <div className="text-[0.625rem] uppercase tracking-wide text-gray-400 mb-1.5"><T>Sort</T></div>
+        <div className="text-[0.625rem] max-sm:text-[0.75rem] uppercase tracking-wide text-gray-400 mb-1.5"><T>Sort</T></div>
         <div className="flex gap-1">
           <button
             onClick={() => { onSort(colKey, {}); onClose() }}
@@ -533,9 +561,9 @@ export function ColumnFilterDropdown({
       {options.length > 0 && (
         <div className="px-3 py-2">
           <div className="flex items-center justify-between mb-1.5">
-            <div className="text-[0.625rem] uppercase tracking-wide text-gray-400"><T>Filter</T></div>
+            <div className="text-[0.625rem] max-sm:text-[0.75rem] uppercase tracking-wide text-gray-400"><T>Filter</T></div>
             {selectedValues.length > 0 && (
-              <button onClick={onClear} className="text-[0.625rem] text-maroon-600 hover:text-maroon-700">
+              <button onClick={onClear} className="text-[0.625rem] max-sm:text-[0.75rem] text-maroon-600 hover:text-maroon-700">
                 <T>Clear</T>
               </button>
             )}

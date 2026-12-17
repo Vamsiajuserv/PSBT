@@ -119,7 +119,7 @@ export default function StaffLogin() {
                       <Lock size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
                       <input required type={showPw ? 'text' : 'password'} className="input !pl-9 !pr-9" placeholder={tr("Enter your password")}
                         value={password} onChange={(e) => setPassword(e.target.value)} />
-                      <button type="button" onClick={() => setShowPw(!showPw)} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400">
+                      <button type="button" onClick={() => setShowPw(!showPw)} aria-label={tr(showPw ? 'Hide password' : 'Show password')} title={tr(showPw ? 'Hide password' : 'Show password')} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400">
                         {showPw ? <EyeOff size={15} /> : <Eye size={15} />}
                       </button>
                     </div>

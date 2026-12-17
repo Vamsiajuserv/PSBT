@@ -42,7 +42,7 @@ function KpiCard({ icon: Icon, title, value, sub, valueClass, subClass }) {
         <Icon size={22} className="text-maroon-700" />
       </div>
       <div className="min-w-0 flex-1">
-        <div className="text-[0.71875rem] text-gray-500 leading-tight">{title}</div>
+        <div className="text-[0.71875rem] max-sm:text-[0.8rem] text-gray-500 leading-tight">{title}</div>
         <FitText className={`text-[1.375rem] font-bold leading-tight mt-0.5 tabular-nums ${valueClass || 'text-gray-800'}`}>{value}</FitText>
         <div className={`text-[0.6875rem] mt-0.5 ${subClass || 'text-gray-400'}`}>{sub}</div>
       </div>
@@ -167,7 +167,7 @@ export default function DailyClosing() {
   const dateLabel = stamp(new Date(sum.date + 'T00:00:00').toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' }))
 
   return (
-    <div>
+    <div className="phone-text">
       {/* ── Header: the shared page title (was its own h1 + a breadcrumb you could not click) (2026-12-08) ── */}
       <PageTitle title={tr("Daily Closing")} actions={<>
           <DateField value={day} max={today()} onChange={(e) => setDay(e.target.value > today() ? today() : e.target.value)}
@@ -230,7 +230,7 @@ export default function DailyClosing() {
             <div className="overflow-x-auto">
               <table className="w-full text-[0.84375rem]">
                 <thead>
-                  <tr className="bg-gray-50/70 text-gray-500 text-[0.71875rem] uppercase tracking-wide">
+                  <tr className="bg-gray-50/70 text-gray-500 text-[0.71875rem] max-sm:text-[0.8rem] uppercase tracking-wide">
                     <th className="px-4 py-3 text-left font-semibold w-10">#</th>
                     <th className="px-2 py-3 text-left font-semibold"><T>Module</T></th>
                     <th className="px-4 py-3 text-right font-semibold"><T>Cash (₹)</T></th>

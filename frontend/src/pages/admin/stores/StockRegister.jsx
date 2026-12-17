@@ -55,11 +55,17 @@ function RowMenu({ actions }) {
   return (
     <>
       <button ref={btn} title={tr('More actions')} aria-label={tr('More actions')} aria-haspopup="menu" aria-expanded={!!at}
-        onClick={() => { const b = btn.current.getBoundingClientRect(); setAt({ top: b.bottom + 4, right: window.innerWidth - b.right }) }}
+        onClick={() => {
+          // opens upward when the row is near the bottom of the screen (it ran off-screen, and scrolling closes it —
+          // UI audit 2026-12-16)
+          const b = btn.current.getBoundingClientRect(); const menuH = actions.length * 36 + 10
+          const up = b.bottom + 4 + menuH > window.innerHeight && b.top - 4 - menuH >= 0
+          setAt({ ...(up ? { bottom: window.innerHeight - b.top + 4 } : { top: b.bottom + 4 }), right: window.innerWidth - b.right })
+        }}
         className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50"><MoreHorizontal size={15} /></button>
       {at && <>
         <div className="fixed inset-0 z-40" onClick={() => setAt(null)} />
-        <div role="menu" style={{ top: at.top, right: at.right }} className="fixed z-50 w-max min-w-[12rem] bg-white rounded-lg border border-gray-200 shadow-lg py-1">
+        <div role="menu" style={{ top: at.top, bottom: at.bottom, right: at.right }} className="fixed z-50 w-max min-w-[12rem] bg-white rounded-lg border border-gray-200 shadow-lg py-1">
           {actions.map(([label, Icon, run, tone]) => (
             <button key={label} role="menuitem" onClick={() => { setAt(null); run() }}
               className={`w-full text-left px-3 py-2 text-[0.8125rem] flex items-center gap-2 whitespace-nowrap hover:bg-gray-50 ${tone || 'text-gray-800'}`}><Icon size={14} />{label}</button>))}

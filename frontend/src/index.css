@@ -1182,6 +1182,10 @@ html[lang="te"] .font-script {
 @container (min-width: 60rem) {
   .kpi-one-row .kpi-grid[data-n="6"] { --kpi-cols: 6; gap: 0.75rem; }
 }
+/* Dashboard on a small phone (320 px): two compact cards a row instead of one (UI audit 2026-12-16, P-8) */
+@container (min-width: 17rem) and (max-width: 39.99rem) {
+  .kpi-one-row .kpi-grid:not([data-n="1"]) { --kpi-cols: 2; gap: 0.625rem; }
+}
 
 /* FitText (components/common/FitText.jsx): shrink-to-fit first; only when the
    value is still too wide at the minimum size does it slide left to reveal the
@@ -1203,6 +1207,13 @@ html[lang="te"] .font-script {
 }
 @media print {
   .fit-box .fit-text { animation: none !important; transform: none !important; white-space: normal; overflow-wrap: anywhere; }
+  /* A wide table that must print whole on A4 (Stores Day Closing "Location-wise", 10 columns — UI audit PR-1,
+     2026-12-17): on paper the sideways-scroll box can't scroll, so show everything; headings wrap and cells are
+     tighter so all columns fit the page width. Print only — the screen layout is unchanged. */
+  .print-fit-table { overflow: visible !important; }
+  .print-fit-table table { table-layout: auto; }
+  .print-fit-table th { white-space: normal !important; letter-spacing: 0 !important; }
+  .print-fit-table :is(th, td) { padding-left: 0.3rem !important; padding-right: 0.3rem !important; }
 }
 
 /* Admin tables fit laptops (2026-11-15 audit). Below 1536px the wide cell padding (px-4 / px-5)
@@ -1219,3 +1230,81 @@ html[lang="te"] main table thead :is(tr, th) { letter-spacing: 0; }
    positioned ancestor it escaped the table's sideways-scroll box and made the whole page wider than a phone
    (2026-12-11). Anchoring it to its own cell keeps it inside the box. */
 :where(th, td):has(> .sr-only):not(.sticky) { position: relative; }
+
+/* UI audit 2026-12-16 — screen only: printing is unchanged */
+@media screen {
+/* Centred pop-ups taller than the screen (UI audit 2026-12-16): ~25 hand-built pop-ups centre their box with
+   `fixed inset-0 flex items-center justify-center` (or `grid place-items-center`) and no scrolling, so on a short
+   screen — a phone held sideways, a laptop at 150 % zoom — the top (title, X) and the bottom (the main button) were
+   off-screen and could not be reached (Open Sale → Sell at 844 × 390). The backdrop now scrolls, and the box is centred
+   with auto margins, which, unlike `center`, keeps the top reachable when the box is taller than the screen. */
+.fixed.inset-0.flex.items-center.justify-center,
+.fixed.inset-0.grid.place-items-center {
+  align-items: start;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.fixed.inset-0.flex.items-center.justify-center > :not(.absolute):not(.fixed),
+.fixed.inset-0.grid.place-items-center > :not(.absolute):not(.fixed) {
+  margin-top: auto;
+  margin-bottom: auto;
+}
+/* …and the dimmed backdrop (an `absolute inset-0` first child) stays over the whole screen while the box scrolls */
+.fixed.inset-0.flex.items-center.justify-center > .absolute.inset-0,
+.fixed.inset-0.grid.place-items-center > .absolute.inset-0 {
+  position: fixed;
+}
+
+/* Wide tables on small screens (UI audit 2026-12-16, P-1; lib/tableScroll.js sets the attributes).
+   Only while a table is wider than its box: the Actions column stays pinned to the right edge with a soft
+   shadow while more columns are hidden under it; a table without an Actions column gets a fade at the cut
+   edge instead. Tables that fit are unchanged. */
+[data-xover][data-xpin] tr > :last-child:not(:first-child) {
+  position: sticky; right: 0; background-color: var(--xpin-bg, #fff);
+  box-shadow: inset 1px 0 0 rgb(0 0 0 / 0.06);
+}
+[data-xover][data-xpin] tbody tr > :last-child:not(:first-child) { z-index: 1; }
+/* a cell with three or more buttons gets room for three a line, so a row's icons don't stack one under another */
+[data-xover][data-xpin] tbody tr > :last-child:not(:first-child):has(:is(button, a) ~ :is(button, a) ~ :is(button, a)) { min-width: 8rem; }
+[data-xover][data-xpin] thead tr > :last-child:not(:first-child) { z-index: 2; }
+[data-xmore][data-xpin] tr > :last-child:not(:first-child) {
+  box-shadow: -10px 0 12px -8px rgb(60 20 20 / 0.28), inset 1px 0 0 rgb(0 0 0 / 0.08);
+}
+/* a pinned cell holding an open menu / pop-up rises above the other rows (a sticky cell is its own layer) */
+[data-xover][data-xpin] tr > :last-child:not(:first-child):is(:has([aria-expanded="true"]), :has(.fixed)) { z-index: 60; }
+[data-xmore]:not([data-xpin]):not(:has(.fixed)) {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 2rem), rgb(0 0 0 / 0.15));
+  mask-image: linear-gradient(to right, #000 calc(100% - 2rem), rgb(0 0 0 / 0.15));
+}
+}
+
+/* Text sizes on phones (UI audit 2026-12-16, P-5) — by purpose, phones only (below 640 px), screen only.
+   Tablet / desktop and print are unchanged. The root is 15 px on a phone, so 0.6875rem was 10.3 px.
+   1. Form values: 16 px — below 16 px iPhone Safari zooms the whole page in on every tap into a field. */
+@media screen and (max-width: 639.98px) {
+  /* real typing fields only — the app's own dropdown / date buttons share the .input look but never trigger zoom,
+     and their value boxes are sized for the old text (16 px cut "16 Dec 2026" in them) */
+  :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="hidden"]), select, textarea) {
+    font-size: max(16px, 1rem);
+  }
+  /* 2. Form labels: 12 px (was 10.3 px) */
+  .label { font-size: 0.8rem; }
+  /* 3. Table headings: 11.25 px; Telugu 12 px (its letters need the room). Only the small heading sizes are raised. */
+  main table thead :is(th, th *):is(.text-\[0\.6875rem\], .text-\[0\.65625rem\], .text-\[0\.625rem\], .text-\[10px\], .text-\[11px\]),
+  main table thead th:not([class*="text-"]) { font-size: 0.75rem; }
+  html[lang="te"] main table thead :is(th, th *):is(.text-\[0\.6875rem\], .text-\[0\.65625rem\], .text-\[0\.625rem\], .text-\[10px\], .text-\[11px\], .text-xs),
+  html[lang="te"] main table thead th:not([class*="text-"]) { font-size: 0.8rem; }
+  /* the wide letter-spacing of the uppercase headings gives back the width the larger size takes */
+  main table thead :is(tr, th, th *):is(.tracking-wide, .tracking-wider, .tracking-widest) { letter-spacing: 0.01em; }
+  /* 4. Table values: small second lines in a cell (dates, codes, notes) 11.25 px (was 10.3 / 9.4 px) */
+  main table tbody :is(td, td *):is(.text-\[0\.6875rem\], .text-\[0\.65625rem\], .text-\[0\.625rem\]) { font-size: 0.75rem; }
+  /* 5. Status chips / badges: 11.25 px */
+  .badge { font-size: 0.75rem; }
+  /* headings whose size class sits on the row */
+  main table thead tr:is(.text-\[0\.6875rem\], .text-\[0\.65625rem\], .text-\[0\.625rem\]) > th { font-size: 0.75rem; }
+  html[lang="te"] main table thead tr:is(.text-\[0\.6875rem\], .text-\[0\.65625rem\], .text-\[0\.625rem\]) > th { font-size: 0.8rem; }
+  /* 6. Secondary text on the screens read mostly on a phone, reviewed one by one (Counter Billing, My Poojas, Bookings
+     cards, Pooja Master cards — `phone-text` on their container): notes, gothram / nakshatram lines, chips, slot labels
+     11.25 px. Small markers (calendar cell marks, count bubbles, sort numbers) keep their size. */
+  .phone-text :is(.text-\[0\.6875rem\], .text-\[0\.65625rem\], .text-\[10px\], .text-\[11px\]):not(.rounded-full.min-w-\[1\.25rem\]) { font-size: 0.75rem; }
+}

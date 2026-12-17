@@ -89,7 +89,7 @@ export function DayDetail({ cal, day, onClose }) {
           {fests.map((f, i) => (
             <div key={i} className="rounded-lg px-3 py-2 bg-rose-50 border border-rose-100 text-rose-800 font-semibold flex items-center gap-2">
               <Star size={13} className="fill-rose-400 text-rose-500" /> {festLabel(f)}
-              {f.source !== 'almanac' && !f.isSingle && <span className="text-[0.625rem] font-normal text-rose-600">({tr('Pooja season')})</span>}
+              {f.source !== 'almanac' && !f.isSingle && <span className="text-[0.625rem] max-sm:text-[0.75rem] font-normal text-rose-600">({tr('Pooja season')})</span>}
             </div>
           ))}
         </div>
@@ -107,9 +107,9 @@ export function DayDetail({ cal, day, onClose }) {
                 ['Yoga', pv(p, 'yoga_name', lang), p.yoga_end],
                 ['Karana', pv(p, 'karana_name', lang), p.karana_end]].map(([k, v, end]) => (
                 <div key={k}>
-                  <div className="text-[0.625rem] uppercase text-gray-500">{tr(k)}</div>
+                  <div className="text-[0.625rem] max-sm:text-[0.75rem] uppercase text-gray-500">{tr(k)}</div>
                   <div className="font-semibold text-gray-800">{v}</div>
-                  <div className="text-[0.625rem] text-gray-500"><Until end={end} day={iso} lang={lang} /></div>
+                  <div className="text-[0.625rem] max-sm:text-[0.75rem] text-gray-500"><Until end={end} day={iso} lang={lang} /></div>
                 </div>
               ))}
             </div>
@@ -198,7 +198,7 @@ function DayBookings({ events, lang, canSeeAmounts }) {
             <li key={i} className={`border rounded-lg px-2.5 py-1.5 ${STATUS_CHIP[e.status] || 'bg-gray-50 border-gray-200'}`}>
               <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold truncate">{tr(e.title)}</span>
-                <span className="text-[0.625rem] font-semibold px-1.5 py-0.5 rounded-full bg-white/70 shrink-0">{tr(e.status)}</span>
+                <span className="text-[0.625rem] max-sm:text-[0.75rem] font-semibold px-1.5 py-0.5 rounded-full bg-white/70 shrink-0">{tr(e.status)}</span>
               </div>
               <div className="flex items-center justify-between gap-2 text-[0.6875rem] opacity-80">
                 <span className="truncate">{e.devotee ? personName({ name: e.devotee }, lang) : '—'}{e.time ? ` · ${clock12(e.time)}` : ''}{e.poojari ? ` · ${tr('Poojari')}: ${staffName(e.poojari)}` : ''}</span>
@@ -258,9 +258,9 @@ export function MonthSpecials({ cal, onPick }) {
         {shown.map((it, i) => (
           <button key={i} type="button" onClick={() => onPick(it.d)}
             className="flex items-center gap-3 text-left rounded-lg border border-gold-100 hover:border-maroon-200 hover:bg-gold-50/40 px-3 py-2">
-            <div className={`w-11 text-center rounded-md py-1 shrink-0 ${it.kind === 'Festival' ? 'bg-rose-600 text-white' : it.kind === 'Pournami' ? 'bg-amber-400 text-amber-950' : 'bg-gray-700 text-white'}`}>
+            <div className={`w-11 max-sm:w-[3.75rem] text-center rounded-md py-1 shrink-0 ${it.kind === 'Festival' ? 'bg-rose-600 text-white' : it.kind === 'Pournami' ? 'bg-amber-400 text-amber-950' : 'bg-gray-700 text-white'}`}>
               <div className="text-base font-bold leading-none">{it.d}</div>
-              <div className="text-[0.5625rem] uppercase">{tr(DOW_EN[new Date(cal.year, cal.month, it.d).getDay()])}</div>
+              <div className="text-[0.5625rem] max-sm:text-[0.6875rem] uppercase">{tr(DOW_EN[new Date(cal.year, cal.month, it.d).getDay()])}</div>
             </div>
             <div className="flex items-center gap-1.5 text-[0.8125rem] font-semibold text-gray-800">
               {it.kind === 'Festival' ? <Star size={13} className="fill-rose-400 text-rose-500 shrink-0" /> : <MoonIcon type={it.kind} size={14} />}

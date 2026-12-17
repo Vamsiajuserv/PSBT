@@ -63,7 +63,7 @@ export default function Annadanam() {
               style={{ textShadow: '0 3px 14px rgba(0,0,0,0.4)' }}>
             {t('Annadanam')}
           </h1>
-          <nav aria-label={tr("Breadcrumb")} className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-poppins text-[0.625rem] sm:text-[0.6875rem] md:text-xs font-medium">
+          <nav aria-label={tr("Breadcrumb")} className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-poppins text-[0.75rem] sm:text-[0.6875rem] md:text-xs font-medium">
             <Link to="/" className="text-white hover:text-[#D4AF37] transition-colors">{t('Home')}</Link>
             <span className="text-white/70">›</span>
             <span className="text-[#D4AF37]">{t('Annadanam')}</span>
@@ -119,7 +119,7 @@ export default function Annadanam() {
             <div key={tier.plates}
                  className={`relative card p-5 text-center flex flex-col ${tier.popular ? 'border-gold-400 ring-2 ring-gold-300/60' : ''}`}>
               {tier.popular && (
-                <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 bg-gold-500 text-maroon-900 text-[0.625rem] font-bold uppercase tracking-wide rounded-full px-2.5 py-0.5">{t('Popular')}</span>
+                <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 bg-gold-500 text-maroon-900 text-[0.625rem] max-sm:text-[0.6875rem] font-bold uppercase tracking-wide rounded-full px-2.5 py-0.5">{t('Popular')}</span>
               )}
               <div className="text-[0.6875rem] uppercase tracking-widest text-gold-600 font-bold">{t(tier.label)}</div>
               <div className="font-serif text-3xl font-bold text-maroon-800 mt-2">{tier.plates}</div>

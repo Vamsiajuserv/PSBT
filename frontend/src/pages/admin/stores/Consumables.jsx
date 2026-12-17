@@ -337,7 +337,7 @@ export default function Consumables() {
           </div>
           <div className="flex flex-wrap items-end gap-3">
             <FilterField label="Search item" className="w-full sm:w-56"><SearchInput value={search} onChange={setSearch} placeholder={tr('e.g. Ghee')} aria-label={tr('Search item')} /></FilterField>
-            <FilterField label="Show">
+            <FilterField label="Show" className="max-w-full min-w-0">
               <TabBar size="sm" align="start" label={tr('Show')} value={only} onChange={setOnly}
                 items={[{ value: '', label: tr('All items') },
                   { value: 'low', label: tr('Low stock'), count: nLow || undefined, alert: true },

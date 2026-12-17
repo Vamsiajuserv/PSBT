@@ -12,7 +12,7 @@ import { useAuth } from '../../auth/AuthContext.jsx'
 import { TableStates } from '../../components/common/states.jsx'
 import ResetButton from '../../components/common/ResetButton.jsx'
 import usePickList from '../../hooks/usePickList.js'
-import { useFilterableSortableTable, SortFilterPanel, SortableFilterableTh, filtersToParam } from '../../components/common/SortableTable.jsx'
+import { useFilterableSortableTable, SortFilterPanel, SortableFilterableTh, StackedSortTh, filtersToParam } from '../../components/common/SortableTable.jsx'
 import ExportButtons from '../../components/common/ExportButtons.jsx'
 import { colFilters } from '../../lib/exportGuard.js'
 import { monthStartISO, todayISO as periodToday } from '../../lib/period.js'
@@ -566,8 +566,10 @@ export default function Auction() {
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead><tr className="bg-gray-50/70 text-left text-[0.6875rem] uppercase tracking-wide text-gray-700">
-              <th className="px-2.5 py-3 font-semibold whitespace-nowrap">{tr('Auction ID')}</th>
-              {SORT_COLUMNS.slice(0, 2).map((col) => {
+              {/* The date sits under the Auction ID, like Hundi's "ID / Date" (UI audit 2026-12-16, P-3: fits at 1280); it still sorts */}
+              <StackedSortTh className="!px-2.5" parts={[{ key: 'code', label: tr('Auction ID'), sortable: false }, { ...SORT_COLUMNS[1], label: tr(SORT_COLUMNS[1].label) }]}
+                onSort={handleColumnClick} getSortIndex={getSortIndex} getSortDirection={getSortDirection} multiSort={sorts.length > 1} />
+              {SORT_COLUMNS.slice(0, 1).map((col) => {
                 const sortIdx = getSortIndex(col.key)
                 const sortDir = getSortDirection(col.key)
                 const isSorted = sortIdx >= 0
@@ -648,13 +650,12 @@ export default function Auction() {
             <tbody className="divide-y divide-gray-100">
               {displayRows.map((a) => (
                 <tr key={a.id} data-focus-id={a.code} className="hover:bg-gray-50/60">
-                  <td className="px-2.5 py-3 font-mono text-[0.75rem] text-gray-500 whitespace-nowrap">{a.code}</td>
+                  <td className="px-2.5 py-3 whitespace-nowrap"><div className="font-mono text-[0.75rem] text-gray-500">{a.code}</div><div className="text-gray-700 text-[0.8125rem] mt-0.5">{fmtDate(a.auction_date)}</div><div className="text-[0.6875rem] text-gray-400">{clock12(a.start_time || '')}</div></td>
                   <td className="px-2.5 py-3 font-semibold text-gray-800">{tr(a.item)}
                     {a.from_stock && <div className="text-[0.6875rem] font-normal font-mono text-violet-700 whitespace-nowrap">{tagRange(a.pieces.map((p) => p.tag_id))}</div>}
                     {a.reauction_of && <div className="text-[0.6875rem] font-normal text-orange-700">{tr('Re-auction of')} <span className="whitespace-nowrap">{a.reauction_of}</span></div>}
                     {a.reauctioned_to && <div className="text-[0.6875rem] font-normal text-orange-700">{tr('Re-auctioned as')} <span className="whitespace-nowrap">{a.reauctioned_to}</span></div>}
                   </td>
-                  <td className="px-2.5 py-3 whitespace-nowrap"><div className="text-gray-700 text-[0.8125rem]">{fmtDate(a.auction_date)}</div><div className="text-[0.6875rem] text-gray-400">{clock12(a.start_time || '')}</div></td>
                   {/* the winner sits under the bid (its own column pushed Actions off-screen at 1366 — 4-18); a voided
                       auction shows neither (4-17) */}
                   <td className="px-2.5 py-3 font-semibold text-gray-800">{canSeeAmounts ? (Number(a.current_amount) > 0 && ['Completed', 'In Progress'].includes(a.status) && !(a.status === 'In Progress' && a.from_stock) ? <span className="whitespace-nowrap">{inr(a.current_amount)}</span> : <span className="text-gray-300">—</span>) : '—'}
@@ -726,7 +727,7 @@ export default function Auction() {
                   </td>
                 </tr>
               ))}
-              {displayRows.length === 0 && <TableStates colSpan={8} loading={loading} error={loadErr} onRetry={load} empty={tr("No auctions found.")} />}
+              {displayRows.length === 0 && <TableStates colSpan={7} loading={loading} error={loadErr} onRetry={load} empty={tr("No auctions found.")} />}
             </tbody>
           </table>
         </div>

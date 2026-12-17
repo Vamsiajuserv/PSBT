@@ -107,12 +107,12 @@ export default function StoresDayClosing() {
   const exportCols = [{ key: 'section', label: tr('Section') }, { key: 'name', label: tr('Item') },
     { key: 'a', label: tr('Opening / Count') }, { key: 'b', label: tr('In / Out · Placed') }, { key: 'c', label: tr('Closing') }]
 
-  const th = 'px-3 py-2.5 font-semibold whitespace-nowrap'
+  const th = 'px-3 max-sm:px-2 py-2.5 font-semibold whitespace-nowrap'
   const Head = ({ cols }) => (
     <thead><tr className="bg-gray-50/70 text-left text-[0.6875rem] uppercase tracking-wide text-gray-700">
       {cols.map((c, i) => <th key={i} className={`${th} ${c[1] ? 'text-right' : ''}`}>{c[0]}</th>)}</tr></thead>
   )
-  const td = 'px-3 py-2.5', tdr = 'px-3 py-2.5 text-right tabular-nums'
+  const td = 'px-3 max-sm:px-2 py-2.5', tdr = 'px-3 max-sm:px-2 py-2.5 text-right tabular-nums'
 
   return (
     <div>
@@ -216,7 +216,7 @@ export default function StoresDayClosing() {
 
             {/* 2. Location-wise */}
             <Section title={tr('2. Location-wise')} bodyClass="p-0">
-              <div className="overflow-x-auto"><table className="w-full text-sm">
+              <div className="overflow-x-auto print-fit-table"><table className="w-full text-sm">
                 <Head cols={[[tr('Location')], [tr('Opening'), 1], [tr('Newly placed'), 1], [tr('Moved in'), 1], [tr('Returned'), 1], [tr('Back from issue'), 1],
                   [tr('Moved out'), 1], [tr('Issued out'), 1], [tr('Left store'), 1], [tr('Closing'), 1]]} />
                 <tbody className="divide-y divide-gray-100">

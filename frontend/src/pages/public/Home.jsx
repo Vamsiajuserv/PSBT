@@ -74,12 +74,12 @@ export default function Home() {
           {INFO.map((it) => {
             const Icon = it.icon
             return (
-              <div key={it.title} className="card p-5 flex items-center gap-4">
-                <div className="w-12 h-12 rounded-full bg-maroon-50 text-maroon-700 grid place-items-center shrink-0"><Icon size={20} /></div>
+              <div key={it.title} className="card p-4 sm:p-5 flex flex-col items-start sm:flex-row sm:items-center gap-2 sm:gap-4">
+                <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-maroon-50 text-maroon-700 grid place-items-center shrink-0"><Icon size={20} /></div>
                 <div className="min-w-0">
                   <div className="font-bold text-sm text-maroon-700">{t(it.title)}</div>
                   {it.lines.map((l) => (
-                    <div key={l} className={`text-[0.75rem] text-black leading-snug ${it.wrap ? '' : 'truncate'}`}>{t(l)}</div>
+                    <div key={l} className="text-[0.75rem] text-black leading-snug [overflow-wrap:anywhere]">{t(l)}</div>
                   ))}
                   {it.to && <Link to={it.to} className="inline-flex items-center gap-1 mt-1 text-[0.75rem] font-semibold text-maroon-700 hover:text-maroon-900">{t(it.linkText)} <ArrowRight size={12} /></Link>}
                 </div>

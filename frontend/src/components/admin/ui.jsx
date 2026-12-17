@@ -96,7 +96,7 @@ export function PageTitle({ title, subtitle, actions, help, middle }) {
               a banner's worth of space on every visit */}
           {(subtitle || help) && (
             <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} title={t('About this page')} aria-label={t('About this page')}
-              className={`w-6 h-6 shrink-0 grid place-items-center rounded-full border text-[0.75rem] font-bold font-serif transition ${open ? 'bg-maroon-700 border-maroon-700 text-cream' : 'border-gray-300 text-gray-500 hover:border-maroon-300 hover:text-maroon-700'}`}>i</button>)}
+              className={`relative after:absolute after:-inset-2 after:content-[''] w-6 h-6 shrink-0 grid place-items-center rounded-full border text-[0.75rem] font-bold font-serif transition ${open ? 'bg-maroon-700 border-maroon-700 text-cream' : 'border-gray-300 text-gray-500 hover:border-maroon-300 hover:text-maroon-700'}`}>i</button>)}
         </div>
         {/* Hidden by default at every width (2026-12-10): only the ⓘ opens the description / help */}
         {open && (subtitle || help) && (
@@ -107,9 +107,10 @@ export function PageTitle({ title, subtitle, actions, help, middle }) {
       </div>
       {/* middle (2026-12-08): e.g. a screen's tab bar, centred between the title and the buttons */}
       {middle && <div className="min-w-0 flex justify-center sm:col-span-2 xl:col-span-1 order-last xl:order-none">{middle}</div>}
-      {/* Buttons: one line you can swipe on a phone; wrap on wider screens */}
+      {/* Buttons wrap onto a second line when they don't fit (UI audit 2026-12-16): the phone's
+          one-line swipe strip cut the main button in half ("Record Ne…") with nothing showing more was there */}
       {middle && !actions && <div className="hidden xl:block" />}
-      {actions && <div className="page-actions flex flex-nowrap sm:flex-wrap items-center gap-2 sm:justify-end overflow-x-auto sm:overflow-visible -mx-1 px-1 pb-0.5 sm:p-0 sm:m-0 [&>*]:flex-nowrap sm:[&>*]:flex-wrap [&>*]:shrink-0">{actions}</div>}
+      {actions && <div className="page-actions flex flex-wrap items-center gap-2 sm:justify-end [&>*]:flex-wrap">{actions}</div>}
     </div>
   )
 }
@@ -130,7 +131,7 @@ export function KpiCard({ icon: Icon, iconBg = 'bg-blue-50', iconColor = '#2563e
         <div className={`w-10 h-10 sm:w-11 sm:h-11 rounded-full grid place-items-center shrink-0 ${iconBg}`} style={{ color: iconColor }}><Icon size={18} aria-hidden="true" /></div>
         <div className="min-w-0 flex-1">
           <div className="text-[0.75rem] sm:text-[0.78125rem] text-gray-500 leading-snug">{title}</div>
-          {sub && <div className="text-[0.625rem] sm:text-[0.6875rem] text-gray-400 leading-none">{sub}</div>}
+          {sub && <div className="text-[0.75rem] sm:text-[0.6875rem] text-gray-400 leading-none">{sub}</div>}
           <div className="text-base sm:text-lg xl:text-xl font-extrabold text-gray-800 mt-1 sm:mt-1.5 leading-tight tabular-nums break-words">{value}</div>
         </div>
       </div>
@@ -177,7 +178,7 @@ export function StatTile({ icon: Icon, color = '#8a1c1c', bg = 'bg-maroon-50', t
         className={`shrink-0 inline-flex items-center gap-2.5 bg-white rounded-lg border border-gray-100 shadow-sm pl-2.5 pr-3.5 py-2 min-w-0 ${clickable ? 'cursor-pointer hover:border-maroon-200 hover:shadow focus:outline-none focus:ring-2 focus:ring-maroon-500' : ''}`}>
         <span className={`w-7 h-7 rounded-full grid place-items-center shrink-0 ${bg}`} style={{ color }}><Icon size={14} aria-hidden="true" /></span>
         <span className="leading-tight min-w-0">
-          <span className="block text-[0.625rem] uppercase tracking-wide text-gray-600 font-semibold whitespace-nowrap">{title}</span>
+          <span className="block text-[0.625rem] max-sm:text-[0.8rem] uppercase tracking-wide text-gray-600 font-semibold whitespace-nowrap">{title}</span>
           <span className="block text-[0.9375rem] font-extrabold text-gray-800 tabular-nums whitespace-nowrap">{value}</span>
         </span>
       </div>
@@ -189,7 +190,7 @@ export function StatTile({ icon: Icon, color = '#8a1c1c', bg = 'bg-maroon-50', t
       <div className="flex items-center gap-3 flex-1">
         <div className={`w-9 h-9 rounded-full grid place-items-center shrink-0 ${bg}`} style={{ color }}><Icon size={17} aria-hidden="true" /></div>
         <div className="min-w-0 flex-1">
-          <div className="text-[0.625rem] sm:text-[0.6875rem] uppercase tracking-wide text-gray-600 font-semibold leading-tight">{title}</div>
+          <div className="text-[0.6875rem] uppercase tracking-wide text-gray-600 font-semibold leading-tight">{title}</div>
           <FitText className="text-base sm:text-lg font-extrabold text-gray-800 leading-tight mt-0.5 tabular-nums">{value}</FitText>
         </div>
       </div>

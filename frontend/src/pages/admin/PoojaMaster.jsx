@@ -277,7 +277,7 @@ export default function PoojaMaster() {
         </div>
         <SortPanel sorts={sorts} columns={SORT_COLUMNS} onToggle={handleColumnClick} onRemove={removeSort} onClear={clearSorts} />
         {/* Phone: one card per pooja — the table hid Edit / Active / Delete off-screen (QA 2026-12-13, 2-18) */}
-        <div className="md:hidden divide-y divide-gray-100">
+        <div className="phone-text md:hidden divide-y divide-gray-100">
           {rows.map((p) => (
             <div key={p.id} className="px-4 py-3.5 space-y-2">
               <div className="flex items-start justify-between gap-3">
@@ -313,7 +313,7 @@ export default function PoojaMaster() {
                 const isSorted = sortIdx >= 0
                 return (
                   <th key={col.key} onClick={(e) => handleColumnClick(col.key, e)}
-                    className={`group px-5 py-3 font-semibold whitespace-nowrap cursor-pointer select-none hover:bg-gray-100/80 transition-colors ${isSorted ? 'text-maroon-700 bg-maroon-50/50' : ''}`}
+                    className={`group px-4 2xl:px-5 py-3 font-semibold whitespace-nowrap cursor-pointer select-none hover:bg-gray-100/80 transition-colors ${isSorted ? 'text-maroon-700 bg-maroon-50/50' : ''}`}
                     title={tr("Sort")}>
                     <span className="inline-flex items-center gap-0.5">
                       {tr(col.label)}
@@ -331,7 +331,7 @@ export default function PoojaMaster() {
                   </th>
                 )
               })}
-              <th className="px-5 py-3 font-semibold whitespace-nowrap">{tr('Available Plans')}</th>
+              <th className="px-4 2xl:px-5 py-3 font-semibold whitespace-nowrap">{tr('Available Plans')}</th>
               {(() => {
                 const col = SORT_COLUMNS.find(c => c.key === 'primary_rate')
                 const sortIdx = getSortIndex(col.key)
@@ -339,7 +339,7 @@ export default function PoojaMaster() {
                 const isSorted = sortIdx >= 0
                 return (
                   <th onClick={(e) => handleColumnClick(col.key, e)}
-                    className={`group px-5 py-3 font-semibold whitespace-nowrap cursor-pointer select-none hover:bg-gray-100/80 transition-colors ${isSorted ? 'text-maroon-700 bg-maroon-50/50' : ''}`}
+                    className={`group px-4 2xl:px-5 py-3 font-semibold whitespace-nowrap cursor-pointer select-none hover:bg-gray-100/80 transition-colors ${isSorted ? 'text-maroon-700 bg-maroon-50/50' : ''}`}
                     title={tr("Sort")}>
                     <span className="inline-flex items-center gap-0.5">
                       {tr('Rate')}
@@ -357,8 +357,8 @@ export default function PoojaMaster() {
                   </th>
                 )
               })()}
-              <th className="px-5 py-3 font-semibold whitespace-nowrap">{tr('Time Slot')}</th>
-              <th className="px-5 py-3 font-semibold whitespace-nowrap">{tr('Validity Type')}</th>
+              <th className="px-4 2xl:px-5 py-3 font-semibold whitespace-nowrap">{tr('Time Slot')}</th>
+              <th className="px-4 2xl:px-5 py-3 font-semibold whitespace-nowrap">{tr('Validity Type')}</th>
               {(() => {
                 const col = SORT_COLUMNS.find(c => c.key === 'active')
                 const sortIdx = getSortIndex(col.key)
@@ -366,7 +366,7 @@ export default function PoojaMaster() {
                 const isSorted = sortIdx >= 0
                 return (
                   <th onClick={(e) => handleColumnClick(col.key, e)}
-                    className={`group px-5 py-3 font-semibold whitespace-nowrap cursor-pointer select-none hover:bg-gray-100/80 transition-colors ${isSorted ? 'text-maroon-700 bg-maroon-50/50' : ''}`}
+                    className={`group px-4 2xl:px-5 py-3 font-semibold whitespace-nowrap cursor-pointer select-none hover:bg-gray-100/80 transition-colors ${isSorted ? 'text-maroon-700 bg-maroon-50/50' : ''}`}
                     title={tr("Sort")}>
                     <span className="inline-flex items-center gap-0.5">
                       {tr('Status')}
@@ -384,26 +384,26 @@ export default function PoojaMaster() {
                   </th>
                 )
               })()}
-              <th className="px-5 py-3 font-semibold whitespace-nowrap">{tr('Actions')}</th>
+              <th className="px-4 2xl:px-5 py-3 font-semibold whitespace-nowrap">{tr('Actions')}</th>
             </tr></thead>
             <tbody className="divide-y divide-gray-100">
               {rows.map((p) => (
                 <tr key={p.id} className="hover:bg-gray-50/60 align-top">
-                  <td className="px-5 py-3.5"><div className="font-semibold text-gray-800">{tr(p.name)}</div><div className="text-[0.6875rem] font-mono text-gray-400">{p.code}</div></td>
-                  <td className="px-5 py-3.5"><div className="flex flex-wrap gap-1">{catsOf(p).map((c) => <span key={c} className="inline-flex px-2 py-0.5 rounded-md text-[0.6875rem] font-medium bg-maroon-50 text-maroon-700">{tr(c)}</span>)}</div>
+                  <td className="px-4 2xl:px-5 py-3.5"><div className="font-semibold text-gray-800">{tr(p.name)}</div><div className="text-[0.6875rem] font-mono text-gray-400">{p.code}</div></td>
+                  <td className="px-4 2xl:px-5 py-3.5"><div className="flex flex-wrap gap-1">{catsOf(p).map((c) => <span key={c} className="inline-flex px-2 py-0.5 rounded-md text-[0.6875rem] font-medium bg-maroon-50 text-maroon-700">{tr(c)}</span>)}</div>
                     {/* A festival pooja's season (set in this form since 2026-12-10) */}
                     {p.category === 'Festival' && (p.season
-                      ? <div className={`text-[0.6875rem] mt-1 whitespace-nowrap ${p.season.over ? 'text-gray-400' : 'text-gray-600'}`}>{tr('Season')}: {fmtDay(p.season.from)} – {fmtDay(p.season.to)}{p.season.over ? ` (${tr('over')})` : ''}</div>
+                      ? <div className={`text-[0.6875rem] mt-1 ${p.season.over ? 'text-gray-400' : 'text-gray-600'}`}>{tr('Season')}: <span className="whitespace-nowrap">{fmtDay(p.season.from)} –</span> <span className="whitespace-nowrap">{fmtDay(p.season.to)}{p.season.over ? ` (${tr('over')})` : ''}</span></div>
                       : <div className="text-[0.6875rem] mt-1 text-amber-700">{tr('No season dates')}</div>)}
                   </td>
-                  <td className="px-5 py-3.5"><div className="flex flex-wrap gap-1">
+                  <td className="px-4 2xl:px-5 py-3.5"><div className="flex flex-wrap gap-1">
                     {p.plans.slice(0, 3).map((pl) => <span key={pl.id ?? pl.plan_name} className="inline-flex px-2 py-0.5 rounded-md text-[0.6875rem] font-medium bg-blue-50 text-blue-700">{tr(pl.plan_name)}</span>)}
                     {p.plans.length > 3 && <span className="inline-flex px-2 py-0.5 rounded-md text-[0.6875rem] font-medium bg-gray-100 text-gray-500">+{p.plans.length - 3} {tr('More')}</span>}
                   </div></td>
-                  <td className="px-5 py-3.5 text-[0.8125rem]">{rateLines(p).map((r, i) => <div key={i} className="text-gray-700">{r}</div>)}</td>
-                  <td className="px-5 py-3.5 text-gray-700 text-[0.8125rem]">{slotSummary(p)}</td>
-                  <td className="px-5 py-3.5 text-gray-500 text-[0.8125rem]">{validityDisplay(p)}</td>
-                  <td className="px-5 py-3.5">
+                  <td className="px-4 2xl:px-5 py-3.5 text-[0.8125rem]">{rateLines(p).map((r, i) => <div key={i} className="text-gray-700">{r}</div>)}</td>
+                  <td className="px-4 2xl:px-5 py-3.5 text-gray-700 text-[0.8125rem]">{slotSummary(p)}</td>
+                  <td className="px-4 2xl:px-5 py-3.5 text-gray-500 text-[0.8125rem]">{validityDisplay(p)}</td>
+                  <td className="px-4 2xl:px-5 py-3.5">
                     {isAdmin ? (
                       <label className="inline-flex items-center gap-2 cursor-pointer">
                         <Toggle checked={p.active} onChange={() => toggleActive(p)} title={p.active ? tr('Click to make Inactive') : tr('Click to make Active')} aria-label={tr('Status')} />
@@ -418,7 +418,7 @@ export default function PoojaMaster() {
                       </div>
                     )}
                   </td>
-                  <td className="px-5 py-3.5">
+                  <td className="px-4 2xl:px-5 py-3.5">
                     <div className="flex items-center gap-2">
                       {canWrite && <button onClick={() => openEdit(p)} title={tr("Edit")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-800 hover:text-maroon-700 hover:border-maroon-300"><Pencil size={15} /></button>}
                       {isAdmin && <button onClick={() => remove(p)} title={tr("Delete")} className="w-8 h-8 grid place-items-center rounded-lg border border-gray-200 text-gray-800 hover:text-red-600 hover:border-red-300"><Trash2 size={15} /></button>}

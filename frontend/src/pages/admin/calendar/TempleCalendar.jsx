@@ -36,7 +36,7 @@ export default function TempleCalendar({ cal }) {
             {DOW_EN.map((d, i) => (
               <div key={d} className={`py-2 text-center ${i === 0 ? 'text-red-700' : 'text-maroon-800'}`}>
                 <div className="font-telugu text-[0.75rem] md:text-[0.9375rem] font-bold">{DOW_TE[i]}</div>
-                {lang !== 'te' && <div className="text-[0.5625rem] md:text-[0.625rem] uppercase tracking-wide opacity-70">{d}</div>}
+                {lang !== 'te' && <div className="text-[0.5625rem] max-sm:text-[0.6875rem] md:text-[0.625rem] uppercase tracking-wide opacity-70">{d}</div>}
               </div>
             ))}
           </div>
@@ -83,7 +83,7 @@ export default function TempleCalendar({ cal }) {
                     </div>
                     {st?.count > 0 && (
                       <span title={`${st.count} ${tr('Poojas booked')}`}
-                        className={`shrink-0 text-[0.5625rem] md:text-[0.625rem] font-bold rounded-full px-1 md:px-1.5 py-0.5 bg-maroon-700 text-white`}><span className="hidden md:inline">🙏 </span>{st.count}</span>
+                        className={`shrink-0 text-[0.5625rem] max-sm:text-[0.6875rem] md:text-[0.625rem] font-bold rounded-full px-1 md:px-1.5 py-0.5 bg-maroon-700 text-white`}><span className="hidden md:inline">🙏 </span>{st.count}</span>
                     )}
                   </div>
                 </button>

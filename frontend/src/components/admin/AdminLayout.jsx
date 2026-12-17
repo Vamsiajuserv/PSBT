@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom'
 import {
   LayoutDashboard, Users as UsersIcon, Flame, HandHeart, Landmark, Gavel,
@@ -62,6 +63,30 @@ const badgeTitle = (to, t, counts = {}) => (to === PENDING_TO && counts.shortage
 const Badge = ({ n, title, red }) => (n > 0
   ? <span title={title} className={`shrink-0 min-w-[1.25rem] h-5 px-1.5 rounded-full text-[0.6875rem] font-bold grid place-items-center ${red ? 'bg-red-500 text-white' : 'bg-gold-400 text-maroon-900'}`}>{n}</span>
   : null)
+
+// Icons-only sidebar (UI audit 2026-12-16, item 4): the waiting count shows as a dot on the icon (the number is in the
+// tooltip), and a tooltip shows on mouse hover AND keyboard focus — the browser's own title tooltip never shows on focus.
+const Dot = ({ n, red }) => (n > 0
+  ? <span aria-hidden="true" className={`absolute top-1 right-1.5 w-2 h-2 rounded-full ring-2 ring-maroon-800 ${red ? 'bg-red-500' : 'bg-gold-400'}`} />
+  : null)
+function useIconTips(collapsed) {
+  const [tip, setTip] = useState(null)
+  useEffect(() => { if (!collapsed) setTip(null) }, [collapsed])
+  const props = (text) => (collapsed ? {
+    onMouseEnter: (e) => setTip({ text, top: e.currentTarget.getBoundingClientRect() }),
+    onFocus: (e) => setTip({ text, top: e.currentTarget.getBoundingClientRect() }),
+    onMouseLeave: () => setTip(null),
+    onBlur: () => setTip(null),
+  } : {})
+  // rendered on <body>: the sidebar's transform would otherwise trap and clip a fixed tooltip
+  const node = tip && createPortal(
+    <div role="tooltip" className="fixed z-[70] pointer-events-none max-w-[18rem] rounded-md bg-maroon-900 text-cream text-[0.8125rem] leading-snug px-2.5 py-1.5 shadow-lg ring-1 ring-gold-400/40"
+      style={{ left: tip.top.right + 8, top: tip.top.top + tip.top.height / 2, transform: 'translateY(-50%)' }}>
+      {tip.text}
+    </div>, document.body)
+  return [props, node]
+}
+const tipText = (label, n, what) => (n > 0 ? `${label} · ${n} ${what}` : label)
 
 // Stores & Inventory: one menu definition for every role (lib/storesMenu.js), in the order
 // the work happens. The Store Manager gets it as a flat menu under small headings — everything
@@ -176,6 +201,7 @@ function SidebarNav({ onNavigate, collapsed }) {
   const storesBadges = useStoresBadges(user, location.pathname)
   const alertUnread = useAlertUnread()
   const badgeFor = (to) => storesBadges[to] || 0
+  const [tipProps, tipNode] = useIconTips(collapsed)
 
   const nav = NAV.map((n) => {
     if (n.stores) {
@@ -223,28 +249,30 @@ function SidebarNav({ onNavigate, collapsed }) {
                 const Icon = n.icon
                 const active = entryActive(n, location.pathname)
                 return (
-                  <NavLink key={n.label} to={n.to} onClick={onNavigate} title={collapsed ? t(n.label) : undefined}
-                    className={`w-full flex items-center py-2 rounded-lg text-[0.84375rem] font-medium transition-all duration-700 ease-[cubic-bezier(0.22,0.61,0.36,1)] ${
+                  <NavLink key={n.label} to={n.to} onClick={onNavigate} {...tipProps(tipText(t(n.label), entryBadge(n, badgeFor), entryBadgeTitle(n, t, storesBadges, badgeFor)))}
+                    className={`relative w-full flex items-center py-2 rounded-lg text-[0.84375rem] font-medium transition-all duration-700 ease-[cubic-bezier(0.22,0.61,0.36,1)] ${
                         collapsed ? 'justify-center px-0' : 'gap-3 px-3'
                       } ${active ? 'bg-ivory text-maroon-800 font-semibold' : 'text-cream/85 hover:bg-white/10'}`}>
                     <Icon size={collapsed ? 16 : 18} className="shrink-0" />
                     <span className={`transition-all duration-700 ease-[cubic-bezier(0.22,0.61,0.36,1)] ${labelClass}`}>{t(n.label)}</span>
-                    {!collapsed && <Badge n={entryBadge(n, badgeFor)} title={entryBadgeTitle(n, t, storesBadges, badgeFor)} red={entryRed(n, storesBadges, badgeFor)} />}
+                    {!collapsed ? <Badge n={entryBadge(n, badgeFor)} title={entryBadgeTitle(n, t, storesBadges, badgeFor)} red={entryRed(n, storesBadges, badgeFor)} />
+                      : <Dot n={entryBadge(n, badgeFor)} red={entryRed(n, storesBadges, badgeFor)} />}
                   </NavLink>
                 )
               })}
               {i === 0 && (
-                <NavLink to="/admin/alerts" onClick={onNavigate} title={collapsed ? t('Alerts') : undefined}
-                  className={({ isActive }) => `w-full flex items-center py-2 rounded-lg text-[0.84375rem] font-medium transition-all duration-700 ease-[cubic-bezier(0.22,0.61,0.36,1)] ${
+                <NavLink to="/admin/alerts" onClick={onNavigate} {...tipProps(tipText(t('Alerts'), alertUnread, t('Unread alerts')))}
+                  className={({ isActive }) => `relative w-full flex items-center py-2 rounded-lg text-[0.84375rem] font-medium transition-all duration-700 ease-[cubic-bezier(0.22,0.61,0.36,1)] ${
                     collapsed ? 'justify-center px-0' : 'gap-3 px-3'} ${isActive ? 'bg-ivory text-maroon-800 font-semibold' : 'text-cream/85 hover:bg-white/10'}`}>
                   <Bell size={collapsed ? 16 : 18} className="shrink-0" />
                   <span className={`transition-all duration-700 ease-[cubic-bezier(0.22,0.61,0.36,1)] ${labelClass}`}>{t('Alerts')}</span>
-                  {!collapsed && <Badge n={alertUnread} title={t('Unread alerts')} red />}
+                  {!collapsed ? <Badge n={alertUnread} title={t('Unread alerts')} red /> : <Dot n={alertUnread} red />}
                 </NavLink>
               )}
             </div>
           </div>
         ))}
+        {tipNode}
       </nav>
     )
   }
@@ -258,6 +286,9 @@ function SidebarNav({ onNavigate, collapsed }) {
           const groupActive = links.some((c) => (c.match ? entryActive(c, location.pathname) : location.pathname.startsWith(c.to)))
           const isOpen = !collapsed && openGroup === n.label
           const firstChild = links[0]
+          const waiting = links.reduce((s, c) => s + (c.match ? entryBadge(c, badgeFor) : badgeFor(c.to)), 0)
+          // icons only: the group icon opens its first screen; the tooltip names every screen in the group
+          const groupTip = tipText(`${t(n.label)}: ${links.map((c) => t(c.label)).join(', ')}`, waiting, t('Waiting for action'))
 
           return (
             <div key={n.label}>
@@ -280,8 +311,8 @@ function SidebarNav({ onNavigate, collapsed }) {
                     onNavigate()
                   }
                 }}
-                title={collapsed ? t(n.label) : undefined}
-                className={`w-full flex items-center py-2 rounded-lg text-[0.84375rem] font-medium transition-all duration-700 ease-[cubic-bezier(0.22,0.61,0.36,1)] cursor-pointer ${
+                {...tipProps(groupTip)}
+                className={`relative w-full flex items-center py-2 rounded-lg text-[0.84375rem] font-medium transition-all duration-700 ease-[cubic-bezier(0.22,0.61,0.36,1)] cursor-pointer ${
                   collapsed ? 'justify-center px-0' : 'gap-3 px-3'
                 } ${
                   groupActive ? 'bg-ivory text-maroon-800 font-semibold' : 'text-cream/85 hover:bg-white/10'
@@ -289,12 +320,14 @@ function SidebarNav({ onNavigate, collapsed }) {
               >
                 <Icon size={collapsed ? 16 : 18} className="shrink-0" />
                 <span className={`text-left transition-all duration-700 ease-[cubic-bezier(0.22,0.61,0.36,1)] ${labelClass}`}>{t(n.label)}</span>
-                {!collapsed && !isOpen && <Badge n={links.reduce((s, c) => s + (c.match ? entryBadge(c, badgeFor) : badgeFor(c.to)), 0)} title={t('Waiting for action')} />}
+                {!collapsed && !isOpen && <Badge n={waiting} title={t('Waiting for action')} />}
+                {collapsed && <Dot n={waiting} />}
                 <span className={`shrink-0 transition-all duration-700 ease-[cubic-bezier(0.22,0.61,0.36,1)] ${collapsed ? 'opacity-0 w-0' : 'opacity-100'}`}>
                   {isOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
                 </span>
               </NavLink>
-              <div className={`transition-all duration-700 ease-[cubic-bezier(0.22,0.61,0.36,1)] overflow-hidden ${isOpen ? 'max-h-[48rem] opacity-100' : 'max-h-0 opacity-0'}`}>
+              {/* a closed group's links are invisible: keep them out of Tab order and screen readers (inert) */}
+              <div {...(isOpen ? {} : { inert: '' })} className={`transition-all duration-700 ease-[cubic-bezier(0.22,0.61,0.36,1)] overflow-hidden ${isOpen ? 'max-h-[48rem] opacity-100' : 'max-h-0 opacity-0'}`}>
                 <div className="mt-0.5 mb-1 ml-3 pl-3 border-l border-white/15 space-y-0.5">
                   {n.children.map((c) => c.heading ? (
                     <div key={'h-' + c.heading} className="pl-3 pt-2 pb-0.5 text-[0.625rem] font-semibold uppercase tracking-wider text-gold-200/60">{t(c.heading)}</div>
@@ -321,9 +354,10 @@ function SidebarNav({ onNavigate, collapsed }) {
         }
 
         return (
-          <NavLink key={n.to} to={n.to} end={n.end} onClick={() => { setOpenGroup(null); onNavigate() }} title={collapsed ? t(n.label) : undefined}
+          <NavLink key={n.to} to={n.to} end={n.end} onClick={() => { setOpenGroup(null); onNavigate() }}
+            {...tipProps(n.alerts ? tipText(t(n.label), alertUnread, t('Unread alerts')) : t(n.label))}
             className={({ isActive }) =>
-              `w-full flex items-center py-2 rounded-lg text-[0.84375rem] font-medium transition-all duration-700 ease-[cubic-bezier(0.22,0.61,0.36,1)] ${
+              `relative w-full flex items-center py-2 rounded-lg text-[0.84375rem] font-medium transition-all duration-700 ease-[cubic-bezier(0.22,0.61,0.36,1)] ${
                 collapsed ? 'justify-center px-0' : 'gap-3 px-3'
               } ${
                 isActive ? 'bg-ivory text-maroon-800 font-semibold' : 'text-cream/85 hover:bg-white/10'
@@ -333,16 +367,28 @@ function SidebarNav({ onNavigate, collapsed }) {
             <Icon size={collapsed ? 16 : 18} className="shrink-0" />
             <span className={`transition-all duration-700 ease-[cubic-bezier(0.22,0.61,0.36,1)] ${labelClass}`}>{t(n.label)}</span>
             {!collapsed && n.alerts && <Badge n={alertUnread} title={t('Unread alerts')} red />}
+            {collapsed && n.alerts && <Dot n={alertUnread} red />}
           </NavLink>
         )
       })}
+      {tipNode}
     </nav>
   )
 }
 
 export default function AdminLayout() {
   const [open, setOpen] = useState(false)
-  const [collapsed, setCollapsed] = useState(false)
+  // From 1024 to 1279 px (a tablet held sideways, or a laptop at 125 % zoom) the open 240 px sidebar left the
+  // screen ~740 px, so most lists needed a sideways scroll: there it starts as icons (UI audit 2026-12-16).
+  // The ☰ button still opens it; it only changes again when the window crosses 1280 px.
+  const narrowDesktop = () => window.innerWidth >= 1024 && window.innerWidth < 1280
+  const [collapsed, setCollapsed] = useState(narrowDesktop)
+  useEffect(() => {
+    let was = narrowDesktop()
+    const onResize = () => { const now = narrowDesktop(); if (now !== was) { was = now; setCollapsed(now) } }
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
   const [marqueePaused, setMarqueePaused] = useState(false)
   const { user, logout } = useAuth()
   const { t, lang, setLang } = useLang()
@@ -369,6 +415,10 @@ export default function AdminLayout() {
 
   return (
     <div className="h-screen h-dvh bg-cream flex overflow-hidden">
+      {/* Keyboard: the first Tab offers a jump past the header and the menu (~57 stops) to the page (UI audit 2026-12-16) */}
+      <a href="#main-content" onClick={(e) => { e.preventDefault(); const m = document.getElementById('main-content'); m?.focus({ preventScroll: true }); m?.scrollIntoView({ block: 'start' }) }}
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[100] focus:rounded-lg focus:bg-white focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-maroon-800 focus:shadow-lg focus:ring-2 focus:ring-gold-400">
+        {tr('Skip to main content')}</a>
       {/* ── Sidebar ── */}
       <aside className={`fixed lg:static inset-y-0 left-0 z-50 shrink-0 bg-gradient-to-b from-maroon-800 to-maroon-900 text-cream flex flex-col overflow-x-hidden transition-all duration-700 ease-[cubic-bezier(0.22,0.61,0.36,1)] ${open ? 'translate-x-0 w-60' : '-translate-x-full lg:translate-x-0'} ${collapsed ? 'lg:w-[2.75rem]' : 'w-60'}`}>
         {/* Logo Section */}
@@ -429,7 +479,9 @@ export default function AdminLayout() {
           <div className="flex items-center gap-2 min-w-0 flex-1 mr-2">
             <button className="lg:hidden text-[#E5B94F] hover:text-[#FFF1C7] focus:outline-none focus:ring-2 focus:ring-[#D4AF37] focus:ring-offset-1 focus:ring-offset-[#5A071A] rounded p-1" title={tr("Menu")} aria-label={tr("Open navigation menu")}
               onClick={() => setOpen((o) => !o)}><Menu size={22} /></button>
-            <span className="font-serif font-bold text-gold-100 text-[1.0625rem] sm:text-[1.375rem] whitespace-nowrap truncate min-w-0 lg:ml-2" title={brand.title}>{brand.title}</span>
+            {/* Phones show the logo, not "Shri…" (UI audit 2026-12-16, P-4); the full name is its alt / tooltip and stays in the menu */}
+            <img src="/images/temple-logo.png" alt={brand.title} title={brand.title} className="sm:hidden w-9 h-9 shrink-0 rounded-full bg-white p-0.5 object-contain drop-shadow" />
+            <span className="hidden sm:inline font-serif font-bold text-gold-100 text-[1.125rem] 2xl:text-[1.375rem] whitespace-nowrap truncate min-w-0 lg:ml-2" title={brand.title}>{brand.title}</span>
           </div>
 
           {/* Right: All controls — never shrink; the less important ones hide on narrower screens */}
@@ -440,8 +492,8 @@ export default function AdminLayout() {
               : <button onClick={() => navigate('/admin/calendar')} title={tr("Open Calendar")} className="hidden md:flex items-center gap-1.5 text-[0.875rem] text-[#FFF1C7] whitespace-nowrap hover:text-white hover:bg-white/10 rounded-lg px-2 py-1 -mx-2 transition-all duration-300 cursor-pointer"><Calendar size={15} className="text-[#E5B94F]" /> {todayLabel()}</button>}
             <span className="hidden xl:flex items-center gap-1.5 text-[0.875rem] text-[#FFF1C7] whitespace-nowrap tabular-nums"><Clock size={15} className="text-[#E5B94F]" /> {liveTime}</span>
             <div className="inline-flex items-center rounded-full border border-[#D4AF37] overflow-hidden text-[0.6875rem] font-bold" role="group" aria-label={tr("Language selection")}>
-              <button onClick={() => setLang('en')} title={tr("English")} aria-label={tr("English")} aria-pressed={lang === 'en'} className={`px-2 py-1 outline-none transition-none ${lang === 'en' ? 'bg-[#D4AF37] text-[#4A0515]' : 'text-[#FFF1C7] hover:bg-white/10 active:bg-[#D4AF37] active:text-[#4A0515]'}`}>EN</button>
-              <button onClick={() => setLang('te')} title="తెలుగు" aria-label={tr("Switch to Telugu")} aria-pressed={lang === 'te'} className={`px-2 py-1 font-telugu outline-none transition-none ${lang === 'te' ? 'bg-[#D4AF37] text-[#4A0515]' : 'text-[#FFF1C7] hover:bg-white/10 active:bg-[#D4AF37] active:text-[#4A0515]'}`}>తెలుగు</button>
+              <button onClick={() => setLang('en')} title={tr("English")} aria-label={tr("English")} aria-pressed={lang === 'en'} className={`px-2.5 sm:px-2 py-1.5 sm:py-1 outline-none transition-none ${lang === 'en' ? 'bg-[#D4AF37] text-[#4A0515]' : 'text-[#FFF1C7] hover:bg-white/10 active:bg-[#D4AF37] active:text-[#4A0515]'}`}>EN</button>
+              <button onClick={() => setLang('te')} title="తెలుగు" aria-label={tr("Switch to Telugu")} aria-pressed={lang === 'te'} className={`px-2.5 sm:px-2 py-1.5 sm:py-1 font-telugu outline-none transition-none ${lang === 'te' ? 'bg-[#D4AF37] text-[#4A0515]' : 'text-[#FFF1C7] hover:bg-white/10 active:bg-[#D4AF37] active:text-[#4A0515]'}`}>తెలుగు</button>
             </div>
             {/* Staff alerts — every role; live over SSE */}
             {/* until the first-login password change is done the server refuses everything else (QA 2026-12-13, 1-2) */}
@@ -474,12 +526,12 @@ export default function AdminLayout() {
                   </div>
                 )}
               </div>
-              <button onClick={signOut} title={tr("Sign out")} aria-label={tr("Sign out")} className="text-[#FFF1C7] hover:text-white focus:outline-none focus:ring-2 focus:ring-[#D4AF37] focus:ring-offset-1 focus:ring-offset-[#5A071A] rounded p-1"><LogOut size={16} /></button>
+              <button onClick={signOut} title={tr("Sign out")} aria-label={tr("Sign out")} className="text-[#FFF1C7] hover:text-white focus:outline-none focus:ring-2 focus:ring-[#D4AF37] focus:ring-offset-1 focus:ring-offset-[#5A071A] rounded p-2 sm:p-1"><LogOut size={16} /></button>
             </div>
           </div>
         </header>
 
-        <main className="flex-1 px-4 lg:px-6 pt-2 lg:pt-3 pb-[max(2.5rem,env(safe-area-inset-bottom))] max-w-[100rem] w-full mx-auto">
+        <main id="main-content" tabIndex={-1} className="focus:outline-none flex-1 px-4 lg:px-6 pt-2 lg:pt-3 pb-[max(2.5rem,env(safe-area-inset-bottom))] max-w-[100rem] w-full mx-auto">
           {!user?.must_change_password && <Outlet context={{ role }} />}
         </main>
       </div>

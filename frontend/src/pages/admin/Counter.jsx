@@ -597,6 +597,37 @@ export default function Counter() {
 
   // ── Checkout ──
   const billingRef = useRef(false)   // one click bills once (FORM-RULES 2026-12-09)
+  // ── Phone / tablet bar with the Total and Bill (UI audit 2026-12-16, P-7) ──
+  // The cart's own Total & Bill sit below the whole pooja list on a phone. The bar shows them at the bottom
+  // of the screen while poojas are in the cart; it hides when the cart's own footer is on screen (no double
+  // Bill), while a field has the on-screen keyboard, and from 1024 px. Its Bill runs the same checkout();
+  // a refusal brings the cart's message into view.
+  const cartFooterRef = useRef(null)
+  const [footerOnScreen, setFooterOnScreen] = useState(false)
+  const [typing, setTyping] = useState(false)
+  const barBill = useRef(false)
+  useEffect(() => {
+    const el = cartFooterRef.current
+    if (!el || typeof IntersectionObserver === 'undefined') return
+    const io = new IntersectionObserver(([e]) => setFooterOnScreen(e.isIntersecting), { threshold: 0.6 })
+    io.observe(el)
+    return () => io.disconnect()
+  }, [selected.length > 0])
+  useEffect(() => {
+    const isField = (t) => t instanceof Element && t.matches('input:not([type=checkbox]):not([type=radio]):not([type=button]), textarea, select, [contenteditable="true"]')
+    const onIn = (e) => setTyping(isField(e.target))
+    const onOut = () => setTyping(false)
+    document.addEventListener('focusin', onIn); document.addEventListener('focusout', onOut)
+    return () => { document.removeEventListener('focusin', onIn); document.removeEventListener('focusout', onOut) }
+  }, [])
+  useEffect(() => {
+    if (barBill.current && !busy) {
+      barBill.current = false
+      if (error) cartFooterRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+    }
+  }, [error, busy])
+  const showBar = selected.length > 0 && !footerOnScreen && !typing
+
   const checkout = async () => {
     if (busy || billingRef.current) return
     setError('')
@@ -770,7 +801,7 @@ export default function Counter() {
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-amber-50/80 via-orange-50/40 to-amber-50/60">
+    <div className="phone-text min-h-screen bg-gradient-to-br from-amber-50/80 via-orange-50/40 to-amber-50/60">
       <div className="px-4">
         <PageHeader
           title={tr("Counter Billing")}
@@ -786,7 +817,7 @@ export default function Counter() {
 
       {catalogErr && <div className="mx-4 mt-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm px-4 py-2">{catalogErr}</div>}
 
-      <div className="grid grid-cols-1 lg:grid-cols-[58fr_42fr] gap-3 px-4 pb-4">
+      <div className={`grid grid-cols-1 lg:grid-cols-[58fr_42fr] gap-3 px-4 pb-4 ${selected.length > 0 ? 'max-lg:pb-24' : ''}`}>
         {/* ══════════════════════════════════════════════════════════════════════════
             LEFT PANEL: Combined Devotee Details + Pooja Selection (Single Scrollable Card)
         ══════════════════════════════════════════════════════════════════════════ */}
@@ -1206,7 +1237,7 @@ export default function Counter() {
           </div>
 
           {/* Fixed Footer - Compact Total & Checkout */}
-          <div className="flex-shrink-0 px-4 py-3 border-t border-gray-200 bg-gradient-to-r from-gray-50 to-white rounded-b-xl">
+          <div ref={cartFooterRef} className="flex-shrink-0 px-4 py-3 border-t border-gray-200 bg-gradient-to-r from-gray-50 to-white rounded-b-xl">
             {error && <div className="mb-2 bg-red-50 border border-red-200 rounded px-3 py-2 text-xs text-red-700 font-medium text-center">{error}</div>}
             {/* a greyed-out Bill says why (FORM-RULES 2026-12-09) */}
             {!error && !busy && !selected.length && <div className="mb-1 text-[0.6875rem] text-gray-400 text-right"><T>Select at least one pooja.</T></div>}
@@ -1223,6 +1254,22 @@ export default function Counter() {
           </div>
         </div>
       </div>
+
+      {showBar && (
+        <div className="lg:hidden print:hidden no-print fixed inset-x-0 bottom-0 z-30 border-t border-gold-300 bg-white/95 backdrop-blur shadow-[0_-4px_14px_rgba(60,20,20,0.12)] px-4 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
+          <div className="flex items-center gap-3 max-w-xl mx-auto">
+            <button type="button" onClick={() => cartFooterRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })}
+              className="flex-1 min-w-0 text-left rounded-lg -m-1 p-1 hover:bg-gray-50" title={tr('Poojas')}>
+              <div className="text-xs text-gray-500"><T>Total</T> · <T>Poojas</T> ({selected.length})</div>
+              <div className="text-xl font-bold text-maroon-700 leading-tight">{inr(total)}</div>
+            </button>
+            <button type="button" onClick={() => { barBill.current = true; checkout() }} disabled={busy || dupChecking}
+              className="flex-1 bg-gradient-to-r from-maroon-700 to-maroon-800 text-white rounded-lg py-3 text-sm font-semibold flex items-center justify-center gap-1.5 shadow-md disabled:opacity-60">
+              {busy ? <><Loader2 size={14} className="animate-spin" /> <T>Processing...</T></> : <><Check size={14} /> <T>Bill</T></>}
+            </button>
+          </div>
+        </div>
+      )}
 
       {bill && <BillReceiptModal bill={bill} onClose={() => { setBill(null); if (!selected.length) setError('') }} lang={lang} />}
 
@@ -1301,7 +1348,7 @@ function CartLineSlot({ item, onChange }) {
                   <button key={s} type="button" role="radio" aria-checked={on} disabled={over} onClick={() => onChange(s)}
                     title={over ? tr("Today's time slot for this pooja is over") : hint ? tr('Next available') : undefined}
                     className={`px-2 py-1 rounded-md text-[11px] font-semibold border transition-colors ${on ? 'bg-maroon-700 text-cream border-maroon-700' : over ? 'bg-gray-50 text-gray-300 border-gray-100 line-through cursor-not-allowed' : hint ? 'bg-amber-50 text-maroon-800 border-amber-400 ring-1 ring-amber-300 hover:bg-amber-100' : 'bg-white text-maroon-700 border-maroon-200 hover:bg-maroon-50'}`}>
-                    {clock12(s)}{hint && <span className="ml-1 text-[9px] font-bold uppercase text-amber-700">{tr('Next')}</span>}
+                    {clock12(s)}{hint && <span className="ml-1 text-[9px] max-sm:text-[0.6875rem] font-bold uppercase text-amber-700">{tr('Next')}</span>}
                   </button>
                 )
               })}
@@ -1426,7 +1473,7 @@ function BookingItemDetails({ item, updateMeta, pournamiDates, festivalFor, lang
               </div>
             )}
             {pournamiChoicesFor(item, pournamiDates).some((d) => d.provisional) && (
-              <div className="text-[9px] text-gray-500 mt-1">* <T>Provisional — awaiting confirmation against TTD</T></div>
+              <div className="text-[9px] max-sm:text-[0.75rem] text-gray-500 mt-1">* <T>Provisional — awaiting confirmation against TTD</T></div>
             )}
           </div>
         )}
@@ -1441,7 +1488,7 @@ function BookingItemDetails({ item, updateMeta, pournamiDates, festivalFor, lang
           <div>
             <label className="text-[10px] font-medium text-gray-600 mb-1 block flex items-center gap-1">
               <CalendarDays size={10} /> <T>Festival Date</T>
-              <span className="text-[9px] text-amber-600 ml-1">({teTerm(fw.name)}: {stamp(fmtDate(fw.fest.start_date))} – {stamp(fmtDate(fw.fest.end_date))})</span>
+              <span className="text-[9px] max-sm:text-[0.75rem] text-amber-600 ml-1">({teTerm(fw.name)}: {stamp(fmtDate(fw.fest.start_date))} – {stamp(fmtDate(fw.fest.end_date))})</span>
             </label>
             <div className="text-[10px] font-medium text-gray-800">{stamp(fmtDate(item.scheduled_date))} ({tr('Today')})</div>
           </div>
@@ -1594,7 +1641,7 @@ function BillReceiptModal({ bill, onClose, lang }) {
               return null
             })()}
 
-            <div className="col-span-2 text-[0.5625rem] text-gray-700 leading-relaxed border-t border-dashed border-amber-200 pt-3 mt-1">
+            <div className="col-span-2 text-[0.5625rem] max-sm:text-[0.75rem] text-gray-700 leading-relaxed border-t border-dashed border-amber-200 pt-3 mt-1">
               <div className="font-semibold text-gray-600 mb-1"><T>Terms & Conditions</T>:</div>
               <ol className="list-decimal list-inside space-y-0.5 pl-1">
                 <li><T>Ticket is valid only for the pooja date or validity period mentioned.</T></li>

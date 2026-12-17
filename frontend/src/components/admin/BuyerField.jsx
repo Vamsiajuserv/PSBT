@@ -90,7 +90,8 @@ export default function BuyerField({ value, onChange, mobileRequired = true }) {
   }
   return (
     <div className="space-y-1.5">
-      <div className="grid grid-cols-2 gap-2">
+      {/* phones: name and mobile one under the other, so the 16 px field text and its hint fit (UI audit P-5) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
         <div><label className="label"><T>Buyer name *</T></label>
           <input className={`input ${nameErr ? '!border-red-400' : ''}`} maxLength={120} value={name} placeholder={tr('Type name or mobile to find a devotee')}
             onChange={(e) => setName(e.target.value)} onBlur={leaveName} aria-invalid={!!nameErr} /></div>

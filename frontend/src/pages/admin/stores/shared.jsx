@@ -70,7 +70,7 @@ const num3 = (n) => Number(n).toLocaleString('en-IN', { maximumFractionDigits: 3
 
 // Deity-Used Items: worn / used by the deity (alankaram, festival) — offered first at auction.
 export const DeityBadge = ({ item }) => (item?.deity_used
-  ? <span title={item.deity_used_note ? `${tr('Used for')} ${tr(item.deity_used_note)}` : ''} className="inline-flex items-center px-2 py-0.5 rounded-full text-[0.625rem] font-semibold bg-amber-100 text-amber-800 border border-amber-300 whitespace-nowrap">{tr('Used for deity')}</span>
+  ? <span title={item.deity_used_note ? `${tr('Used for')} ${tr(item.deity_used_note)}` : ''} className="inline-flex items-center px-2 py-0.5 rounded-full text-[0.625rem] max-sm:text-[0.75rem] font-semibold bg-amber-100 text-amber-800 border border-amber-300 whitespace-nowrap">{tr('Used for deity')}</span>
   : null)
 
 // Tagging, moving, recording use: Store Manager and Administrator. Counter Staff, Committee and Accountant
@@ -222,7 +222,7 @@ export function useStoresMeta() {
 // (the old "Bundle · 0 of 10 in store" read as if pieces were lost); a part taken out of a bundle says so
 export function BundleBadge({ item }) {
   if (!item) return null
-  const cls = 'inline-flex items-center px-2 py-0.5 rounded-full text-[0.625rem] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 whitespace-nowrap'
+  const cls = 'inline-flex items-center px-2 py-0.5 rounded-full text-[0.625rem] max-sm:text-[0.75rem] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 whitespace-nowrap'
   if (item.bundle) {
     const all = item.pieces === item.tagged_pieces
     return <span title={tr('One tag for several pieces')} className={cls}>
